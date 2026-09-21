@@ -7,6 +7,8 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
+from .outbox import quarantine_restored_deliveries
+from .runner import quarantine_restored_runs
 from .store import atomic_write, now
 from .validation import ResearchError, canonical, digest
 
@@ -132,6 +134,8 @@ def restore_backup(source, destination):
                         spec["revision"],
                     ),
                 )
+            quarantine_restored_deliveries(db)
+            quarantine_restored_runs(db)
             db.commit()
         finally:
             db.close()

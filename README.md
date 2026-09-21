@@ -1,12 +1,16 @@
 # Research OS
 
 [設計書](docs/research-os-v2-local-first-design.md)に基づく、Macローカルの研究記録システムです。
-現在はPhase 1のローカル取り込みを実装しています。DCLG研究の2026-09-20の既存結果4条件を取り込み、照合済みです。
+現在は、本人が実験を手動で起動し、保存済みの結果をResearch OSへ登録する運用です。
+実験専用OSアカウントは追加せず、Research OSからの実験起動は無効のままです。
+日常の操作は[手動実験後の登録手順](docs/manual-workflow.md)を参照してください。
 
-実装済み：過去の結果の取り込み、数値検査、出典ファイルの保全、定型レポート、SQLiteの取り込み履歴、成果物のハッシュ検査、相談用context、取り込み記録のバックアップ・復元。
+実装済み：結果の取り込み、数値・出典ハッシュの検査、定型レポート、SQLite履歴、バックアップ・復元、DCLG形式の登録直後のNotion保存とSlack通知。
+2026-09-20のDCLG既存結果1件・4条件は登録・同期済みです。架空データによるNotion新規作成・更新・Slack通知の実サービス検証も完了しています。
 
-未実装：実験実行、本人承認、worker、外部同期、Notion/Slack接続、Daily/Weekly。
-本実験・外部送信・有料API呼び出しは行いません。設計書の最初の完成条件にはまだ達していません。
+現在のDCLGアダプターはこの既存比較専用です。新しい実験の出力形式には追加対応が必要です。
+汎用JSONのローカル登録は可能ですが、Notion・Slackの自動同期は未対応です。
+実験の自動起動・保護された本人承認・背景worker・Daily/Weeklyは未提供です。
 
 ## 起動
 
@@ -105,5 +109,96 @@ uv run researchctl --state-dir /tmp/research-os-restored verify
 バックアップ先と復元先は、まだ存在しないディレクトリを指定します。
 SQLiteのbackup APIで一貫した台帳を取得し、対応する出典とレポートをハッシュ付きで保存します。
 復元時はハッシュとDBの整合性を検査し、成果物の参照先を復元先に合わせます。
-contextは再生成できます。現在の対象は取り込み記録のみで、将来の実行中プロセスを復元する機能ではありません。
+contextは再生成できます。現在の対象は取り込み記録と配送台帳で、将来の実行中プロセスを復元する機能ではありません。
 同じ端末内のバックアップでは端末故障に備えられないため、実運用の保存先は別途決定します。
+
+## ローカルの送信管理（outbox）
+
+取り込みと送信待ち登録は別の操作です。登録だけでは通信しません。
+配送先は `notion:research-home` や `slack:research-updates` のような固定の別名で指定します。
+`notion export` は配送先の別名とdata source IDを台帳に固定します。HTTP配送は設定済みの登録直後同期または `sync run` が担当します。
+URLやトークンを別名に含めず、接続実装時に対象ページ・チャンネルと送信範囲を確認します。
+
+```bash
+uv run researchctl --state-dir /tmp/research-os-demo outbox enqueue \
+  synthetic-demo DEMO-001 --destination notion:research-home
+uv run researchctl --state-dir /tmp/research-os-demo outbox enqueue \
+  synthetic-demo DEMO-001 --destination slack:research-updates
+uv run researchctl --state-dir /tmp/research-os-demo outbox list
+uv run researchctl --state-dir /tmp/research-os-demo status
+```
+
+指定実験の最新revisionの成果物を検証し、数値・評価条件・取り込みIDを含むスナップショットを保存します。
+元の出典ファイルは添付せず、汎用形式の元ファイル絶対パスも除きます。研究上の問いや条件名などの本文は残るため、
+この内容全体を外部送信してよいという承認にはなりません。同じ配送先・実験・revisionを再登録しても増殖しません。
+`outbox list` は内容、試行履歴、イベントごとの確認済み外部IDと、配送先で最後に確認した外部IDを表示します。
+`status` の `external_sync` は配送先ごとの一覧です。空の一覧は未登録です。
+
+| 状態 | 意味 |
+|---|---|
+| `PENDING` | 送信待ち |
+| `IN_FLIGHT` | 配送処理が取得済み |
+| `SUCCEEDED` | 外部IDを伴う成功記録あり |
+| `FAILED` | 未配送が確認された失敗。明示的な再試行が可能 |
+| `UNKNOWN` | 応答不明・期限切れ・復元後など。照合が必要 |
+| `SUPERSEDED` | 新しいrevisionがあるため、古い送信待ちを抑止 |
+
+`outbox retry <event_id>` は `FAILED` だけを送信待ちに戻します。待機期限は短縮しません。
+`outbox recover` は期限を過ぎた `IN_FLIGHT` を `UNKNOWN` に変更します。
+`UNKNOWN` は同じ配送先・実験の新しい版の配送も止めます。旧送信処理が停止したことと外部の配送結果を確認してから、
+`outbox resolve <event_id> --outcome SUCCEEDED --external-id <確認済みID> --note '<停止確認と照合根拠>'`
+で記録します。未配送を確認した場合は `--outcome FAILED` とし、その後で必要なら `retry` します。
+確認メモには認証情報を入れないでください。タイムアウトだけを根拠に未配送と断定しないでください。
+
+配送アダプター向けのPython APIは `Outbox.claim` / `finish` です。SQLiteの排他トランザクションと試行トークンで
+同じイベントの同時取得と古い試行からの完了記録を防ぎます。未配送が確定しないエラーは `UNKNOWN` とし、
+レート制限等の待機時間は `retry_after` に秒数で渡します。自動再試行・背景workerはありません。HTTP配送は明示操作または登録直後同期で行います。
+Notionは同一実験の既存ページIDを維持し、SlackはrevisionごとのメッセージIDを保存する想定です。
+配送先の別名を後から別のページ・チャンネルに転用しないでください。外部での重複排除自体は未検証です。
+
+バックアップはoutbox、配送履歴、外部ID対応も含みます。復元後は、バックアップ取得後に送信された可能性を考慮し、
+`PENDING`・`FAILED`・`IN_FLIGHT` を `UNKNOWN` に戻します。復元元の送信処理を停止してから照合してください。
+
+## Notionへの初回登録と送信データの再生成
+
+大学アカウントの[Research Home](https://app.notion.com/p/3e2f46eb69cd817ebbefdd6d7f7d0d64)に、
+[DCLGの既存結果1件・4条件](https://app.notion.com/p/3e2f46eb69cd81b589a1d75fc7da2c0b)を登録済みです。
+数値・評価条件・検査結果・定型レポートを送信し、元CSV・研究コードは添付していません。
+Notionから読み戻した本文・プロパティを照合し、ページIDと照合記録をoutboxに保存しました。
+
+```bash
+uv run researchctl --state-dir .research-os/state notion export \
+  dclg DCLG-2026-09-20-UNIT-COMPARISON \
+  --destination notion:research-home \
+  --data-source-id 9ab50b03-0517-4dbd-8336-99ad73366e7a
+```
+
+このコマンドはDCLG専用です。検証済みの最新revisionをoutboxに登録し、Notion MCP向けのページ作成データをJSONで返します。
+送信・配送試行の取得はしません。成功済みのイベントは `SUCCEEDED` と既存ページIDを返します。
+返された `request` を無条件に再送しないでください。新しい版の更新はHTTP同期処理が担当します。
+
+対話中の配送手順は、大学アカウントとdata sourceの確認、実験IDでの既存ページ照合、outboxのclaim、
+Notion作成、読み戻し検証、最終同期時刻の記録、outboxのfinishです。
+応答不明はUNKNOWNとし、外部で照合するまで再送しません。本人のReview Status・メモを更新対象に含める再利用はしないでください。
+今の出力は初回作成用で、既存ページへの全文置換やプロパティ上書きに使うものではありません。
+
+Notionの日時プロパティは今回の読み戻しで分精度になりました。元の取り込み日時は本文に保持しています。
+モデル・正規化条件をまとめたMetric Valueと、未確認の実験完了件数・開始終了日時は空欄です。
+contextにも配送台帳の状態と外部IDを表示しますが、生成時にNotionの現況を取得する機能ではありません。
+
+outbound内の送信プレビューは再生成可能な作業ファイルで、バックアップ対象に含めません。
+今回の読み戻し記録は配送履歴にも保存しており、SQLiteのバックアップに含まれます。
+初回登録にはNotion MCPを使用しました。現在はResearch OS単体の認証・HTTP同期も設定済みです。背景workerはありません。
+
+## Slackへの初回通知
+
+本人指定のMy Slack / #researchへ、[DCLGの結果概要とNotionリンクを通知済み](https://myslack-0fo8027.slack.com/archives/C0C34HYK7UK/p1789990606624319)です。
+通知先は[Slack通知先](docs/slack-destination.md)に記録しました。
+対話中の操作で、過去結果の取り込み・Notion登録・Slack通知の一周を確認しました。
+配送台帳は両方SUCCEEDEDです。現在は登録直後のHTTP同期も設定済みです。
+
+Slackの専用Webhookによる明示送信に対応しました。設定方法・現在の接続状態・配送結果の扱いは[Slack設定](docs/slack-destination.md)を参照してください。定期送信は未実装です。
+
+DCLG結果の登録直後にNotion保存・Slack通知を続ける機能を追加しました。専用Notion認証の設定後、`sync enable-immediate`で有効化します。[設定と失敗時の再開手順](docs/sync-automation.md)を参照してください。
+
+承認型実行の準備として、固定仕様の登録・検査コマンドを追加しました。[実行候補の登録手順](docs/execution-proposals.md)を参照してください。現在は候補の保存と変更検出まで対応し、実験の起動は無効です。

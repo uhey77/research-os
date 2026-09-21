@@ -47,6 +47,9 @@ class Store:
                 project_id TEXT NOT NULL, experiment_id TEXT NOT NULL, revision INTEGER NOT NULL,
                 snapshot_hash TEXT NOT NULL, imported_at TEXT NOT NULL, record_json TEXT NOT NULL,
                 PRIMARY KEY (project_id, experiment_id, revision))""")
+            from .outbox import SCHEMA
+
+            db.executescript(SCHEMA)
             db.commit()
             yield db
         finally:

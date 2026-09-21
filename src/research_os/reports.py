@@ -58,13 +58,16 @@ def render_report(record):
     return "\n".join(rows)
 
 
-def render_context(records, generated_at):
+def render_context(records, generated_at, deliveries=None):
     rows = [
         "# 研究の現在地",
         "",
         f"生成日時：{generated_at}",
         "Notionメモの取得日時：未取得（接続未設定）",
-        "外部同期：未実施。以下はローカルに取り込んだ過去の結果です。",
+        "以下はローカルに取り込んだ過去の結果です。",
+        "外部同期：配送台帳を参照。実サービスの現在の状態は再取得していません。"
+        if deliveries is not None
+        else "外部同期：この文脈には配送台帳が含まれていません。",
         "",
         "## 直近の観測結果",
     ]
@@ -82,6 +85,21 @@ def render_context(records, generated_at):
             f"  - 取り込み日時：{record['imported_at']}",
             f"  - 証拠：{record['artifact_path']}/report.md",
         ]
+        if deliveries is not None:
+            matching = [
+                d
+                for d in deliveries
+                if (d["project_id"], d["experiment_id"], d["revision"])
+                == (spec["project_id"], spec["experiment_id"], spec["revision"])
+            ]
+            if not matching:
+                rows.append("  - 配送：未登録")
+            for delivery in matching:
+                rows.append(
+                    f"  - 配送：{line(delivery['destination'])} / {delivery['status']} "
+                    f"/ 台帳更新 {delivery['updated_at']} "
+                    f"/ 外部ID {line(delivery['external_id'] or '未確認')}"
+                )
         if summary.get("kind") == "dclg-unit-comparison":
             for condition in summary["conditions"]:
                 metrics = condition["metrics"]

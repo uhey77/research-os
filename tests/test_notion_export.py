@@ -1,0 +1,108 @@
+import contextlib
+import io
+import json
+import unittest
+from pathlib import Path
+
+import test_dclg_import
+from research_os.cli import main
+from research_os.notion_export import export_notion
+from research_os.outbox import Outbox
+from research_os.validation import ResearchError
+
+
+class NotionExportTests(unittest.TestCase):
+    def setUp(self):
+        fixture = test_dclg_import.DclgImportTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.store = fixture.store
+        self.record, _ = self.store.import_dclg(fixture.repo)
+        self.source_id = "11111111-2222-4333-8444-555555555555"
+
+    def export(self, source_id=None):
+        return export_notion(
+            self.store,
+            "dclg",
+            "DCLG-2026-09-20-UNIT-COMPARISON",
+            "notion:test",
+            source_id or self.source_id,
+        )
+
+    def test_export_is_repeatable_without_claiming_delivery(self):
+        first = self.export()
+        self.assertEqual(first, self.export())
+        self.assertEqual(first["status"], "PENDING")
+        self.assertEqual(Outbox(self.store).list()[0]["attempts"], 0)
+        self.assertEqual(len(Outbox(self.store).list()), 1)
+
+    def test_report_has_four_conditions_without_false_execution_claim(self):
+        page = self.export()["request"]["pages"][0]
+        properties = page["properties"]
+        self.assertIsNone(properties["Metric Value"])
+        self.assertIsNone(properties["Completed Runs"])
+        self.assertEqual(properties["Planned Runs"], 4)
+        self.assertEqual(properties["Execution Status"], "未確認")
+        self.assertNotIn("date:Finished:start", properties)
+        self.assertNotIn("date:Last Synced:start", properties)
+        self.assertIn('<table header-row="true">', page["content"])
+        self.assertEqual(page["content"].count("\t<tr>"), 5)
+        self.assertIn("検査済み条件：4/4", page["content"])
+        self.assertIn("## 本人メモ", page["content"])
+        for condition in self.record["summary"]["conditions"]:
+            self.assertIn(f"{condition['metrics']['held_rho_median']:.6f}", page["content"])
+        self.assertNotIn("/Users/", page["content"])
+        self.assertNotIn("](sources/", page["content"])
+        self.assertNotIn("recorded-code/", json.dumps(page["properties"]))
+
+    def test_same_alias_cannot_be_retargeted(self):
+        self.export()
+        with self.assertRaises(ResearchError):
+            self.export("22222222-2222-4333-8444-555555555555")
+
+    def test_invalid_source_id_has_no_delivery_side_effect(self):
+        with self.assertRaises(ResearchError):
+            self.export("not-a-uuid")
+        self.assertEqual(Outbox(self.store).list(), [])
+
+    def test_tampering_prevents_export(self):
+        (Path(self.record["artifact_path"]) / "report.md").write_text("changed")
+        with self.assertRaises(ResearchError):
+            self.export()
+        self.assertEqual(Outbox(self.store).list(), [])
+
+    def test_existing_receipt_is_exposed_instead_of_requesting_a_new_page(self):
+        self.export()
+        ledger = Outbox(self.store)
+        item = ledger.claim("notion:test")
+        ledger.finish(item["event_id"], item["attempt_token"], "SUCCEEDED", external_id="page-1")
+        output = self.export()
+        self.assertEqual(output["existing_page_id"], "page-1")
+        self.assertEqual(output["status"], "SUCCEEDED")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["--state-dir", str(self.store.root), "context", "build"]), 0)
+        context = (self.store.root / "context/latest.md").read_text()
+        self.assertIn("notion:test / SUCCEEDED", context)
+        self.assertIn("page-1", context)
+        self.assertNotIn("外部同期：未実施", context)
+
+    def test_cli_returns_a_local_export(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            code = main(
+                [
+                    "--state-dir",
+                    str(self.store.root),
+                    "notion",
+                    "export",
+                    "dclg",
+                    "DCLG-2026-09-20-UNIT-COMPARISON",
+                    "--destination",
+                    "notion:test",
+                    "--data-source-id",
+                    self.source_id,
+                ]
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            json.loads(output.getvalue())["request"]["parent"]["data_source_id"], self.source_id
+        )

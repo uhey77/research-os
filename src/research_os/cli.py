@@ -1,4 +1,4 @@
-"""Local-only CLI. No execution or external writes are enabled."""
+"""Research records and explicitly invoked outbound delivery."""
 
 import argparse
 import json
@@ -9,8 +9,14 @@ from pathlib import Path
 
 from .backup import create_backup, restore_backup
 from .discovery import discover_dclg
+from .experiments import Proposals
+from .notion_export import export_notion
+from .notion_http import configure as configure_notion
+from .outbox import Outbox
 from .reports import render_context
+from .slack import configure, send_one
 from .store import Store, atomic_write, now
+from .sync import after_import, configure_immediate, notify, prepare
 from .validation import ResearchError
 
 
@@ -43,25 +49,150 @@ def main(argv=None):
     restore.add_argument("source", type=Path)
     context = commands.add_parser("context", help="研究相談用の文脈を生成")
     context.add_argument("action", choices=["build"])
+    outbox = commands.add_parser("outbox", help="ローカルの送信待ち・配送状態を管理（通信なし）")
+    actions = outbox.add_subparsers(dest="outbox_action", required=True)
+    enqueue = actions.add_parser("enqueue", help="指定実験の最新版を送信待ちとして登録")
+    enqueue.add_argument("project_id")
+    enqueue.add_argument("experiment_id")
+    enqueue.add_argument("--destination", required=True, help="例: notion:research-home")
+    actions.add_parser("list", help="送信内容・配送履歴を確認")
+    actions.add_parser("recover", help="期限切れの配送試行をUNKNOWNにする")
+    retry = actions.add_parser("retry", help="未配送が確認されたFAILEDを再試行待ちにする")
+    retry.add_argument("event_id")
+    resolve = actions.add_parser("resolve", help="旧送信処理を停止し、外部で照合した結果を記録")
+    resolve.add_argument("event_id")
+    resolve.add_argument("--outcome", choices=["SUCCEEDED", "FAILED"], required=True)
+    resolve.add_argument(
+        "--note", required=True, help="送信処理の停止確認と照合の根拠。秘密情報禁止"
+    )
+    resolve.add_argument("--external-id", help="配送成功を確認したページ・メッセージID")
+    notion = commands.add_parser("notion", help="Notion向け送信データの準備（通信なし）")
+    notion_actions = notion.add_subparsers(dest="notion_action", required=True)
+    exporter = notion_actions.add_parser("export")
+    exporter.add_argument("project_id")
+    exporter.add_argument("experiment_id")
+    exporter.add_argument("--destination", required=True)
+    exporter.add_argument("--data-source-id", required=True)
+    credentials = notion_actions.add_parser("configure", help="Notion認証を非表示入力で保存")
+    credentials.add_argument("--data-source-id", required=True)
+    slack = commands.add_parser("slack", help="Slack Webhookを設定・明示送信")
+    slack_actions = slack.add_subparsers(dest="slack_action", required=True)
+    setup = slack_actions.add_parser("configure", help="Webhookを非表示入力で保存")
+    setup.add_argument("--destination", required=True)
+    setup.add_argument("--team-id", required=True)
+    setup.add_argument("--channel-id", required=True)
+    sender = slack_actions.add_parser("send", help="送信待ちを最大1件投稿（通信あり）")
+    sender.add_argument("--destination", required=True)
+    sync = commands.add_parser("sync", help="Notion保存とSlack通知を連携")
+    sync_actions = sync.add_subparsers(dest="sync_action", required=True)
+    plan = sync_actions.add_parser("prepare", help="未同期結果を準備（通信なし）")
+    plan.add_argument("--notion-destination", required=True)
+    plan.add_argument("--data-source-id", required=True)
+    plan.add_argument("--slack-destination", required=True)
+    notification = sync_actions.add_parser("notify", help="Notion保存確認済みの結果を通知")
+    notification.add_argument("event_id")
+    notification.add_argument("--notion-destination", required=True)
+    immediate = sync_actions.add_parser("enable-immediate", help="DCLG登録直後の同期を有効化")
+    immediate.add_argument("--notion-destination", required=True)
+    immediate.add_argument("--data-source-id", required=True)
+    immediate.add_argument("--slack-destination", required=True)
+    retry_sync = sync_actions.add_parser("run", help="既存結果の同期を再開（UNKNOWNは再送しない）")
+    retry_sync.add_argument("project_id")
+    retry_sync.add_argument("experiment_id")
+    sync_actions.add_parser("disable-immediate", help="登録直後の同期を停止")
+    experiment = commands.add_parser(
+        "experiment", help="固定した実行候補を保存・検査（実験は起動しない）"
+    )
+    exp_actions = experiment.add_subparsers(dest="experiment_action", required=True)
+    registration = exp_actions.add_parser("register")
+    registration.add_argument("spec_file", type=Path)
+    exp_actions.add_parser("list")
+    preflight = exp_actions.add_parser("check")
+    preflight.add_argument("project_id")
+    preflight.add_argument("experiment_id")
+    preflight.add_argument("--revision", type=int, required=True)
     args = parser.parse_args(argv)
     store = Store(args.state_dir)
     try:
-        if args.command == "discover-dclg":
+        if args.command == "experiment":
+            proposals = Proposals(store)
+            if args.experiment_action == "register":
+                result = proposals.register(args.spec_file)
+            elif args.experiment_action == "list":
+                result = proposals.list()
+            else:
+                result = proposals.check(args.project_id, args.experiment_id, args.revision)
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+                return 3 if not result["executable"] else 0
+        elif args.command == "discover-dclg":
             result = discover_dclg(args.repository)
         elif args.command == "doctor":
             result = {
                 "python": sys.version.split()[0],
                 "state_dir": str(store.root),
                 "historical_import": "available",
+                "outbox": "配送台帳・Notion保存確認後のSlack通知に対応",
                 "research_repository": "未設定",
-                "notion": "未設定",
-                "slack": "未設定",
+                "notion": "HTTP同期対応・認証設定は接続時に確認",
+                "slack": "Webhook送信対応・設定は送信時に確認",
                 "github_publish": "未設定",
                 "execution": "未実装・無効",
-                "approval_boundary": "未検証",
+                "approval_boundary": "固定仕様の登録・再検査対応。OS権限分離は未検証",
                 "background_analysis": "無効",
-                "external_writes": "無効",
+                "external_writes": "明示送信・登録直後同期を設定した場合に有効",
             }
+        elif args.command == "sync":
+            if args.sync_action == "disable-immediate":
+                (store.root / "immediate-sync.json").unlink(missing_ok=True)
+                result = {"enabled": False}
+            elif args.sync_action == "enable-immediate":
+                result = configure_immediate(
+                    store, args.notion_destination, args.data_source_id, args.slack_destination
+                )
+            elif args.sync_action == "run":
+                records = [
+                    r
+                    for r in store.records()
+                    if r["spec"]["project_id"] == args.project_id
+                    and r["spec"]["experiment_id"] == args.experiment_id
+                ]
+                if not records:
+                    raise ResearchError("取り込み済みの実験がありません")
+                result = after_import(store, max(records, key=lambda r: r["spec"]["revision"]))
+            elif args.sync_action == "prepare":
+                result = prepare(
+                    store, args.notion_destination, args.data_source_id, args.slack_destination
+                )
+            else:
+                result = notify(store, args.event_id, args.notion_destination)
+        elif args.command == "slack":
+            if args.slack_action == "configure":
+                result = configure(store, args.destination, args.team_id, args.channel_id)
+            else:
+                result = send_one(store, args.destination)
+        elif args.command == "notion":
+            if args.notion_action == "configure":
+                result = configure_notion(store, args.data_source_id)
+            else:
+                result = export_notion(
+                    store,
+                    args.project_id,
+                    args.experiment_id,
+                    args.destination,
+                    args.data_source_id,
+                )
+        elif args.command == "outbox":
+            ledger = Outbox(store)
+            if args.outbox_action == "enqueue":
+                result = ledger.enqueue(args.project_id, args.experiment_id, args.destination)
+            elif args.outbox_action == "list":
+                result = ledger.list()
+            elif args.outbox_action == "retry":
+                result = ledger.retry(args.event_id)
+            elif args.outbox_action == "resolve":
+                result = ledger.resolve(args.event_id, args.outcome, args.note, args.external_id)
+            else:
+                result = ledger.recover()
         elif args.command == "backup":
             result = create_backup(store, args.destination)
         elif args.command == "restore":
@@ -77,11 +208,21 @@ def main(argv=None):
                 "validation_status": record["summary"]["validation_status"],
                 "report": str(Path(record["artifact_path"]) / "report.md"),
             }
+            try:
+                result["sync"] = after_import(store, record)
+            except ResearchError, OSError, ValueError, KeyError:
+                result["sync"] = {
+                    "status": "PENDING",
+                    "note": "ローカル保存済み。同期設定・配送台帳を確認してください",
+                }
             print(json.dumps(result, ensure_ascii=False, indent=2))
+            if result["sync"]["status"] not in {"DONE", "NOT_CONFIGURED", "UNSUPPORTED_FORMAT"}:
+                return 3
             return 0 if record["summary"]["validation_status"] == "VALID" else 2
         else:
             records = store.records()
             if args.command == "status":
+                deliveries = Outbox(store).list()
                 result = [
                     {
                         "project_id": r["spec"]["project_id"],
@@ -90,7 +231,20 @@ def main(argv=None):
                         "record_type": r["record_type"],
                         "validation_status": r["summary"]["validation_status"],
                         "imported_at": r["imported_at"],
-                        "external_sync": "未実施",
+                        "external_sync": [
+                            {
+                                "destination": d["destination"],
+                                "status": d["status"],
+                                "event_id": d["event_id"],
+                            }
+                            for d in deliveries
+                            if (d["project_id"], d["experiment_id"], d["revision"])
+                            == (
+                                r["spec"]["project_id"],
+                                r["spec"]["experiment_id"],
+                                r["spec"]["revision"],
+                            )
+                        ],
                     }
                     for r in records
                 ]
@@ -101,7 +255,9 @@ def main(argv=None):
                     result = {"verified_imports": len(records)}
                 else:
                     path = store.root / "context" / "latest.md"
-                    atomic_write(path, render_context(records, now()).encode())
+                    atomic_write(
+                        path, render_context(records, now(), Outbox(store).list()).encode()
+                    )
                     result = {"context": str(path)}
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0

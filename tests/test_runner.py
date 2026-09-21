@@ -1,0 +1,101 @@
+import unittest
+
+import test_experiments
+from research_os.runner import Coordinator, quarantine_restored_runs, stage
+from research_os.validation import ResearchError
+
+
+class FakeProcess:
+    identity = {"fixture": "no-real-process"}
+
+    def __init__(self, code):
+        self.code = code
+        self.stopped = False
+
+    def poll(self):
+        return self.code
+
+    def stop(self):
+        self.stopped = True
+        self.code = -15
+
+
+class TestAdapter:
+    def __init__(self, codes):
+        self.codes = iter(codes)
+        self.processes = []
+
+    def authorize(self, fingerprint, spec):
+        pass
+
+    def spawn(self, spec, run, workspace):
+        process = FakeProcess(next(self.codes))
+        self.processes.append(process)
+        return process
+
+
+class RunnerTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture = test_experiments.ProposalTests()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        self.store, self.spec = self.fixture.store, self.fixture.spec
+
+    def test_default_adapter_never_launches(self):
+        runner = Coordinator(self.store)
+        with self.assertRaises(ResearchError):
+            runner.execute(self.spec)
+        self.assertEqual(runner.list(), [])
+
+    def test_stage_uses_committed_code_and_copies_input(self):
+        (self.fixture.repo / "main.py").write_text("changed")
+        destination = self.fixture.root / "staged"
+        stage(self.spec, destination)
+        self.assertEqual((destination / "code/main.py").read_text(), 'print("synthetic fixture")\n')
+        self.fixture.data.write_text("changed input")
+        self.assertEqual((destination / "inputs/000000").read_text(), "synthetic input")
+        self.assertFalse((destination / "code").joinpath("notion.token").exists())
+
+    def test_success_is_collecting_not_completed(self):
+        runner = Coordinator(self.store, TestAdapter([0]))
+        self.assertEqual(runner.execute(self.spec)["status"], "COLLECTING")
+        with self.assertRaises(ResearchError):
+            runner.execute(self.spec)
+
+    def test_failure_does_not_start_remaining_conditions(self):
+        self.spec["runs"].append({"key": "two", "parameters": {}, "seed": None})
+        self.spec["limits"]["max_runs"] = 2
+        adapter = TestAdapter([1, 0])
+        self.assertEqual(Coordinator(self.store, adapter).execute(self.spec)["status"], "FAILED")
+        self.assertEqual(len(adapter.processes), 1)
+
+    def test_timeout_stops_live_handle(self):
+        ticks = iter([0, 0, 6])
+        adapter = TestAdapter([None])
+        result = Coordinator(self.store, adapter, clock=lambda: next(ticks)).execute(self.spec)
+        self.assertEqual(result["status"], "CANCELLED")
+        self.assertTrue(adapter.processes[0].stopped)
+
+    def test_cancel_before_spawn(self):
+        adapter = TestAdapter([0])
+        result = Coordinator(self.store, adapter).execute(self.spec, cancelled=lambda: True)
+        self.assertEqual(result["status"], "CANCELLED")
+        self.assertEqual(adapter.processes, [])
+
+    def test_spawn_failure_becomes_unknown(self):
+        adapter = TestAdapter([])
+        runner = Coordinator(self.store, adapter)
+        with self.assertRaises(StopIteration):
+            runner.execute(self.spec)
+        self.assertEqual(runner.list()[0]["status"], "UNKNOWN")
+        with self.assertRaises(ResearchError):
+            runner.execute(self.spec)
+
+    def test_restore_quarantines_inflight(self):
+        runner = Coordinator(self.store, TestAdapter([0]))
+        runner.execute(self.spec)
+        with self.store.connection() as db:
+            db.execute("UPDATE execution_attempts SET status='RUNNING'")
+            quarantine_restored_runs(db)
+            db.commit()
+        self.assertEqual(runner.list()[0]["status"], "UNKNOWN")
