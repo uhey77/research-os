@@ -1,0 +1,149 @@
+"""SQLite catalog and immutable historical evidence bundles."""
+
+import json
+import os
+import shutil
+import sqlite3
+import tempfile
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+
+from .reports import render_report
+from .validation import ResearchError, canonical, digest, load_import
+
+
+def now():
+    return datetime.now(UTC).isoformat()
+
+
+def atomic_write(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".pending-")
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+class Store:
+    def __init__(self, root):
+        self.root = Path(root).expanduser().resolve()
+
+    @contextmanager
+    def connection(self):
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        db = sqlite3.connect(self.root / "state.sqlite3", timeout=10)
+        db.row_factory = sqlite3.Row
+        try:
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("""CREATE TABLE IF NOT EXISTS historical_imports (
+                project_id TEXT NOT NULL, experiment_id TEXT NOT NULL, revision INTEGER NOT NULL,
+                snapshot_hash TEXT NOT NULL, imported_at TEXT NOT NULL, record_json TEXT NOT NULL,
+                PRIMARY KEY (project_id, experiment_id, revision))""")
+            db.commit()
+            yield db
+        finally:
+            db.close()
+
+    def records(self):
+        with self.connection() as db:
+            return [
+                json.loads(row[0])
+                for row in db.execute(
+                    "SELECT record_json FROM historical_imports ORDER BY imported_at DESC"
+                )
+            ]
+
+    def import_results(self, path):
+        return self._save_import(*load_import(path))
+
+    def import_dclg(self, repository, revision=1):
+        from .dclg_import import load_dclg_comparison
+
+        return self._save_import(*load_dclg_comparison(repository, revision))
+
+    def _save_import(self, spec, summary, blobs, snapshot):
+        key = (spec["project_id"], spec["experiment_id"], spec["revision"])
+        destination = self.root / "artifacts" / key[0] / key[1] / f"rev-{key[2]}" / snapshot
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT record_json FROM historical_imports WHERE project_id=? AND experiment_id=? AND revision=?",
+                key,
+            ).fetchone()
+            if existing:
+                record = json.loads(existing[0])
+                if record["snapshot_hash"] != snapshot:
+                    raise ResearchError(
+                        "同じ実験ID・revisionに異なる結果があります。元の記録を残し、revisionを増やしてください"
+                    )
+                self.verify(record)
+                return record, False
+            record = {
+                "spec": spec,
+                "summary": summary,
+                "snapshot_hash": snapshot,
+                "imported_at": now(),
+                "record_type": "HISTORICAL_IMPORT",
+                "approval_reference": None,
+                "artifact_path": str(destination),
+            }
+            blobs["summary.json"] = (canonical(summary) + "\n").encode()
+            blobs["report.md"] = render_report(record).encode()
+            record["artifact_hashes"] = {name: digest(data) for name, data in blobs.items()}
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            staging = Path(tempfile.mkdtemp(prefix=".pending-", dir=destination.parent))
+            try:
+                for name, data in blobs.items():
+                    atomic_write(staging / name, data)
+                atomic_write(staging / "record.json", (canonical(record) + "\n").encode())
+                # A previous process may have saved the bundle before committing SQLite.
+                # Reconcile that exact bundle; never silently replace uncertain evidence.
+                if destination.exists():
+                    saved = json.loads((destination / "record.json").read_text())
+                    if (
+                        saved["snapshot_hash"] != snapshot
+                        or saved["spec"] != spec
+                        or saved["summary"] != summary
+                    ):
+                        raise ResearchError(
+                            "未登録の保存結果が一致しません。手動で照合してください"
+                        )
+                    self.verify(saved)
+                    record = saved
+                else:
+                    os.rename(staging, destination)
+                db.execute(
+                    "INSERT INTO historical_imports VALUES (?, ?, ?, ?, ?, ?)",
+                    (*key, snapshot, record["imported_at"], canonical(record)),
+                )
+                db.commit()
+            finally:
+                if staging.exists():
+                    shutil.rmtree(staging)
+        return record, True
+
+    def verify(self, record):
+        base = Path(record["artifact_path"])
+        if not base.is_relative_to(self.root / "artifacts"):
+            raise ResearchError("成果物の保存先が状態ディレクトリ外です")
+        for name, expected in record["artifact_hashes"].items():
+            file = (base / name).resolve()
+            if (
+                not file.is_relative_to(base)
+                or not file.is_file()
+                or digest(file.read_bytes()) != expected
+            ):
+                raise ResearchError(f"保存済み成果物の欠損または変更を検出しました: {name}")
+        if (
+            not (base / "record.json").is_file()
+            or json.loads((base / "record.json").read_text()) != record
+        ):
+            raise ResearchError("成果物のrecord.jsonと台帳が一致しません")

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "project_id": "synthetic-demo",
+  "experiment_id": "DEMO-001",
+  "revision": 1,
+  "question": "合成データを使い、取り込みとレポートの動作を確認する",
+  "evaluation": {
+    "metric": "example_score",
+    "unit": "points",
+    "evaluator_revision": "synthetic-v1",
+    "comparison_group": "synthetic-fixture-only",
+    "aggregation": "mean"
+  },
+  "runs": [
+    {"run_id": "RUN-001", "condition": "合成値1", "metrics_file": "run-001.json"},
+    {"run_id": "RUN-002", "condition": "合成値2", "metrics_file": "run-002.json"}
+  ]
+}
