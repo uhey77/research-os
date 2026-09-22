@@ -82,11 +82,19 @@ def post(url, body):
 def message(event):
     p = event["payload"]
     # Explicit whitelist: no source paths, raw files, free-form research text, or code.
+    kind = p.get("record_type")
+    description = (
+        "Dailyを更新しました。考察・次の作業はNotionを確認してください。"
+        if kind == "DAILY"
+        else "自動実験のコマンド終了後に出力を検査しました。"
+        if kind == "AUTOMATED_EXECUTION"
+        else "既存結果の記録です。実験の再実行・AI分析は行っていません。"
+    )
     text = (
         f"Research Agent：保存済み結果の登録\n"
         f"実験: {event['experiment_id']} / revision {event['revision']}\n"
         f"検査: {p['summary'].get('validation_status', '未確認')}\n"
-        "既存結果の記録です。実験の再実行・AI分析は行っていません。\n"
+        f"{description}\n"
         f"Event: {event['event_id']}"
     )
     return {"text": text, "mrkdwn": False, "unfurl_links": False, "unfurl_media": False}

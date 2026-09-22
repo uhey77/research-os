@@ -7,6 +7,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
+from . import autonomy, daily
 from .backup import create_backup, restore_backup
 from .discovery import discover_dclg
 from .experiments import Proposals
@@ -66,7 +67,7 @@ def main(argv=None):
         "--note", required=True, help="送信処理の停止確認と照合の根拠。秘密情報禁止"
     )
     resolve.add_argument("--external-id", help="配送成功を確認したページ・メッセージID")
-    notion = commands.add_parser("notion", help="Notion向け送信データの準備（通信なし）")
+    notion = commands.add_parser("notion", help="Notion向け送信データの準備と認証設定")
     notion_actions = notion.add_subparsers(dest="notion_action", required=True)
     exporter = notion_actions.add_parser("export")
     exporter.add_argument("project_id")
@@ -92,7 +93,7 @@ def main(argv=None):
     notification = sync_actions.add_parser("notify", help="Notion保存確認済みの結果を通知")
     notification.add_argument("event_id")
     notification.add_argument("--notion-destination", required=True)
-    immediate = sync_actions.add_parser("enable-immediate", help="DCLG登録直後の同期を有効化")
+    immediate = sync_actions.add_parser("enable-immediate", help="対応形式の登録直後同期を有効化")
     immediate.add_argument("--notion-destination", required=True)
     immediate.add_argument("--data-source-id", required=True)
     immediate.add_argument("--slack-destination", required=True)
@@ -111,10 +112,56 @@ def main(argv=None):
     preflight.add_argument("project_id")
     preflight.add_argument("experiment_id")
     preflight.add_argument("--revision", type=int, required=True)
+    autonomous = commands.add_parser("autonomy", help="隔離した実験の実行・自動収集")
+    auto_actions = autonomous.add_subparsers(dest="autonomy_action", required=True)
+    auto_setup = auto_actions.add_parser("configure", help="明示した範囲の自動実験を有効にする")
+    auto_setup.add_argument("--repository", required=True, type=Path)
+    auto_setup.add_argument("--project-id", required=True)
+    auto_setup.add_argument("--image", required=True, help="ローカルDockerイメージのsha256 ID")
+    auto_setup.add_argument("--daily-seconds", required=True, type=int)
+    auto_setup.add_argument("--cpus", type=int, default=2)
+    auto_setup.add_argument("--memory", default="2g")
+    auto_actions.add_parser("status")
+    auto_actions.add_parser("disable", help="今後の自動実験起動を無効化（実行中は別途停止）")
+    auto_run = auto_actions.add_parser("run", help="固定仕様を実行して結果を自動収集・同期")
+    auto_run.add_argument("spec_file", type=Path)
+    auto_collect = auto_actions.add_parser("collect", help="正常終了した実験の収集・同期を再開")
+    auto_collect.add_argument("attempt_id")
+    auto_reconcile = auto_actions.add_parser(
+        "reconcile", help="UNKNOWNのコンテナ停止状態を照合（再実行なし）"
+    )
+    auto_reconcile.add_argument("attempt_id")
+    daily_parser = commands.add_parser("daily", help="Dailyを保存・任意でNotionとSlackへ同期")
+    daily_parser.add_argument("--brief", type=Path, help="考察・次の作業・限界のJSON")
+    daily_parser.add_argument("--publish", action="store_true")
     args = parser.parse_args(argv)
     store = Store(args.state_dir)
     try:
-        if args.command == "experiment":
+        if args.command == "daily":
+            result = daily.build(store, args.brief, publish=args.publish)
+        elif args.command == "autonomy":
+            if args.autonomy_action == "configure":
+                result = autonomy.configure(
+                    store,
+                    args.repository,
+                    args.project_id,
+                    args.image,
+                    args.daily_seconds,
+                    args.cpus,
+                    args.memory,
+                )
+            elif args.autonomy_action == "disable":
+                (store.root / "autonomy.json").unlink(missing_ok=True)
+                result = {"enabled": False}
+            elif args.autonomy_action == "status":
+                result = autonomy.status(store)
+            elif args.autonomy_action == "reconcile":
+                result = autonomy.reconcile(store, args.attempt_id)
+            elif args.autonomy_action == "collect":
+                result = autonomy.collect(store, args.attempt_id)
+            else:
+                result = autonomy.execute(store, args.spec_file)
+        elif args.command == "experiment":
             proposals = Proposals(store)
             if args.experiment_action == "register":
                 result = proposals.register(args.spec_file)
@@ -136,8 +183,8 @@ def main(argv=None):
                 "notion": "HTTP同期対応・認証設定は接続時に確認",
                 "slack": "Webhook送信対応・設定は送信時に確認",
                 "github_publish": "未設定",
-                "execution": "未実装・無効",
-                "approval_boundary": "固定仕様の登録・再検査対応。OS権限分離は未検証",
+                "execution": "Docker実行対応。autonomy statusで有効化・実行履歴を確認",
+                "approval_boundary": "自動実行は設定済み範囲と予算を確認。Agentと設定管理者の権限分離は保証しない",
                 "background_analysis": "無効",
                 "external_writes": "明示送信・登録直後同期を設定した場合に有効",
             }
@@ -260,6 +307,15 @@ def main(argv=None):
                     )
                     result = {"context": str(path)}
         print(json.dumps(result, ensure_ascii=False, indent=2))
+        if args.command in {"autonomy", "daily"} and isinstance(result, dict):
+            if result.get("status") in {"FAILED", "CANCELLED", "UNKNOWN"}:
+                return 2
+            synchronization = result.get("sync")
+            if isinstance(synchronization, dict) and synchronization.get("status") not in {
+                "DONE",
+                "LOCAL_ONLY",
+            }:
+                return 3
         return 0
     except (ResearchError, OSError, sqlite3.Error, ValueError, KeyError) as exc:
         print(f"エラー: {exc}", file=sys.stderr)

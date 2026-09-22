@@ -1,5 +1,7 @@
 # 承認型実行の準備
 
+2026-09-22追記：本文は当初の候補登録機能の説明です。設定済み範囲のDocker実行は別の `autonomy run` で提供します。[現在の運用手順](autonomy-operations.md)を参照してください。既定Coordinatorとexperiment checkは承認済み実行を意味しません。
+
 実行仕様v2を保存・再検査する `experiment register/list/check` を追加した。過去結果取り込みとは独立し、承認や実験成功を捏造しない。実験を起動するコマンド・承認の発行コマンドはまだ提供しない。
 
 ```sh

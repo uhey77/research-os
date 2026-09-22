@@ -81,8 +81,10 @@ def load_import(path):
         raise ResearchError("evaluationが必要です")
     for field in ("metric", "unit", "evaluator_revision", "comparison_group"):
         require_text(evaluation.get(field), f"evaluation.{field}")
-    if evaluation.get("aggregation") != "mean":
-        raise ResearchError("現在の取り込み形式で対応するaggregationはmeanのみです")
+    if evaluation.get("aggregation") not in {"mean", "none"}:
+        raise ResearchError(
+            "aggregationはmean（平均）またはnone（条件別・集計なし）を指定してください"
+        )
     runs = spec.get("runs")
     if not isinstance(runs, list) or not runs:
         raise ResearchError("予定条件をすべて含むrunsが必要です")
@@ -146,7 +148,7 @@ def load_import(path):
         )
     valid = all(run["valid"] for run in results)
     mean = None
-    if valid:
+    if valid and evaluation["aggregation"] == "mean":
         values: list[int | float] = []
         for result in results:
             numeric_value = result["value"]
@@ -163,7 +165,7 @@ def load_import(path):
         "validation_status": "VALID" if valid else "INVALID",
         "planned_runs": len(runs),
         "valid_runs": sum(run["valid"] for run in results),
-        "aggregation": "mean",
+        "aggregation": evaluation["aggregation"],
         "value": mean,
         "evaluation": evaluation,
         "runs": results,

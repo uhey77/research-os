@@ -40,6 +40,7 @@ def stage(spec, destination):
         code = destination / "code"
         code.mkdir()
         tree = git(spec["repository"], "ls-tree", "-rz", "--full-tree", spec["code_commit"])
+        links = []
         for entry in tree.split(b"\0"):
             if not entry:
                 continue
@@ -50,12 +51,24 @@ def stage(spec, destination):
                 path.is_absolute()
                 or ".." in path.parts
                 or kind != b"blob"
-                or mode not in {b"100644", b"100755"}
+                or mode not in {b"100644", b"100755", b"120000"}
             ):
                 raise ResearchError("固定コードに未対応のリンク・サブモジュールがあります")
             target = code / path
-            atomic_write(target, git(spec["repository"], "cat-file", "blob", oid.decode()))
+            content = git(spec["repository"], "cat-file", "blob", oid.decode())
+            if mode == b"120000":
+                links.append((target, content.decode()))
+                continue
+            atomic_write(target, content)
             target.chmod(0o500 if mode == b"100755" else 0o400)
+        for target, link in links:
+            if Path(link).is_absolute():
+                raise ResearchError("固定コードに絶対パスのリンクがあります")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.symlink_to(link)
+        for target, _ in links:
+            if not target.resolve().is_relative_to(code):
+                raise ResearchError("固定コードに範囲外のリンクがあります")
         if (
             digest((code / spec["environment_lock_path"]).read_bytes())
             != spec["environment_lock_sha256"]
@@ -162,16 +175,19 @@ class Coordinator:
             )
             db.commit()
         process = None
+        spawn_attempted = False
         deadline = self.clock() + spec["limits"]["max_elapsed_seconds"]
         try:
             workspace = self.store.root / "execution" / attempt
             stage(spec, workspace)
             for run in spec["runs"]:
+                spawn_attempted = False
                 if cancelled() or self.clock() >= deadline:
                     self.event(attempt, "CANCELLED", "起動前に停止要求または期限超過")
                     return next(row for row in self.list() if row["attempt_id"] == attempt)
                 # Revalidate authorization/expiry/revocation immediately before every spawn.
                 self.adapter.authorize(fingerprint, spec)
+                spawn_attempted = True
                 process = self.adapter.spawn(spec, run, workspace)
                 self.event(
                     attempt,
@@ -204,6 +220,10 @@ class Coordinator:
                     process.stop()
                 except Exception:
                     pass
-            self.event(attempt, "UNKNOWN", "起動・実行・記録の中断。再投入前に照合が必要")
+            self.event(
+                attempt,
+                "UNKNOWN" if spawn_attempted else "FAILED",
+                "起動・実行・記録の中断。再投入前に照合が必要",
+            )
             raise
         return next(row for row in self.list() if row["attempt_id"] == attempt)

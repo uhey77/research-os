@@ -179,7 +179,7 @@ class ImportTests(unittest.TestCase):
         self.store.import_results(self.manifest)
         with contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(main(["--state-dir", str(self.store.root), "doctor"]), 0)
-        self.assertEqual(json.loads(output.getvalue())["execution"], "未実装・無効")
+        self.assertIn("autonomy status", json.loads(output.getvalue())["execution"])
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(main(["--state-dir", str(self.store.root), "context", "build"]), 0)
         context = (self.store.root / "context/latest.md").read_text()

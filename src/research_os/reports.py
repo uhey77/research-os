@@ -6,27 +6,36 @@ def line(value):
 
 
 def render_report(record):
+    if record["summary"].get("kind") == "daily":
+        return render_daily(record)
     if record["summary"].get("kind") == "dclg-unit-comparison":
         return render_dclg_report(record)
     spec, summary = record["spec"], record["summary"]
+    executed = record.get("execution")
     rows = [
         f"# {line(spec['experiment_id'])} / revision {spec['revision']}",
         "",
-        "記録種別：過去の結果として取り込み。Research OSによる実行・承認の記録ではありません。",
+        "記録種別：Research OSによる自動実験。各コマンドの終了後に出力を検査しました。"
+        if executed
+        else "記録種別：過去の結果として取り込み。Research OSによる実行・承認の記録ではありません。",
         f"取り込み日時：{record['imported_at']}",
         f"取り込みID：{record['snapshot_hash']}",
         "",
         "## 問い・条件",
         line(spec["question"]),
         "",
-        "以下の条件は取り込み時の申告です。実験前に固定されていたことは検証していません。",
+        "条件は実行前の固定仕様に記録しています。"
+        if executed
+        else "以下の条件は取り込み時の申告です。実験前に固定されていたことは検証していません。",
         f"評価器：{line(spec['evaluation']['evaluator_revision'])}",
         f"比較条件：{line(spec['evaluation']['comparison_group'])}",
         "",
         "## 観測された事実",
         f"数値検査：{summary['validation_status']} / 有効 {summary['valid_runs']} / 予定 {summary['planned_runs']}",
         f"主要指標：{line(spec['evaluation']['metric'])} / 単位：{line(spec['evaluation']['unit'])}",
-        f"平均：{summary['value'] if summary['value'] is not None else '未集計（欠測または不一致あり）'}",
+        f"平均：{summary['value'] if summary['value'] is not None else '未集計（欠測または不一致あり）'}"
+        if summary["aggregation"] == "mean"
+        else "条件別に表示します。条件間の集計は行いません。",
         "",
         "| Run | 条件 | 値 | 検査 | 保存済み出典 |",
         "|---|---|---|---|---|",
@@ -45,16 +54,20 @@ def render_report(record):
         "",
         "## まだ言えないこと",
         "数値検査は、研究上の正しさや条件の申告内容を保証しません。",
-        "元の実行時刻・終了コード・コードcommit・依存環境・入力データは、この取り込み形式では検証していません。",
+        "固定仕様と実行記録はexecution-spec.json・execution.jsonに保存しています。環境イメージの内容の正しさは別途確認が必要です。"
+        if executed
+        else "元の実行時刻・終了コード・コードcommit・依存環境・入力データは、この取り込み形式では検証していません。",
         "欠測・不一致のあるrunを除外して平均を計算することはありません。",
         "",
         "## 次の実験候補",
-        "未登録。実験は実行していません。",
+        "未登録。" if executed else "未登録。実験は実行していません。",
         "",
         "## 本人の考察・判断",
         "別の本人メモに記録してください。このファイルは生成物です。",
         "",
     ]
+    if executed:
+        rows.insert(5, f"実行ID：{executed['attempt_id']} / code commit：{executed['code_commit']}")
     return "\n".join(rows)
 
 
@@ -64,7 +77,7 @@ def render_context(records, generated_at, deliveries=None):
         "",
         f"生成日時：{generated_at}",
         "Notionメモの取得日時：未取得（接続未設定）",
-        "以下はローカルに取り込んだ過去の結果です。",
+        "以下はローカルに保存した研究記録です。",
         "外部同期：配送台帳を参照。実サービスの現在の状態は再取得していません。"
         if deliveries is not None
         else "外部同期：この文脈には配送台帳が含まれていません。",
@@ -76,6 +89,8 @@ def render_context(records, generated_at, deliveries=None):
         value_text = (
             "4条件を個別に照合（条件間の平均なし）"
             if summary.get("kind") == "dclg-unit-comparison"
+            else "Daily（数値集計なし）"
+            if summary.get("kind") == "daily"
             else f"{summary['value']} {line(spec['evaluation']['unit'])}"
         )
         rows += [
@@ -197,3 +212,30 @@ def render_dclg_report(record):
         "",
     ]
     return "\n".join(rows)
+
+
+def render_daily(record):
+    summary = record["summary"]
+    rows = [
+        f"# Daily / {record['spec']['experiment_id']}",
+        "",
+        "ローカル台帳に基づく研究状況です。外部サービスの現況を再取得したものではありません。",
+        "",
+        "## 観測された事実",
+    ]
+    rows += ["- " + line(item) for item in summary["observations"]] or ["新しい記録はありません。"]
+    rows += [
+        "",
+        "## AIによる解釈",
+        *["- " + line(item) for item in summary["findings"]],
+        "",
+        "## 次の実験候補",
+        *["- " + line(item) for item in summary["next_actions"]],
+        "",
+        "## まだ言えないこと",
+        *["- " + line(item) for item in summary["limitations"]],
+        "",
+        "## 本人の考察・判断",
+        "Notionの本人メモに記録してください。",
+    ]
+    return "\n".join(rows) + "\n"

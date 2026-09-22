@@ -99,3 +99,50 @@ class RunnerTests(unittest.TestCase):
             quarantine_restored_runs(db)
             db.commit()
         self.assertEqual(runner.list()[0]["status"], "UNKNOWN")
+
+
+class StagingLinkTests(unittest.TestCase):
+    def test_only_internal_links_are_allowed(self):
+        import subprocess
+
+        from research_os.experiments import git
+
+        fixture = test_experiments.ProposalTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        link = fixture.repo / "link.py"
+        for destination, folder, allowed in [
+            ("main.py", "internal", True),
+            ("../outside", "external", False),
+        ]:
+            link.unlink(missing_ok=True)
+            link.symlink_to(destination)
+            subprocess.run(["git", "-C", str(fixture.repo), "add", "link.py"], check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(fixture.repo),
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-qm",
+                    folder,
+                ],
+                check=True,
+            )
+            fixture.spec["code_commit"] = git(fixture.repo, "rev-parse", "HEAD").decode().strip()
+            if allowed:
+                stage(fixture.spec, fixture.root / folder)
+                self.assertEqual(
+                    (fixture.root / folder / "code/link.py").read_text(),
+                    'print("synthetic fixture")\n',
+                )
+            else:
+                with self.assertRaises(ResearchError):
+                    stage(fixture.spec, fixture.root / folder)
+                self.assertFalse((fixture.root / folder).exists())

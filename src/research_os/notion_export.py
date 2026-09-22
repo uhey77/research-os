@@ -57,9 +57,8 @@ def export_notion(store, project_id, experiment_id, destination, data_source_id)
         raise ResearchError("指定した取り込み記録がありません")
     record = max(records, key=lambda r: r["spec"]["revision"])
     store.verify(record)
-    # The current formatter has a bounded, reviewed DCLG report template.
-    if record["summary"].get("kind") != "dclg-unit-comparison":
-        raise ResearchError("現在のNotion出力はDCLG比較形式のみ対応しています")
+    if not supports_sync(record):
+        raise ResearchError("この記録形式の自動同期には対応していません")
     body = _notion_report(record)
     binding = canonical({"service": "notion", "data_source_id": data_source_id})
     with store.connection() as db:
@@ -77,28 +76,39 @@ def export_notion(store, project_id, experiment_id, destination, data_source_id)
     if item["snapshot_hash"] != record["snapshot_hash"]:
         raise ResearchError("準備中に新しい結果が登録されました。再度出力してください")
     spec, summary = record["spec"], record["summary"]
+    dclg = summary.get("kind") == "dclg-unit-comparison"
+    daily = summary.get("kind") == "daily"
+    executed = record.get("execution") is not None
+    planned = summary["planned_conditions"] if dclg else summary["planned_runs"]
+    valid = summary["validated_conditions"] if dclg else summary["valid_runs"]
     properties = {
         "Name": (
             "【接続テスト・架空データ】Research Agent同期検証"
             if project_id == "research-os-selftest"
-            else "DCLG：ベクトル長をそろえた条件と従来条件の比較"
+            else (
+                "DCLG：ベクトル長をそろえた条件と従来条件の比較"
+                if dclg
+                else ("Daily：" if daily else "自動実験：") + experiment_id
+            )
         ),
         "Project ID": project_id,
         "Experiment ID": experiment_id,
         "Revision": spec["revision"],
-        "Record Type": "過去結果の取り込み",
-        "Execution Status": "未確認",
+        "Record Type": "Daily" if daily else "自動実験" if executed else "過去結果の取り込み",
+        "Execution Status": "完了" if executed else "未確認",
         "Validation Status": "適合" if summary["validation_status"] == "VALID" else "不適合",
         # Validation of historical conditions is not evidence of successful executions.
-        "Planned Runs": summary["planned_conditions"],
-        "Completed Runs": None,
+        "Planned Runs": planned,
+        "Completed Runs": planned if executed else None,
         "Metric Name": spec["evaluation"]["metric"],
         "Unit": spec["evaluation"]["unit"],
-        "Metric Value": None,
-        "Comparison Group": "モデル・正規化条件ごとに分離。4条件の平均なし",
+        "Metric Value": None if dclg or daily else summary["value"],
+        "Comparison Group": "モデル・正規化条件ごとに分離。4条件の平均なし"
+        if dclg
+        else spec["evaluation"]["comparison_group"],
         "date:Last Observed:start": record["imported_at"],
         "date:Last Observed:is_datetime": 1,
-        "Analysis Status": "未実施",
+        "Analysis Status": "完了" if daily and summary.get("analysis_performed") else "未実施",
         "Review Status": "未確認",
         "Snapshot Hash": record["snapshot_hash"],
         "Last Event ID": item["event_id"],
@@ -106,8 +116,12 @@ def export_notion(store, project_id, experiment_id, destination, data_source_id)
     content = (
         body
         + f"\n\n配送イベントID：{item['event_id']}\n"
-        + f"検査済み条件：{summary['validated_conditions']}/{summary['planned_conditions']}"
-        + "（Research OSによる実験の実行完了件数ではありません）。\n\n"
+        + f"検査済み条件：{valid}/{planned}"
+        + (
+            "（コマンド終了後の出力検査）。\n\n"
+            if executed
+            else "（Research OSによる実験の実行完了件数ではありません）。\n\n"
+        )
         + "## 本人メモ\nここは本人の考察・判断を記入する欄です。自動更新の対象外です。"
     )
     request = {
@@ -120,5 +134,12 @@ def export_notion(store, project_id, experiment_id, destination, data_source_id)
         "existing_page_id": item["target_external_id"],
         "request_hash": digest(canonical(request).encode()),
         "request": request,
-        "transport": "Notion MCPによる対話中の配送。自動送信はしない",
+        "transport": "ローカル送信データ。配送は別の同期処理が担当",
     }
+
+
+def supports_sync(record):
+    return (
+        record["summary"].get("kind") in {"dclg-unit-comparison", "daily"}
+        or record.get("record_type") == "AUTOMATED_EXECUTION"
+    )

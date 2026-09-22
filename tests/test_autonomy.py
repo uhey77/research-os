@@ -1,0 +1,250 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import test_experiments
+from research_os import autonomy, daily
+from research_os.docker_runner import DockerAdapter
+from research_os.notion_export import export_notion
+from research_os.reports import render_report
+from research_os.runner import Coordinator
+from research_os.slack import message
+from research_os.store import Store
+from research_os.validation import ResearchError, canonical, digest
+
+IMAGE = "sha256:" + "a" * 64
+
+
+class DailyTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.store = Store(Path(self.tmp.name) / "state")
+
+    def test_daily_idempotent_and_no_fake_experiment(self):
+        first = daily.build(self.store, day="2026-09-22")
+        second = daily.build(self.store, day="2026-09-22")
+        self.assertTrue(first["created"])
+        self.assertFalse(second["created"])
+        record = self.store.records()[0]
+        self.assertEqual(record["record_type"], "DAILY")
+        self.assertNotIn("平均：", render_report(record))
+        exported = export_notion(
+            self.store,
+            "research-daily",
+            "DAILY-2026-09-22",
+            "notion:test",
+            "11111111-2222-4333-8444-555555555555",
+        )
+        props = exported["request"]["pages"][0]["properties"]
+        self.assertEqual(props["Record Type"], "Daily")
+        self.assertIsNone(props["Completed Runs"])
+        self.assertFalse(daily.build(self.store, day="2026-09-22")["created"])
+
+    def test_analysis_change_keeps_previous_revision(self):
+        daily.build(self.store, day="2026-09-22")
+        brief = Path(self.tmp.name) / "brief.json"
+        brief.write_text(
+            json.dumps(
+                {"findings": ["Observed"], "next_actions": ["Next"], "limitations": ["Limit"]}
+            )
+        )
+        daily.build(self.store, brief, day="2026-09-22")
+        self.assertEqual(sorted(r["spec"]["revision"] for r in self.store.records()), [1, 2])
+        self.assertFalse(daily.build(self.store, brief, day="2026-09-22")["created"])
+
+    def test_publish_uses_receipt_gated_sync(self):
+        with patch("research_os.daily.after_import", return_value={"status": "DONE"}) as sync:
+            daily.build(self.store, publish=False)
+            sync.assert_not_called()
+            daily.build(self.store, publish=True)
+            self.assertEqual(sync.call_count, 1)
+
+
+class AutonomousTests(unittest.TestCase):
+    def setUp(self):
+        fixture = test_experiments.ProposalTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.store, self.spec, self.root, self.repo = (
+            fixture.store,
+            fixture.spec,
+            fixture.root,
+            fixture.repo,
+        )
+        self.spec["limits"]["max_elapsed_seconds"] = 30
+        self.spec["evaluation"]["aggregation"] = "mean"
+        self.spec["output_directory"] = str(
+            self.store.root
+            / "results"
+            / self.spec["project_id"]
+            / self.spec["experiment_id"]
+            / "rev-1"
+        )
+        self.spec["inputs"]["manifest"] = str(self.root / "empty.json")
+        (self.root / "empty.json").write_text('{"files":[]}')
+        self.spec["inputs"]["manifest_sha256"] = digest((self.root / "empty.json").read_bytes())
+        self.path = self.root / "spec.json"
+        self.policy = {
+            "repository": str(self.repo),
+            "project_id": self.spec["project_id"],
+            "image": IMAGE,
+            "daily_seconds": 60,
+            "cpus": 1,
+            "memory": "512m",
+        }
+        self.store.root.mkdir(exist_ok=True)
+        (self.store.root / "autonomy.json").write_text(canonical(self.policy))
+        self.write_spec()
+
+    def write_spec(self):
+        self.path.write_text(canonical(self.spec))
+
+    def test_unconfigured_never_launches(self):
+        (self.store.root / "autonomy.json").unlink()
+        with self.assertRaises(ResearchError):
+            autonomy.execute(self.store, self.path)
+
+    def test_budget_and_duplicate_reservation_block_launch(self):
+        with (
+            patch("research_os.docker_runner.image_id"),
+            patch.object(Coordinator, "execute", return_value={"status": "FAILED"}) as execute,
+        ):
+            autonomy.execute(self.store, self.path)
+            with self.assertRaises(ResearchError):
+                autonomy.execute(self.store, self.path)
+            self.spec["experiment_id"] = "another"
+            self.spec["output_directory"] = str(
+                self.store.root / "results" / self.spec["project_id"] / "another" / "rev-1"
+            )
+            self.spec["limits"]["max_elapsed_seconds"] = 40
+            self.write_spec()
+            with self.assertRaises(ResearchError):
+                autonomy.execute(self.store, self.path)
+            self.assertEqual(execute.call_count, 1)
+
+    def test_failure_before_any_attempt_keeps_charge_without_blocking_forever(self):
+        with (
+            patch("research_os.docker_runner.image_id"),
+            patch.object(Coordinator, "execute", side_effect=OSError("crash")),
+        ):
+            with self.assertRaises(OSError):
+                autonomy.execute(self.store, self.path)
+        self.assertEqual(autonomy.status(self.store)["reservations"][0]["status"], "FAILED")
+
+    def test_collection_and_sync_without_reexecution(self):
+        class Process:
+            identity = {"fixture": True}
+
+            def poll(self):
+                return 0
+
+        class Adapter:
+            def authorize(inner, *args):
+                pass
+
+            def spawn(inner, spec, run, workspace):
+                (workspace / "runtime-policy.json").write_text(canonical(self.policy))
+                output = workspace / "output" / run["key"]
+                output.mkdir()
+                (output / "metrics.json").write_text('{"value": 2.5}')
+                return Process()
+
+        result = Coordinator(self.store, Adapter()).execute(self.spec)
+        with patch("research_os.autonomy.after_import", return_value={"status": "DONE"}):
+            collected = autonomy.collect(self.store, result["attempt_id"])
+            self.assertEqual(collected["status"], "COMPLETED")
+            again = autonomy.collect(self.store, result["attempt_id"])
+            self.assertEqual(again["status"], "COMPLETED")
+        record = self.store.records()[0]
+        self.assertEqual(record["record_type"], "AUTOMATED_EXECUTION")
+        self.assertEqual(record["execution"]["image"], IMAGE)
+        self.assertIn("自動実験", render_report(record))
+        self.assertNotIn("実験は実行していません", render_report(record))
+        self.store.verify(record)
+        exported = export_notion(
+            self.store,
+            self.spec["project_id"],
+            self.spec["experiment_id"],
+            "notion:test",
+            "11111111-2222-4333-8444-555555555555",
+        )
+        self.assertEqual(exported["request"]["pages"][0]["properties"]["Metric Value"], 2.5)
+
+    def test_reconcile_never_restarts_a_container(self):
+        class FailingAdapter:
+            def authorize(inner, *args):
+                pass
+
+            def spawn(inner, spec, run, workspace):
+                (workspace / (run["key"] + ".container.json")).write_text(
+                    canonical({"name": "research-os-" + "a" * 32})
+                )
+                raise OSError("start response lost")
+
+        coordinator = Coordinator(self.store, FailingAdapter())
+        with self.assertRaises(OSError):
+            coordinator.execute(self.spec)
+        attempt = coordinator.list()[0]
+        with patch(
+            "research_os.docker_runner.docker",
+            return_value=canonical({"Status": "running", "Running": True}),
+        ):
+            with self.assertRaises(ResearchError):
+                autonomy.reconcile(self.store, attempt["attempt_id"])
+        self.assertEqual(coordinator.list()[0]["status"], "UNKNOWN")
+        with patch(
+            "research_os.docker_runner.docker",
+            return_value=canonical({"Status": "created", "Running": False, "ExitCode": 128}),
+        ) as calls:
+            result = autonomy.reconcile(self.store, attempt["attempt_id"])
+            self.assertEqual(result["status"], "FAILED")
+            self.assertTrue(all(c.args[0] == "inspect" for c in calls.call_args_list))
+
+    def test_docker_mounts_and_network_are_restricted(self):
+        workspace = self.root / "workspace"
+        (workspace / "output").mkdir(parents=True)
+        adapter = DockerAdapter(self.policy, "hash", 10**12)
+        with patch("research_os.docker_runner.docker", return_value="id") as call:
+            adapter.spawn(self.spec, self.spec["runs"][0], workspace)
+        args = call.call_args_list[0].args
+        self.assertEqual(args[args.index("--network") + 1], "none")
+        self.assertIn("--read-only", args)
+        self.assertNotIn(str(self.store.root / "secrets"), " ".join(args))
+        self.assertNotIn("docker.sock", " ".join(args))
+        self.assertIn("/usr/bin/timeout", args)
+
+    def test_slack_distinguishes_automatic_execution(self):
+        result = message(
+            {
+                "payload": {
+                    "record_type": "AUTOMATED_EXECUTION",
+                    "summary": {"validation_status": "VALID"},
+                },
+                "experiment_id": "test",
+                "revision": 1,
+                "event_id": "test",
+            }
+        )
+        self.assertIn("自動実験", result["text"])
+        self.assertNotIn("再実行・AI分析は行っていません", result["text"])
+
+
+class ConditionalAggregationTests(unittest.TestCase):
+    def test_none_does_not_average_conditions(self):
+        import shutil
+
+        from research_os.validation import load_import
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for source in Path("examples/historical").glob("*.json"):
+                shutil.copyfile(source, root / source.name)
+            manifest = json.loads((root / "import.json").read_text())
+            manifest["evaluation"]["aggregation"] = "none"
+            (root / "import.json").write_text(json.dumps(manifest))
+            _, summary, _, _ = load_import(root / "import.json")
+            self.assertEqual(summary["validation_status"], "VALID")
+            self.assertIsNone(summary["value"])

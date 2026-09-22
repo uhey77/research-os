@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from .notion_export import export_notion
+from .notion_export import export_notion, supports_sync
 from .outbox import Outbox
 from .slack import send_one
 from .validation import ResearchError
@@ -12,7 +12,7 @@ def prepare(store, notion_destination, data_source_id, slack_destination):
     """Idempotent local preparation; Notion writes are performed by the connector."""
     latest = {}
     for record in store.records():
-        if record["summary"].get("kind") != "dclg-unit-comparison":
+        if not supports_sync(record):
             continue
         spec = record["spec"]
         key = (spec["project_id"], spec["experiment_id"])
@@ -122,7 +122,7 @@ def after_import(store, record):
     path = store.root / "immediate-sync.json"
     if not path.exists():
         return {"status": "NOT_CONFIGURED"}
-    if record["summary"].get("kind") != "dclg-unit-comparison":
+    if not supports_sync(record):
         return {"status": "UNSUPPORTED_FORMAT"}
     config = json.loads(path.read_text())
     spec = record["spec"]

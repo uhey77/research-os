@@ -1,5 +1,6 @@
 """SQLite catalog and immutable historical evidence bundles."""
 
+import html
 import json
 import os
 import shutil
@@ -72,7 +73,9 @@ class Store:
 
         return self._save_import(*load_dclg_comparison(repository, revision))
 
-    def _save_import(self, spec, summary, blobs, snapshot):
+    def _save_import(
+        self, spec, summary, blobs, snapshot, *, execution=None, record_type="HISTORICAL_IMPORT"
+    ):
         key = (spec["project_id"], spec["experiment_id"], spec["revision"])
         destination = self.root / "artifacts" / key[0] / key[1] / f"rev-{key[2]}" / snapshot
         with self.connection() as db:
@@ -94,12 +97,20 @@ class Store:
                 "summary": summary,
                 "snapshot_hash": snapshot,
                 "imported_at": now(),
-                "record_type": "HISTORICAL_IMPORT",
+                "record_type": "AUTOMATED_EXECUTION" if execution else record_type,
                 "approval_reference": None,
                 "artifact_path": str(destination),
             }
+            if execution:
+                record["execution"] = execution
             blobs["summary.json"] = (canonical(summary) + "\n").encode()
             blobs["report.md"] = render_report(record).encode()
+            if execution or record_type == "DAILY":
+                blobs["report.html"] = (
+                    '<html lang="ja"><meta charset="utf-8"><title>Research OS report</title><style>body{max-width:1000px;margin:3em auto;padding:0 1em;font:16px/1.7 sans-serif}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style><pre>'
+                    + html.escape(render_report(record))
+                    + "</pre></html>"
+                ).encode()
             record["artifact_hashes"] = {name: digest(data) for name, data in blobs.items()}
             destination.parent.mkdir(parents=True, exist_ok=True)
             staging = Path(tempfile.mkdtemp(prefix=".pending-", dir=destination.parent))
