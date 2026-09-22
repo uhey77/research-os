@@ -1,6 +1,6 @@
 # 実装状況
 
-設計の正本：[Research OS v2](research-os-v2-local-first-design.md)。
+基礎設計：[Research OS v2](research-os-v2-local-first-design.md)。最新の運用方針は[夜間実行と朝のレビュー](autonomous-workflow.md)を優先する。
 以下は実装の進捗であり、設計の完成条件を変更するものではありません。
 
 ## 最新の実装（2026-09-22）
@@ -9,7 +9,7 @@ Dockerハーネスによる自動実験、日次の時間予約、出力収集�
 
 ## 最新の方針
 
-本人は手動起動案から、実験起動とDailyを含む自動化へ方針を変更した。[実装方針](autonomous-workflow.md)に接続点と残る実装を記録。実行範囲とDaily時刻は確認中で、自動実験・定期起動はまだ有効にしていない。
+本人はCloudflare無料枠による受付・時刻管理と、Mac上のサブスク認証Codexによる夜間1回の作業・朝のDaily確認を選択した。有料API・追加クレジットへの自動切替は行わない。Weeklyは週1回の夜間ジョブに組み込む。Cloudflare受付、MacのCodexランナー、Slack依頼受信、復帰処理は未実装。[実装計画](nightly-implementation-plan.md)に順序と受け入れ条件を記載。正確な時刻・研究範囲・予算は未確定で、本運用はまだ有効化していない。
 
 ## 現在利用できる運用（2026-09-21更新）
 

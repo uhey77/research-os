@@ -5,6 +5,8 @@ Dailyから実験の起動・結果収集・Notion保存・Slack通知までつ�
 Docker内での実行、日次の時間予算、重複抑止、数値検査、Markdown/HTMLレポート、Dailyの作成・配送に対応します。
 [自動化の運用手順](docs/autonomy-operations.md)を参照してください。
 
+採用方針は **Cloudflare無料枠で受付・時刻管理、Macで夜間にCodexと実験を動かし、朝にDailyを確認する** 構成です。Codexは既存サブスクを使い、追加クレジットや有料APIへ自動で切り替えません。クラウド受付・MacのCodexランナー・Slack依頼受信は未実装です。[最新の方針](docs/autonomous-workflow.md)と[実装計画](docs/nightly-implementation-plan.md)に実装順序・完了条件を記載しています。
+
 架空データの実験は、実起動からNotion保存・Slack通知まで一周を検証済みです。
 本研究の実行範囲とDaily時刻は確認中のため、本運用の自動実験は無効、定期タスクは停止状態です。
 研究ごとの出力を主要指標のJSONへ書き出す処理と、依存環境を含むDockerイメージが必要です。
