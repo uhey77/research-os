@@ -2,7 +2,7 @@
 
 ## 運用方針の更新（2026-09-22）
 
-Cloudflareで受付・定期ジョブ登録を行い、Macが取得してサブスク認証のCodex CLIとDocker実験を夜間に動かす方針を採用した。朝はDailyを確認し、次の夜へ指示を引き継ぐ。[最新方針](autonomous-workflow.md)と[実装計画](nightly-implementation-plan.md)を参照。受付とMacランナーは未実装で、以下は既存CLIの運用手順である。
+Cloudflareで受付・定期ジョブ登録を行い、Macが取得してサブスク認証のCodex CLIとDocker実験を夜間に動かす方針を採用した。朝はDailyを確認し、次の夜へ指示を引き継ぐ。[最新方針](autonomous-workflow.md)と[実装計画](nightly-implementation-plan.md)を参照。Macランナーは[ローカルCLI](nightly-local-runner.md)として実装済み。受付API・Mac接続・定期取得・launchd設定生成は実装・ローカル検証済み。クラウド配置・本番常駐の有効化は未実施。詳しくは[現在地](current-state.md)を参照。以下は既存の実験CLIの運用手順である。
 
 既存のCodex定期タスクはPAUSEDのまま。新構成の有効化時はCloudflareを唯一の定期ジョブ登録元とし、旧タスクを並行稼働させない。正確な時刻と本研究の予算は有効化前に確定する。
 

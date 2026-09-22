@@ -10,7 +10,7 @@ from .sync import after_import
 from .validation import ResearchError, canonical, digest, parse_json
 
 
-def build(store, brief=None, *, publish=False, day=None):
+def build(store, brief=None, *, publish=False, day=None, nightly_job_id=None):
     day = day or datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
     if datetime.strptime(day, "%Y-%m-%d").date().isoformat() != day:
         raise ResearchError("日付はYYYY-MM-DDで指定してください")
@@ -51,6 +51,15 @@ def build(store, brief=None, *, publish=False, day=None):
             "SUPERSEDED",
         }:
             observations.append(f"未完了配送 {item['event_id']}: {item['status']}")
+    from .nightly_jobs import NightlyJobs
+
+    night_jobs = NightlyJobs(store).list()
+    night_observations = [
+        f"夜間ジョブ {job['job_id']} Task {job['spec']['task_id']} rev {job['spec']['task_revision']}: "
+        f"{job['status']}。{job['detail']}"
+        for job in night_jobs[-10:]
+    ]
+    observations = night_observations + observations
     summary = {
         "kind": "daily",
         "analysis_performed": brief is not None,
@@ -62,6 +71,9 @@ def build(store, brief=None, *, publish=False, day=None):
         "value": None,
         "runs": [],
     }
+    if nightly_job_id is not None:
+        job = NightlyJobs(store).get(nightly_job_id)
+        summary.update(nightly_sections(store, job, records))
     previous = [
         r
         for r in records
@@ -94,6 +106,68 @@ def build(store, brief=None, *, publish=False, day=None):
         )
     return {
         "created": created,
+        "project_id": record["spec"]["project_id"],
+        "experiment_id": record["spec"]["experiment_id"],
+        "revision": record["spec"]["revision"],
+        "snapshot_hash": record["snapshot_hash"],
         "report": str(Path(record["artifact_path"]) / "report.md"),
         "sync": after_import(store, record) if publish else {"status": "LOCAL_ONLY"},
+    }
+
+
+def nightly_sections(store, job, records):
+    """Keep pre-execution model text separate from verified, post-execution facts."""
+    planning = job["result"].get("brief")
+    facts = []
+    attempts = Coordinator(store).list()
+    for link in job["result"].get("experiments", []):
+        matching = [a for a in attempts if a["spec_hash"] == link["spec_hash"]]
+        if len(matching) > 1:
+            raise ResearchError("夜間ジョブに対応する実験台帳が複数あります")
+        if not matching:
+            facts.append(
+                f"仕様 {link['spec_hash']}: 実行台帳を確認できません。完了とは扱いません。"
+            )
+            continue
+        attempt = matching[0]
+        if link.get("attempt_id") and link["attempt_id"] != attempt["attempt_id"]:
+            raise ResearchError("夜間ジョブと実験のattempt IDが一致しません")
+        facts.append(f"実行 {attempt['attempt_id']}: {attempt['status']}")
+        results = [
+            r for r in records if r.get("execution", {}).get("attempt_id") == attempt["attempt_id"]
+        ]
+        if not results:
+            facts.append("検証済みの結果は未登録です。数値や研究上の結論は確定していません。")
+        for record in results:
+            store.verify(record)
+            if record["execution"]["spec_hash"] != link["spec_hash"]:
+                raise ResearchError("実験結果の仕様ハッシュが夜間ジョブと一致しません")
+            spec, result = record["spec"], record["summary"]
+            facts.append(
+                f"{spec['project_id']}/{spec['experiment_id']} rev {spec['revision']}: 数値検査 {result['validation_status']}。出典 {record['snapshot_hash']}"
+            )
+            for run in result["runs"][:20]:
+                value = str(run["value"]) if run["valid"] else "未確定"
+                facts.append(
+                    f"条件 {run['run_id']}: {spec['evaluation']['metric']} = {value} {spec['evaluation']['unit']}"
+                )
+            if len(result["runs"]) > 20:
+                facts.append("21件目以降の条件は実験レポートを参照してください。")
+    if not job["result"].get("experiments"):
+        facts.append("この夜間ジョブには実験への引継ぎ記録がありません。実験完了とは扱いません。")
+    return {
+        "planning": {
+            "job_id": job["job_id"],
+            "task_id": job["spec"]["task_id"],
+            "task_revision": job["spec"]["task_revision"],
+            "brief": planning,
+            "tests": job["result"].get("tests", []),
+        },
+        "execution_observations": facts,
+        "analysis_performed": False,
+        "findings": ["実験後の結果に基づくAI考察は未実施です。"],
+        "next_actions": ["上記の実行状態・検証済み結果を確認し、次のTaskを判断してください。"],
+        "limitations": [
+            "以下の実験前メモは過去の判断です。実験後の考察や現在の実行指示ではありません。"
+        ],
     }

@@ -1,5 +1,6 @@
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -101,6 +102,45 @@ class AutonomousTests(unittest.TestCase):
 
     def write_spec(self):
         self.path.write_text(canonical(self.spec))
+
+    def test_nightly_deadline_does_not_reserve_or_launch(self):
+        with patch.object(Coordinator, "execute") as execute:
+            with self.assertRaises(ResearchError):
+                autonomy.execute(self.store, self.path, job_deadline=time.time() + 5)
+        execute.assert_not_called()
+        self.assertEqual(autonomy.status(self.store)["reservations"], [])
+
+    def test_nightly_cancel_before_reservation(self):
+        with self.assertRaises(ResearchError):
+            autonomy.execute(self.store, self.path, cancelled=lambda: True)
+        self.assertEqual(autonomy.status(self.store)["reservations"], [])
+
+    def test_nightly_origin_cannot_bypass_configured_repository(self):
+        with self.assertRaises(ResearchError):
+            autonomy.execute(self.store, self.path, workspace_origin=str(self.root / "other"))
+        self.assertEqual(autonomy.status(self.store)["reservations"], [])
+
+    def test_nightly_clone_uses_original_policy_for_revocation(self):
+        from research_os.codex_runner import git
+
+        workspace = self.store.root / "nightly/job/attempt/workspace"
+        workspace.parent.mkdir(parents=True)
+        git(self.repo, "clone", "--no-local", "--", str(self.repo), str(workspace))
+        self.spec["repository"] = str(workspace)
+        self.write_spec()
+
+        def run(coordinator, spec, *, cancelled):
+            self.assertFalse(cancelled())
+            (self.store.root / "autonomy.json").unlink()
+            self.assertTrue(cancelled())
+            return {"status": "CANCELLED"}
+
+        with (
+            patch("research_os.docker_runner.image_id"),
+            patch.object(Coordinator, "execute", autospec=True, side_effect=run),
+        ):
+            result = autonomy.execute(self.store, self.path, workspace_origin=str(self.repo))
+        self.assertEqual(result["status"], "CANCELLED")
 
     def test_unconfigured_never_launches(self):
         (self.store.root / "autonomy.json").unlink()

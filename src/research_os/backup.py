@@ -7,6 +7,7 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
+from .nightly_jobs import quarantine_restored_jobs
 from .outbox import quarantine_restored_deliveries
 from .runner import quarantine_restored_runs
 from .store import atomic_write, now
@@ -34,6 +35,13 @@ def create_backup(store, destination):
             target = sqlite3.connect(staging / "state.sqlite3")
             try:
                 source.backup(target)
+                nightly_rows = []
+                if target.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='nightly_jobs'"
+                ).fetchone():
+                    nightly_rows = list(
+                        target.execute("SELECT job_id, attempt_token FROM nightly_jobs")
+                    )
                 records = [
                     json.loads(row[0])
                     for row in target.execute("SELECT record_json FROM historical_imports")
@@ -55,6 +63,29 @@ def create_backup(store, destination):
                 target_path = relative / name
                 atomic_write(staging / target_path, data)
                 checksums[str(target_path)] = digest(data)
+        # Preserve controller-owned night logs/reviews; private working clones are not backups.
+        nightly_size = 0
+        for job_id, token in nightly_rows:
+            folders = [store.root / "nightly" / job_id]
+            if token:
+                folders.append(folders[0] / token)
+            for folder in folders:
+                if not folder.exists():
+                    continue
+                if not folder.resolve().is_relative_to(store.root / "nightly"):
+                    raise ResearchError("夜間記録の保存先が状態ディレクトリ外です")
+                for file in folder.iterdir():
+                    if file.name == "workspace" or file.is_dir():
+                        continue
+                    if file.is_symlink() or not file.is_file():
+                        raise ResearchError("夜間記録に通常ファイル以外があります")
+                    nightly_size += file.stat().st_size
+                    if nightly_size > 128 * 1024 * 1024:
+                        raise ResearchError("夜間ログのバックアップ上限128MiBを超えました")
+                    data = file.read_bytes()
+                    relative = file.relative_to(store.root)
+                    atomic_write(staging / relative, data)
+                    checksums[str(relative)] = digest(data)
         manifest = {
             "format_version": 1,
             "created_at": now(),
@@ -136,6 +167,29 @@ def restore_backup(source, destination):
                 )
             quarantine_restored_deliveries(db)
             quarantine_restored_runs(db)
+            quarantine_restored_jobs(db)
+            for job_id, raw_result in db.execute(
+                "SELECT job_id,result_json FROM nightly_jobs"
+            ).fetchall():
+                result = json.loads(raw_result)
+                if "directory" in result:
+                    relative = Path(result["directory"]).relative_to(
+                        Path(manifest["original_root"])
+                    )
+                    if ".." in relative.parts or relative.parts[0] != "nightly":
+                        raise ResearchError("夜間ジョブの成果物参照が不正です")
+                    result["directory"] = str(destination / relative)
+                if "daily" in result:
+                    report = Path(result["daily"]["report"]).relative_to(
+                        Path(manifest["original_root"])
+                    )
+                    if ".." in report.parts or report.parts[0] != "artifacts":
+                        raise ResearchError("Dailyの成果物参照が不正です")
+                    result["daily"]["report"] = str(destination / report)
+                db.execute(
+                    "UPDATE nightly_jobs SET result_json=? WHERE job_id=?",
+                    (canonical(result), job_id),
+                )
             db.commit()
         finally:
             db.close()

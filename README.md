@@ -1,11 +1,13 @@
 # Research OS
 
+**現在地は[進捗の概要](docs/current-state.md)から確認できます。** 夜間Taskを管理してMacのCodexで1回実行するCLIを追加し、[実Codexから実Dockerの合成実験・Daily作成まで確認](docs/nightly-docker-live-check.md)しました。[ローカル夜間実行の手順](docs/nightly-local-runner.md)を参照してください。
+
 [設計書](docs/research-os-v2-local-first-design.md)に基づく、Macローカルの研究記録システムです。
 Dailyから実験の起動・結果収集・Notion保存・Slack通知までつなぐ機能を追加しました。
 Docker内での実行、日次の時間予算、重複抑止、数値検査、Markdown/HTMLレポート、Dailyの作成・配送に対応します。
 [自動化の運用手順](docs/autonomy-operations.md)を参照してください。
 
-採用方針は **Cloudflare無料枠で受付・時刻管理、Macで夜間にCodexと実験を動かし、朝にDailyを確認する** 構成です。Codexは既存サブスクを使い、追加クレジットや有料APIへ自動で切り替えません。クラウド受付・MacのCodexランナー・Slack依頼受信は未実装です。[最新の方針](docs/autonomous-workflow.md)と[実装計画](docs/nightly-implementation-plan.md)に実装順序・完了条件を記載しています。
+採用方針は **Cloudflare無料枠で受付・時刻管理、Macで夜間にCodexと実験を動かし、朝にDailyを確認する** 構成です。Codexは既存サブスクを使い、追加クレジットや有料APIへ自動で切り替えません。MacのCodexランナーはローカルCLIとして実装しました。[クラウド受付API](docs/cloudflare-intake.md)は実装・ローカル検証済みです。[Macからの単発API接続](docs/mac-cloud-bridge.md)もローカル検証済みです。[定期取得・launchd設定生成](docs/nightly-launchd.md)も追加し、一時LaunchAgentの起動を実Macで確認しました。クラウド配置・本番常駐有効化・Slack依頼受信は未実施です。[最新の方針](docs/autonomous-workflow.md)と[実装計画](docs/nightly-implementation-plan.md)に実装順序・完了条件を記載しています。
 
 架空データの実験は、実起動からNotion保存・Slack通知まで一周を検証済みです。
 本研究の実行範囲とDaily時刻は確認中のため、本運用の自動実験は無効、定期タスクは停止状態です。
@@ -204,4 +206,4 @@ Slackの専用Webhookによる明示送信に対応しました。設定方法�
 
 DCLG結果の登録直後にNotion保存・Slack通知を続ける機能を追加しました。専用Notion認証の設定後、`sync enable-immediate`で有効化します。[設定と失敗時の再開手順](docs/sync-automation.md)を参照してください。
 
-承認型実行の準備として、固定仕様の登録・検査コマンドを追加しました。[実行候補の登録手順](docs/execution-proposals.md)を参照してください。現在は候補の保存と変更検出まで対応し、実験の起動は無効です。
+承認型実行の準備として、固定仕様の登録・検査コマンドを追加しました。[実行候補の登録手順](docs/execution-proposals.md)を参照してください。候補の保存と変更検出に対応しています。実験起動は別経路の`autonomy run`が担当し、設定済みの研究範囲と予算を検査します。

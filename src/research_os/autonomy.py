@@ -63,12 +63,23 @@ def status(store):
     }
 
 
-def execute(store, spec_path):
+def execute(store, spec_path, *, workspace_origin=None, cancelled=lambda: False, job_deadline=None):
     path = store.root / "autonomy.json"
     if not path.exists():
         raise ResearchError("自動実行は未設定です。autonomy configureが必要です")
     policy = parse_json(path.read_bytes())
+    source_policy = dict(policy)
     spec = validate(parse_json(Path(spec_path).read_bytes()))
+    if workspace_origin is not None:
+        # A nightly runner passes its private clone while preserving the configured origin.
+        repository = Path(spec["repository"]).resolve(strict=True)
+        if (
+            str(Path(workspace_origin).resolve()) != policy["repository"]
+            or not repository.is_relative_to(store.root / "nightly")
+            or repository.name != "workspace"
+        ):
+            raise ResearchError("夜間実験の元リポジトリまたは専用作業領域が未許可です")
+        policy["repository"] = str(repository)
     if spec["evaluation"]["aggregation"] not in {"mean", "none"}:
         raise ResearchError("自動収集はmeanまたはnone（条件別）に対応しています")
     from .validation import identifier, require_text
@@ -100,6 +111,10 @@ def execute(store, spec_path):
         raise ResearchError("実行上限は停止猶予を含め10秒以上にしてください")
     day = datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
     deadline = time.time() + allowance
+    if job_deadline is not None and deadline > job_deadline:
+        raise ResearchError("実験の上限時間が夜間ジョブの残り時間を超えます")
+    if cancelled():
+        raise ResearchError("実験の開始前に取消または期限超過")
     adapter = DockerAdapter(policy, fingerprint, deadline)
     adapter.authorize(fingerprint, spec)
     with store.connection() as db:
@@ -124,7 +139,13 @@ def execute(store, spec_path):
     # Reservations are charged at the full cap, even on failure; crashes never refund budget.
     try:
         result = Coordinator(store, adapter).execute(
-            spec, cancelled=lambda: not path.exists() or parse_json(path.read_bytes()) != policy
+            spec,
+            cancelled=lambda: (
+                not path.exists()
+                or parse_json(path.read_bytes()) != source_policy
+                or cancelled()
+                or (job_deadline is not None and time.time() >= job_deadline)
+            ),
         )
         if result["status"] == "COLLECTING":
             result = collect(store, result["attempt_id"])

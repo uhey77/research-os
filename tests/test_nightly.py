@@ -1,0 +1,559 @@
+"""Local lifecycle and actual subprocess tests using a synthetic Codex executable."""
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+from research_os import codex_runner
+from research_os.backup import create_backup, restore_backup
+from research_os.cli import main
+from research_os.nightly_jobs import NightlyJobs, validate
+from research_os.notion_export import export_notion
+from research_os.reports import render_report
+from research_os.runner import Coordinator
+from research_os.store import Store
+from research_os.validation import ResearchError, canonical, digest, load_import
+
+FAKE = r"""
+import json, os, pathlib, sys, time
+mode = pathlib.Path(__file__).stem
+if "login" in sys.argv:
+    print("Logged in using API key" if mode == "api" else "Logged in using ChatGPT", file=sys.stderr)
+    sys.exit(0)
+if "--help" in sys.argv:
+    print("--ignore-user-config --ignore-rules --output-schema")
+    sys.exit(0)
+work = pathlib.Path.cwd()
+args = sys.argv
+final = pathlib.Path(args[args.index("--output-last-message") + 1])
+prompt = sys.stdin.read()
+(work / "received.json").write_text(json.dumps({"args": args, "prompt": prompt, "keys": sorted(os.environ)}))
+print(json.dumps({"type": "thread.started", "thread_id": "fake"}), flush=True)
+if mode == "slow":
+    time.sleep(30)
+if mode == "quota":
+    print(json.dumps({"type": "turn.failed", "error": {"code": "usage_limit_reached"}}))
+    sys.exit(1)
+if mode == "bad":
+    print("this is not json")
+    sys.exit(0)
+if mode == "failure":
+    print(json.dumps({"type": "turn.failed", "error": {"message": "synthetic failure"}}))
+    sys.exit(2)
+if mode == "missing":
+    print(json.dumps({"type": "turn.completed"}))
+    sys.exit(0)
+(work / "tracked.txt").write_text("synthetic change\n")
+final.write_text(json.dumps({"findings": ["架空データの検証"], "next_actions": ["本人が差分を確認"], "limitations": ["実研究ではない"], "tests": ["模擬Codex実行のみ"], "experiment_specs": ["experiment.json"] if mode == "experiment" else []}))
+if mode == "experiment":
+    task = json.loads(prompt.splitlines()[-1])
+    (work / "experiment.json").write_text(json.dumps({"repository": str(work), "project_id": task["project_id"], "code_commit": task["code_commit"]}))
+print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}}))
+"""
+
+
+class NightlyTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.repo = self.root / "source with spaces"
+        self.repo.mkdir()
+        self.git("init", "-q")
+        (self.repo / "tracked.txt").write_text("original\n")
+        self.git("add", "tracked.txt")
+        self.git(
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "synthetic",
+        )
+        self.commit = self.git("rev-parse", "HEAD").strip()
+        self.store = Store(self.root / "state")
+        self.jobs = NightlyJobs(self.store)
+        start = datetime.now(UTC) - timedelta(seconds=10)
+        self.spec: dict[str, Any] = {
+            "schema_version": 1,
+            "job_id": "night-001",
+            "project_id": "synthetic",
+            "scheduled_date": start.astimezone(ZoneInfo("Asia/Tokyo")).date().isoformat(),
+            "kind": "nightly",
+            "task_id": "task-001",
+            "task_revision": 1,
+            "objective": "合成Taskの実装検証 $(touch SHOULD_NOT_EXIST)",
+            "rationale": "研究処理・外部送信なし",
+            "acceptance_criteria": "差分を記録する",
+            "not_before": start.isoformat(),
+            "deadline": (start + timedelta(hours=1)).isoformat(),
+            "weekly": False,
+            "repository": str(self.repo),
+            "code_commit": self.commit,
+        }
+        self.spec_file = self.root / "job.json"
+        self.save_spec()
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", "-C", str(self.repo), *args],
+            stderr=subprocess.DEVNULL,
+            env=codex_runner.environment(),
+        ).decode()
+
+    def save_spec(self):
+        self.spec_file.write_text(canonical(self.spec))
+
+    def fake(self, mode="ok"):
+        executable = self.root / mode
+        executable.write_text(f"#!{sys.executable}\n" + FAKE)
+        executable.chmod(0o700)
+        return executable
+
+    def run_job(self, mode="ok", **kwargs):
+        self.jobs.register(self.spec_file)
+        return codex_runner.run(
+            self.store,
+            self.spec["job_id"],
+            executable=self.fake(mode),
+            subscription_only_confirmed=True,
+            **kwargs,
+        )
+
+    def test_contract_requires_timezone_and_fixed_commit(self):
+        for changes in (
+            {"deadline": "2026-10-01T08:00:00"},
+            {"code_commit": "HEAD"},
+            {"task_revision": True},
+            {"weekly": 1},
+            {"extra": "unknown"},
+            {"schema_version": True},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ResearchError):
+                validate({**self.spec, **changes})
+
+    def test_registration_idempotency_and_nightly_slot(self):
+        first = self.jobs.register(self.spec_file)
+        self.assertEqual(first, self.jobs.register(self.spec_file))
+        self.spec["job_id"] = "another-id"
+        self.save_spec()
+        with self.assertRaises(ResearchError):
+            self.jobs.register(self.spec_file)
+
+    def test_revision_is_explicit_and_cannot_change_running_task(self):
+        self.jobs.register(self.spec_file)
+        self.spec["task_revision"] = 2
+        self.spec["objective"] = "訂正した指示"
+        self.save_spec()
+        self.assertEqual(self.jobs.revise(self.spec_file)["spec"]["task_revision"], 2)
+        self.jobs.claim(self.spec["job_id"])
+        self.spec["task_revision"] = 3
+        self.save_spec()
+        with self.assertRaises(ResearchError):
+            self.jobs.revise(self.spec_file)
+
+    def test_concurrent_claim_only_one_owner(self):
+        self.jobs.register(self.spec_file)
+
+        def claim():
+            try:
+                return NightlyJobs(self.store).claim(self.spec["job_id"])["attempt_token"]
+            except ResearchError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: claim(), range(2)))
+        self.assertEqual(sum(r is not None for r in results), 1)
+
+    def test_future_job_cannot_run_and_expired_job_is_held(self):
+        self.jobs.register(self.spec_file)
+        early = NightlyJobs(
+            self.store,
+            clock=lambda: datetime.fromisoformat(self.spec["not_before"]).timestamp() - 1,
+        )
+        with self.assertRaises(ResearchError):
+            early.claim(self.spec["job_id"])
+        late = NightlyJobs(
+            self.store, clock=lambda: datetime.fromisoformat(self.spec["deadline"]).timestamp() + 1
+        )
+        self.assertEqual(late.claim(self.spec["job_id"])["status"], "HELD")
+
+    def test_cancel_waiting_never_spawns(self):
+        self.jobs.register(self.spec_file)
+        self.assertEqual(self.jobs.cancel(self.spec["job_id"])["status"], "CANCELLED")
+        with (
+            patch.object(codex_runner.subprocess, "Popen") as spawn,
+            self.assertRaises(ResearchError),
+        ):
+            codex_runner.run(self.store, self.spec["job_id"], subscription_only_confirmed=True)
+        spawn.assert_not_called()
+
+    def test_recovery_fences_old_owner_and_blocks_other_jobs(self):
+        self.jobs.register(self.spec_file)
+        claimed = self.jobs.claim(self.spec["job_id"])
+        late = NightlyJobs(self.store, clock=lambda: time.time() + 120)
+        self.assertEqual(late.recover()[0]["status"], "UNKNOWN")
+        with self.assertRaises(ResearchError):
+            self.jobs.update(self.spec["job_id"], claimed["attempt_token"], "RUNNING", "stale")
+        self.spec.update(job_id="other", project_id="other-project")
+        self.save_spec()
+        self.jobs.register(self.spec_file)
+        with self.assertRaises(ResearchError):
+            self.jobs.claim("other")
+        self.jobs.resolve("night-001", "模擬プロセスは未起動。Docker実験なし、ログ照合済み")
+        self.assertEqual(self.jobs.claim("other")["status"], "CLAIMED")
+
+    def test_wrong_token_cannot_complete(self):
+        self.jobs.register(self.spec_file)
+        self.jobs.claim(self.spec["job_id"])
+        with self.assertRaises(ResearchError):
+            self.jobs.update(self.spec["job_id"], "old-token", "RUNNING", "stale")
+
+    def test_credit_confirmation_required_before_claim(self):
+        self.jobs.register(self.spec_file)
+        with self.assertRaises(ResearchError):
+            codex_runner.run(self.store, self.spec["job_id"], executable=self.fake())
+        self.assertEqual(self.jobs.get(self.spec["job_id"])["status"], "PENDING")
+
+    def test_real_subprocess_success_keeps_original_dirty_work(self):
+        (self.repo / "tracked.txt").write_text("user's uncommitted work\n")
+        with patch.dict(
+            os.environ,
+            {
+                "OPENAI_API_KEY": "synthetic-secret",
+                "CODEX_API_KEY": "synthetic-secret",
+                "BASH_ENV": "forbidden",
+                "OPENAI_BASE_URL": "https://example.invalid",
+            },
+        ):
+            result = self.run_job()
+        self.assertEqual(result["status"], "REPORT_PENDING", result)
+        self.assertEqual((self.repo / "tracked.txt").read_text(), "user's uncommitted work\n")
+        self.assertEqual(self.git("rev-parse", "HEAD").strip(), self.commit)
+        directory = Path(result["result"]["directory"])
+        received = json.loads((directory / "workspace/received.json").read_text())
+        self.assertIn(self.spec["objective"], received["prompt"])
+        for key in ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "BASH_ENV"):
+            self.assertNotIn(key, received["keys"])
+        self.assertIn('forced_login_method="chatgpt"', received["args"])
+        self.assertIn('approval_policy="never"', received["args"])
+        self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", received["args"])
+        self.assertIn("synthetic change", (directory / "changes.patch").read_text())
+        self.assertIn("received.json", (directory / "worktree-status.txt").read_text())
+        self.assertFalse((directory / "workspace/SHOULD_NOT_EXIST").exists())
+        self.assertEqual(codex_runner.git(directory / "workspace", "remote").strip(), b"")
+
+    def test_api_auth_is_held_without_exec(self):
+        result = self.run_job("api")
+        self.assertEqual(result["status"], "HELD")
+        self.assertNotIn("pid", result["result"])
+
+    def test_quota_is_held_and_no_automatic_retry(self):
+        result = self.run_job("quota")
+        self.assertEqual(result["status"], "HELD", result)
+        with self.assertRaises(ResearchError):
+            self.jobs.claim(self.spec["job_id"])
+
+    def test_error_exit_failed(self):
+        self.assertEqual(self.run_job("failure")["status"], "FAILED")
+
+    def test_malformed_and_missing_output_never_succeed(self):
+        result = self.run_job("bad")
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.jobs.resolve(self.spec["job_id"], "模擬Codex停止済み、実験なし")
+        self.spec.update(job_id="next", project_id="next-project")
+        self.save_spec()
+        self.assertEqual(self.run_job("missing")["status"], "UNKNOWN")
+
+    def test_cancel_running_process(self):
+        self.jobs.register(self.spec_file)
+        executable = self.fake("slow")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(
+                codex_runner.run,
+                self.store,
+                self.spec["job_id"],
+                executable=executable,
+                subscription_only_confirmed=True,
+            )
+            limit = time.monotonic() + 10
+            while (
+                "pid" not in self.jobs.get(self.spec["job_id"])["result"]
+                and time.monotonic() < limit
+            ):
+                time.sleep(0.02)
+            self.assertIn("pid", self.jobs.get(self.spec["job_id"])["result"])
+            self.jobs.cancel(self.spec["job_id"])
+            result = future.result(timeout=10)
+        self.assertEqual(result["status"], "CANCELLED", result)
+        self.assertIsNotNone(result["result"]["exit_code"])
+        directory = Path(result["result"]["directory"])
+        self.assertTrue((directory / "changes.patch").exists())
+        self.assertTrue((directory / "worktree-status.txt").exists())
+
+    def test_deadline_stops_process(self):
+        self.spec["deadline"] = (datetime.now(UTC) + timedelta(seconds=2)).isoformat()
+        self.save_spec()
+        result = self.run_job("slow")
+        self.assertEqual(result["status"], "CANCELLED", result)
+
+    def test_report_local_and_idempotent(self):
+        self.run_job()
+        result = codex_runner.report(self.store, self.spec["job_id"])
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(codex_runner.report(self.store, self.spec["job_id"]), result)
+        record = self.store.records()[0]
+        self.assertEqual(record["record_type"], "DAILY")
+        self.assertTrue(any("夜間ジョブ" in o for o in record["summary"]["observations"]))
+        self.assertEqual(len(self.store.records()), 1)
+
+    def test_proposed_experiment_is_not_launched_by_default(self):
+        with patch.object(codex_runner.autonomy, "execute") as execute:
+            result = self.run_job("experiment")
+        execute.assert_not_called()
+        self.assertEqual(result["status"], "REPORT_PENDING", result)
+        self.assertIn("未実行", result["result"]["brief"]["limitations"][-1])
+
+    def test_experiment_links_and_controller_cancellation_callback(self):
+        def execute(store, path, **options):
+            self.assertEqual(options["workspace_origin"], str(self.repo))
+            self.assertFalse(options["cancelled"]())
+            self.assertGreater(options["job_deadline"], time.time())
+            self.assertEqual(path.name, "experiment.json")
+            in_progress = self.jobs.get(self.spec["job_id"])
+            self.assertEqual(in_progress["result"]["experiments"][0]["status"], "STARTING")
+            return {"status": "COMPLETED", "attempt_id": "synthetic-attempt"}
+
+        with patch.object(codex_runner.autonomy, "execute", side_effect=execute):
+            result = self.run_job("experiment", run_experiments=True)
+        self.assertEqual(result["status"], "REPORT_PENDING", result)
+        self.assertEqual(result["result"]["experiments"][0]["attempt_id"], "synthetic-attempt")
+
+    def test_uncertain_experiment_never_completes_job(self):
+        with patch.object(
+            codex_runner.autonomy,
+            "execute",
+            return_value={"status": "COLLECTING", "attempt_id": "synthetic-attempt"},
+        ):
+            result = self.run_job("experiment", run_experiments=True)
+        self.assertEqual(result["status"], "UNKNOWN")
+        with self.assertRaises(ResearchError):
+            codex_runner.report(self.store, self.spec["job_id"])
+
+    def test_backup_restoration_quarantines_even_pending(self):
+        self.jobs.register(self.spec_file)
+        backup = self.root / "backup"
+        create_backup(self.store, backup)
+        restored = self.root / "restored"
+        restore_backup(backup, restored)
+        jobs = NightlyJobs(Store(restored))
+        self.assertEqual(jobs.get(self.spec["job_id"])["status"], "UNKNOWN")
+        with self.assertRaises(ResearchError):
+            jobs.claim(self.spec["job_id"])
+
+    def test_cli_register_show_cancel(self):
+        args = ["--state-dir", str(self.store.root), "nightly"]
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main([*args, "register", str(self.spec_file)]), 0)
+        self.assertEqual(json.loads(output.getvalue())["status"], "PENDING")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main([*args, "show", self.spec["job_id"]]), 0)
+            self.assertEqual(main([*args, "cancel", self.spec["job_id"]]), 2)
+
+    def test_saved_daily_can_be_published_without_new_revision(self):
+        self.run_job()
+        local = codex_runner.report(self.store, self.spec["job_id"])
+        with patch("research_os.sync.after_import", return_value={"status": "DONE"}) as sync:
+            published = codex_runner.report(self.store, self.spec["job_id"], publish=True)
+        sync.assert_called_once()
+        self.assertEqual(published["result"]["daily"]["sync"]["status"], "DONE")
+        self.assertEqual(
+            local["result"]["daily"]["snapshot_hash"], published["result"]["daily"]["snapshot_hash"]
+        )
+        self.assertEqual(len(self.store.records()), 1)
+
+    def test_failed_report_is_saved_and_idempotent(self):
+        self.run_job("failure")
+        first = codex_runner.report(self.store, self.spec["job_id"])
+        self.assertEqual(first["status"], "FAILED")
+        self.assertEqual(codex_runner.report(self.store, self.spec["job_id"]), first)
+
+    def test_backup_preserves_review_logs_but_not_working_clone(self):
+        result = self.run_job()
+        relative = Path(result["result"]["directory"]).relative_to(self.store.root)
+        backup = self.root / "backup"
+        create_backup(self.store, backup)
+        self.assertTrue((backup / relative / "events.jsonl").exists())
+        self.assertFalse((backup / relative / "workspace").exists())
+        restored = self.root / "restored"
+        restore_backup(backup, restored)
+        job = NightlyJobs(Store(restored)).get(self.spec["job_id"])
+        self.assertEqual(job["status"], "UNKNOWN")
+        self.assertEqual(job["result"]["directory"], str(restored / relative))
+        self.assertIn("synthetic change", (restored / relative / "changes.patch").read_text())
+
+    def test_project_config_is_rejected_before_codex_spawn(self):
+        (self.repo / ".codex").mkdir()
+        (self.repo / ".codex/config.toml").write_text('model_provider="untrusted"')
+        self.git("add", ".codex")
+        self.git(
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "config",
+        )
+        self.spec["code_commit"] = self.git("rev-parse", "HEAD").strip()
+        self.save_spec()
+        result = self.run_job()
+        self.assertEqual(result["status"], "HELD")
+        self.assertNotIn("pid", result["result"])
+
+    def test_experiment_cancellation_propagates_to_job(self):
+        def execute(store, path, **options):
+            self.jobs.cancel(self.spec["job_id"])
+            self.assertTrue(options["cancelled"]())
+            return {"status": "CANCELLED", "attempt_id": "synthetic-attempt"}
+
+        with patch.object(codex_runner.autonomy, "execute", side_effect=execute):
+            result = self.run_job("experiment", run_experiments=True)
+        self.assertEqual(result["status"], "CANCELLED")
+
+    def test_review_failure_does_not_mark_report_ready(self):
+        with patch.object(
+            codex_runner, "save_review", side_effect=ResearchError("synthetic diff failure")
+        ):
+            result = self.run_job()
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertTrue((Path(result["result"]["directory"]) / "review-error.txt").exists())
+
+    def test_output_contract_requires_nonempty_daily_sections(self):
+        # Regression: real Codex returned empty next_actions and limitations when the
+        # generation schema allowed them, but the local Daily validator rejected them.
+        final = {
+            "findings": ["合成Task完了"],
+            "next_actions": ["追加作業なし"],
+            "limitations": ["実研究での検証は未実施"],
+            "tests": [],
+            "experiment_specs": [],
+        }
+        path = self.root / "final.json"
+        schema: Any = codex_runner.FINAL_SCHEMA["properties"]
+        for field in ("findings", "next_actions", "limitations"):
+            with self.subTest(field=field):
+                self.assertEqual(schema[field]["minItems"], 1)
+                path.write_text(canonical({**final, field: []}))
+                with self.assertRaises(ResearchError):
+                    codex_runner.read_final(path)
+        path.write_text(canonical(final))
+        self.assertEqual(codex_runner.read_final(path), final)
+
+    def test_daily_separates_planning_and_marks_post_analysis_unperformed(self):
+        job = self.run_job()
+        report = codex_runner.report(self.store, self.spec["job_id"])
+        record = self.store.records()[0]
+        summary = record["summary"]
+        self.assertEqual(summary["planning"]["brief"], job["result"]["brief"])
+        self.assertFalse(summary["analysis_performed"])
+        text = Path(report["result"]["daily"]["report"]).read_text()
+        before, planning = text.split("## 実験前のCodexの判断・作業記録（参考）")
+        self.assertIn("実験後の結果に基づくAI考察は未実施", before)
+        self.assertNotIn("架空データの検証", before)
+        self.assertIn("架空データの検証", planning)
+        self.assertIn("実験への引継ぎ記録がありません", before)
+        exported = export_notion(
+            self.store,
+            "research-daily",
+            record["spec"]["experiment_id"],
+            "notion:test",
+            "11111111-2222-4333-8444-555555555555",
+        )
+        page = exported["request"]["pages"][0]
+        self.assertEqual(page["properties"]["Analysis Status"], "未実施")
+        self.assertIn("実験前のCodexの判断", page["content"])
+        self.assertIn("実験後のAI考察", page["content"])
+
+    def test_refresh_preserves_old_daily_and_does_not_rerun(self):
+        self.run_job()
+        first = codex_runner.report(self.store, self.spec["job_id"])
+        first_path = Path(first["result"]["daily"]["report"])
+        original = first_path.read_bytes()
+        with patch.object(codex_runner, "run") as execute:
+            refreshed = codex_runner.report(self.store, self.spec["job_id"], refresh=True)
+            again = codex_runner.report(self.store, self.spec["job_id"], refresh=True)
+        execute.assert_not_called()
+        self.assertEqual(first_path.read_bytes(), original)
+        self.assertEqual(refreshed["result"]["daily"]["revision"], 2)
+        self.assertEqual(again["result"]["daily"]["revision"], 2)
+        self.assertEqual(len(self.store.records()), 2)
+        for record in self.store.records():
+            self.store.verify(record)
+
+    def test_post_results_require_matching_verified_evidence(self):
+        with patch.object(
+            codex_runner.autonomy,
+            "execute",
+            return_value={"status": "COMPLETED", "attempt_id": "synthetic-attempt"},
+        ):
+            job = self.run_job("experiment", run_experiments=True)
+        link = job["result"]["experiments"][0]
+        spec, summary, blobs, _ = load_import(
+            Path(__file__).resolve().parents[1] / "examples/historical/import.json"
+        )
+        spec["project_id"] = self.spec["project_id"]
+        evidence, _ = self.store._save_import(
+            spec,
+            summary,
+            blobs,
+            digest(canonical(spec).encode()),
+            execution={
+                "attempt_id": link["attempt_id"],
+                "spec_hash": link["spec_hash"],
+                "code_commit": self.commit,
+            },
+        )
+        attempts = [
+            {
+                "attempt_id": link["attempt_id"],
+                "spec_hash": link["spec_hash"],
+                "status": "COMPLETED",
+            }
+        ]
+        with patch.object(Coordinator, "list", return_value=attempts):
+            report = codex_runner.report(self.store, self.spec["job_id"])
+            text = Path(report["result"]["daily"]["report"]).read_text()
+            self.assertIn("数値検査 VALID", text)
+            self.assertIn(evidence["snapshot_hash"], text)
+            self.assertIn(" = 2", text)
+            self.assertIn(" = 4", text)
+            blob = next(iter(evidence["artifact_hashes"]))
+            (Path(evidence["artifact_path"]) / blob).write_text("tampered")
+            with self.assertRaises(ResearchError):
+                codex_runner.report(self.store, self.spec["job_id"], refresh=True)
+
+    def test_missing_experiment_evidence_is_not_reported_as_success(self):
+        with patch.object(
+            codex_runner.autonomy,
+            "execute",
+            return_value={"status": "COMPLETED", "attempt_id": "synthetic-attempt"},
+        ):
+            self.run_job("experiment", run_experiments=True)
+        codex_runner.report(self.store, self.spec["job_id"])
+        record = self.store.records()[0]
+        self.assertIn("実行台帳を確認できません", render_report(record))
+        self.assertNotIn("数値検査 VALID", render_report(record))

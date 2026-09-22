@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "job_id": "synthetic-night-001",
+  "project_id": "synthetic",
+  "scheduled_date": "2099-01-01",
+  "kind": "nightly",
+  "task_id": "synthetic-task-001",
+  "task_revision": 1,
+  "objective": "合成リポジトリ内のREADMEを整備し、変更内容を確認する。",
+  "rationale": "夜間ランナーの動作確認用。実研究ではない。",
+  "acceptance_criteria": "READMEの差分と実施した確認を報告する。研究実験と外部投稿は行わない。",
+  "not_before": "2099-01-01T01:30:00+09:00",
+  "deadline": "2099-01-01T08:00:00+09:00",
+  "weekly": false,
+  "repository": "/absolute/path/to/synthetic-repository",
+  "code_commit": "0000000000000000000000000000000000000000"
+}

@@ -224,16 +224,50 @@ def render_daily(record):
         "## 観測された事実",
     ]
     rows += ["- " + line(item) for item in summary["observations"]] or ["新しい記録はありません。"]
+    if "planning" in summary:
+        rows += ["", "## 実験後に確認した実行状態・結果"]
+        rows += ["- " + line(item) for item in summary["execution_observations"]]
     rows += [
         "",
-        "## AIによる解釈",
+        "## 実験後のAI考察" if "planning" in summary else "## AIによる解釈",
         *["- " + line(item) for item in summary["findings"]],
         "",
-        "## 次の実験候補",
+        "## 今回の報告を受けた確認事項" if "planning" in summary else "## 次の実験候補",
         *["- " + line(item) for item in summary["next_actions"]],
         "",
         "## まだ言えないこと",
         *["- " + line(item) for item in summary["limitations"]],
+        "",
+    ]
+    if "planning" in summary:
+        planning = summary["planning"]
+        rows += [
+            "## 実験前のCodexの判断・作業記録（参考）",
+            "",
+            f"Task {line(planning['task_id'])} / revision {planning['task_revision']}",
+            "実験前に作成された記録です。『未実行』『次に実行』などは当時の状況を表します。",
+        ]
+        if planning["brief"]:
+            for title, key in (
+                ("当時の判断", "findings"),
+                ("当時の次の候補", "next_actions"),
+                ("当時の限界", "limitations"),
+            ):
+                rows += [
+                    "",
+                    "### " + title,
+                    *["- " + line(item) for item in planning["brief"][key]],
+                ]
+        else:
+            rows += ["実験前のCodexメモは保存されていません。"]
+        rows += [
+            "",
+            "### Codexが報告した事前検証",
+            *["- " + line(item) for item in planning["tests"]],
+        ]
+        if not planning["tests"]:
+            rows += ["事前検証の報告はありません。"]
+    rows += [
         "",
         "## 本人の考察・判断",
         "Notionの本人メモに記録してください。",

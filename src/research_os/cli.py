@@ -7,10 +7,11 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import autonomy, daily
+from . import autonomy, cloud_bridge, codex_runner, daily, nightly_service
 from .backup import create_backup, restore_backup
 from .discovery import discover_dclg
 from .experiments import Proposals
+from .nightly_jobs import NightlyJobs
 from .notion_export import export_notion
 from .notion_http import configure as configure_notion
 from .outbox import Outbox
@@ -134,10 +135,97 @@ def main(argv=None):
     daily_parser = commands.add_parser("daily", help="Dailyを保存・任意でNotionとSlackへ同期")
     daily_parser.add_argument("--brief", type=Path, help="考察・次の作業・限界のJSON")
     daily_parser.add_argument("--publish", action="store_true")
+    nightly = commands.add_parser("nightly", help="夜間ジョブの登録・ローカル実行・報告")
+    night_actions = nightly.add_subparsers(dest="nightly_action", required=True)
+    for action in ("register", "revise"):
+        night_actions.add_parser(action).add_argument("spec_file", type=Path)
+    night_actions.add_parser("list")
+    night_actions.add_parser("recover")
+    for action in ("show", "cancel", "resolve", "run", "report", "cloud-run", "cloud-resolve"):
+        sub = night_actions.add_parser(action)
+        sub.add_argument("job_id")
+        if action in {"resolve", "cloud-resolve"}:
+            if action == "cloud-resolve":
+                sub.add_argument("--config", type=Path, required=True)
+            sub.add_argument("--note", required=True)
+        if action in {"run", "cloud-run"}:
+            if action == "cloud-run":
+                sub.add_argument("--config", type=Path, required=True)
+            sub.add_argument("--codex", default="codex", help="信頼するCodex実行ファイル")
+            sub.add_argument("--subscription-only-confirmed", action="store_true")
+            sub.add_argument("--run-experiments", action="store_true")
+        if action == "report":
+            sub.add_argument("--publish", action="store_true")
+            sub.add_argument(
+                "--refresh", action="store_true", help="保存済みDailyを残して現在の台帳から再生成"
+            )
+    poll = night_actions.add_parser("cloud-poll", help="当日の実行可能ジョブを最大1件取得")
+    launch = night_actions.add_parser("launchd-write", help="launchd設定の生成（登録はしない）")
+    for sub in (poll, launch):
+        sub.add_argument("--config", type=Path, required=True)
+        sub.add_argument("--codex", default="codex")
+        sub.add_argument("--subscription-only-confirmed", action="store_true")
+        sub.add_argument("--run-experiments", action="store_true")
+    launch.add_argument("--token-file", type=Path, required=True)
+    launch.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     store = Store(args.state_dir)
     try:
-        if args.command == "daily":
+        if args.command == "nightly":
+            jobs = NightlyJobs(store)
+            action = args.nightly_action
+            if action == "cloud-poll":
+                result = nightly_service.poll(
+                    store,
+                    args.config,
+                    executable=args.codex,
+                    subscription_only_confirmed=args.subscription_only_confirmed,
+                    run_experiments=args.run_experiments,
+                )
+            elif action == "launchd-write":
+                result = nightly_service.launchd_write(
+                    store,
+                    args.config,
+                    args.token_file,
+                    args.output,
+                    executable=args.codex,
+                    subscription_only_confirmed=args.subscription_only_confirmed,
+                    run_experiments=args.run_experiments,
+                )
+            elif action in {"register", "revise"}:
+                result = getattr(jobs, action)(args.spec_file)
+            elif action in {"list", "recover"}:
+                result = getattr(jobs, action)()
+            elif action == "show":
+                result = jobs.get(args.job_id)
+            elif action == "cancel":
+                result = jobs.cancel(args.job_id)
+            elif action == "resolve":
+                result = jobs.resolve(args.job_id, args.note)
+            elif action == "cloud-resolve":
+                result = cloud_bridge.resolve(store, args.job_id, args.config, args.note)
+            elif action == "cloud-run":
+                result = cloud_bridge.run(
+                    store,
+                    args.job_id,
+                    args.config,
+                    executable=args.codex,
+                    subscription_only_confirmed=args.subscription_only_confirmed,
+                    run_experiments=args.run_experiments,
+                )
+            elif action == "run":
+                result = codex_runner.run(
+                    store,
+                    args.job_id,
+                    executable=args.codex,
+                    subscription_only_confirmed=args.subscription_only_confirmed,
+                    run_experiments=args.run_experiments,
+                )
+            else:
+                result = codex_runner.report(
+                    store, args.job_id, publish=args.publish, refresh=args.refresh
+                )
+        elif args.command == "daily":
             result = daily.build(store, args.brief, publish=args.publish)
         elif args.command == "autonomy":
             if args.autonomy_action == "configure":
@@ -185,7 +273,7 @@ def main(argv=None):
                 "github_publish": "未設定",
                 "execution": "Docker実行対応。autonomy statusで有効化・実行履歴を確認",
                 "approval_boundary": "自動実行は設定済み範囲と予算を確認。Agentと設定管理者の権限分離は保証しない",
-                "background_analysis": "無効",
+                "background_analysis": "nightly runで明示起動。cloud-runで受付APIへ接続可能。cloud-pollとlaunchd設定生成に対応。常駐の有効化は別途必要",
                 "external_writes": "明示送信・登録直後同期を設定した場合に有効",
             }
         elif args.command == "sync":
@@ -307,10 +395,25 @@ def main(argv=None):
                     )
                     result = {"context": str(path)}
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        if args.command in {"autonomy", "daily"} and isinstance(result, dict):
-            if result.get("status") in {"FAILED", "CANCELLED", "UNKNOWN"}:
+        if args.command in {"autonomy", "daily", "nightly"} and isinstance(result, dict):
+            if result.get("status") in {
+                "FAILED",
+                "CANCELLED",
+                "UNKNOWN",
+                "HELD",
+                "FINISH_PENDING",
+                "BLOCKED",
+            }:
+                return 2
+            if result.get("local_outcome") in {"FAILED", "CANCELLED", "UNKNOWN", "HELD"}:
                 return 2
             synchronization = result.get("sync")
+            if args.command == "nightly":
+                night_result = result.get("result")
+                if isinstance(night_result, dict):
+                    daily_result = night_result.get("daily")
+                    if isinstance(daily_result, dict):
+                        synchronization = daily_result.get("sync")
             if isinstance(synchronization, dict) and synchronization.get("status") not in {
                 "DONE",
                 "LOCAL_ONLY",

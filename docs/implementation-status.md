@@ -1,4 +1,22 @@
-# 実装状況
+# 実装状況と履歴
+
+**現在の機能一覧・未実装部分・次の作業は[現在地](current-state.md)を参照してください。** 本書は日付ごとの履歴を保持しており、過去の「未実装」「次に必要」の記述は現在の状態を表しません。
+
+## Dailyの実験前・実験後の分離（2026-09-22）
+
+夜間Dailyで、実験前のCodexメモを参考欄へ分離し、実験後の状態・検証済み数値・出典を別欄へ表示。実験後のAI考察は未実施と明記し、NotionのAnalysis Statusにも反映する。nightly report --refreshを追加し、保存済み合成データのDailyを旧版を残してrevision 2へ更新。再実行・外部投稿なし。通常テスト142件中141件成功、実Docker専用1件skip。[表示と再生成の手順](daily-report-phases.md)を参照。
+
+## 実Codexと実Dockerの接続確認（2026-09-22）
+
+本人の許可後、Docker Desktopを起動し、独立stateで実Codexの仕様準備→実Dockerの合成実験→結果収集→ローカルDailyまで成功。合成値3.0、VALID、実験・ジョブともCOMPLETED、隔離検査・元ファイル保持・Dailyの冪等性・外部配送0件を確認。新規検証スクリプトの整形・lint・型検査成功。DailyのAI考察には実験前の記述が残る制約を記録。[接続検証記録](nightly-docker-live-check.md)を参照。
+
+## 実Codexによる合成Task確認（2026-09-22）
+
+本人が追加クレジット・自動購入の無効を確認後、実Codexで合成READMEの編集からローカルDailyまで検証。初回に見つかった最終JSONの空配列制約の不整合を修正し、新しい検証環境で成功。元の未commit編集・untrackedファイル・HEADを保持し、実験と外部投稿は行っていない。通常テスト138件中137件成功、実Docker専用1件skip。[実機検証記録](nightly-live-check.md)を参照。
+
+## 第1段階：夜間ジョブとローカルCodex実行（2026-09-22）
+
+本人が第1段階を選択。夜間ジョブ台帳、Task revision、二重取得防止、期限・取消・UNKNOWN、独立cloneでのCodex起動、JSONL・最終出力・差分の保存、実験ハーネスとの対応、Daily、バックアップを追加。実Codexの研究作業と本運用は未実施。[操作と制約](nightly-local-runner.md)を参照。通常テスト137件中136件成功、実Docker専用1件skip。
 
 基礎設計：[Research OS v2](research-os-v2-local-first-design.md)。最新の運用方針は[夜間実行と朝のレビュー](autonomous-workflow.md)を優先する。
 以下は実装の進捗であり、設計の完成条件を変更するものではありません。
@@ -9,7 +27,7 @@ Dockerハーネスによる自動実験、日次の時間予約、出力収集�
 
 ## 最新の方針
 
-本人はCloudflare無料枠による受付・時刻管理と、Mac上のサブスク認証Codexによる夜間1回の作業・朝のDaily確認を選択した。有料API・追加クレジットへの自動切替は行わない。Weeklyは週1回の夜間ジョブに組み込む。Cloudflare受付、MacのCodexランナー、Slack依頼受信、復帰処理は未実装。[実装計画](nightly-implementation-plan.md)に順序と受け入れ条件を記載。正確な時刻・研究範囲・予算は未確定で、本運用はまだ有効化していない。
+本人はCloudflare無料枠による受付・時刻管理と、Mac上のサブスク認証Codexによる夜間1回の作業・朝のDaily確認を選択した。有料API・追加クレジットへの自動切替は行わない。Weeklyは週1回の夜間ジョブに組み込む。MacのCodexランナーはローカルCLIとして実装済み。Cloudflare受付、Slack依頼受信、Macの自動復帰処理は未実装。[実装計画](nightly-implementation-plan.md)に順序と受け入れ条件を記載。正確な時刻・研究範囲・予算は未確定で、本運用はまだ有効化していない。
 
 ## 現在利用できる運用（2026-09-21更新）
 
@@ -142,3 +160,15 @@ experiment register/list/checkを追加。正規化した仕様のハッシュ�
 ## Phase 2：Runner共通部分（2026-09-21）
 
 固定Git blobと入力の独立コピー、実行試行・イベント台帳、重複投入抑止、条件失敗時の後続停止、期限・停止要求、UNKNOWN、復元時の未完了実行隔離を追加。標準の実行アダプターは起動を拒否し、試験では模擬プロセスを使用。全92テスト・lint・型検査成功。OS権限分離・実プロセスRunner・成果物収集は未完了。専用OSユーザーまたは手動起動の方式をユーザーが検討中。
+
+## 2026-09-22：Cloudflare受付APIのローカル検証
+
+Workers + D1の登録・改訂・取得・開始・heartbeat・完了・取消・UNKNOWN照合APIを追加。認証を受付とMacで分け、開始許可は一度だけ発行する。Miniflare/workerdのローカルD1結合テスト13件成功。[接続契約](cloudflare-intake.md)を追加した。クラウド配置・Mac接続・定期起動は未実施。
+
+## 2026-09-22：Macランナーと受付APIの単発接続
+
+cloud-run / cloud-resolveと永続接続台帳を追加。開始意図を再実行せず、完了報告のみ再送する。Python接続テスト16件、実ローカルWorkers/D1とのHTTP結合を含むNode14件を確認。[Mac接続CLI](mac-cloud-bridge.md)に操作と照合手順を記載。定期取得・launchd・クラウド配置・実機復帰試験は未実施。
+
+## 2026-09-22：定期取得・launchdとメール自動起動の削除
+
+cloud-poll / launchd-writeとlaunchd用入口を追加。Python14件を追加し、全172件中171件成功・実Docker1件スキップ。実Macの一時LaunchAgentから空受付を2回取得し、検証登録を解除した。研究用の本番常駐は未有効化。本人の依頼でcom.pepushi.mail-assistantをbootoutし、対応plistを削除、登録とファイルの不在を確認。[操作・検証記録](nightly-launchd.md)を参照。
