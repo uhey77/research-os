@@ -7,7 +7,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import autonomy, cloud_bridge, codex_runner, daily, nightly_service
+from . import autonomy, cloud_bridge, codex_runner, daily, nightly_service, task_refs
 from .backup import create_backup, restore_backup
 from .discovery import discover_dclg
 from .experiments import Proposals
@@ -159,6 +159,17 @@ def main(argv=None):
             sub.add_argument(
                 "--refresh", action="store_true", help="保存済みDailyを残して現在の台帳から再生成"
             )
+    task_ref = night_actions.add_parser(
+        "task-reference", help="Git内Taskから本文なしの受付JSONを生成"
+    )
+    task_ref.add_argument("--config", type=Path, required=True)
+    task_ref.add_argument("--project-id", required=True)
+    task_ref.add_argument("--task-id", required=True)
+    task_ref.add_argument("--job-id", required=True)
+    task_ref.add_argument("--not-before", required=True)
+    task_ref.add_argument("--deadline", required=True)
+    task_ref.add_argument("--weekly", action="store_true")
+    task_ref.add_argument("--output", type=Path, required=True)
     poll = night_actions.add_parser("cloud-poll", help="当日の実行可能ジョブを最大1件取得")
     launch = night_actions.add_parser("launchd-write", help="launchd設定の生成（登録はしない）")
     for sub in (poll, launch):
@@ -174,7 +185,25 @@ def main(argv=None):
         if args.command == "nightly":
             jobs = NightlyJobs(store)
             action = args.nightly_action
-            if action == "cloud-poll":
+            if action == "task-reference":
+                value = task_refs.build(
+                    cloud_bridge.configuration(args.config),
+                    args.project_id,
+                    args.task_id,
+                    args.job_id,
+                    args.not_before,
+                    args.deadline,
+                    weekly=args.weekly,
+                )
+                if args.output.exists():
+                    raise ResearchError("既存の出力は上書きしません")
+                atomic_write(args.output, json.dumps(value, ensure_ascii=False, indent=2).encode())
+                result = {
+                    "status": "PREPARED",
+                    "job_id": args.job_id,
+                    "reference": str(args.output),
+                }
+            elif action == "cloud-poll":
                 result = nightly_service.poll(
                     store,
                     args.config,

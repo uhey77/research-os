@@ -6,14 +6,33 @@ import unittest
 from unittest.mock import patch
 
 import test_nightly
-from research_os import cloud_bridge
+from research_os import cloud_bridge, task_refs
 from research_os.nightly_jobs import NightlyJobs
 from research_os.validation import ResearchError, canonical
 
 
+def install_task(fixture):
+    path = fixture.repo / task_refs.task_path(fixture.spec["task_id"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(canonical({k: fixture.spec[k] for k in task_refs.BODY_FIELDS}))
+    fixture.git("add", "research/tasks")
+    fixture.git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "Add repository Task",
+    )
+    fixture.commit = fixture.git("rev-parse", "HEAD").strip()
+    fixture.spec["code_commit"] = fixture.commit
+    fixture.save_spec()
+
+
 class Intake:
     def __init__(self, spec):
-        self.spec = {k: v for k, v in spec.items() if k not in {"repository", "code_commit"}}
+        self.spec = task_refs.reference(spec)
         self.state = "PENDING"
         self.calls = []
         self.drop = None
@@ -58,6 +77,7 @@ class BridgeTests(unittest.TestCase):
         self.fixture = test_nightly.NightlyTests()
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
+        install_task(self.fixture)
         self.store = self.fixture.store
         self.job_id = self.fixture.spec["job_id"]
         self.client = Intake(self.fixture.spec)

@@ -10,10 +10,9 @@ const intake = 'intake-test-secret-'.repeat(3), mac = 'mac-test-secret-'.repeat(
 const migration = await readFile(new URL('../migrations/0001_jobs.sql', import.meta.url), 'utf8');
 function spec(id = 'job-1', project = 'synthetic') {
   const now = Date.now();
-  return { schema_version: 1, job_id: id, project_id: project,
+  return { schema_version: 2, job_id: id, project_id: project,
     scheduled_date: new Date(now - 1000 + 9 * 3600000).toISOString().slice(0, 10),
-    kind: 'nightly', task_id: 'task-1', task_revision: 1, objective: 'Synthetic test',
-    rationale: 'Verify intake', acceptance_criteria: 'Recorded once',
+    kind: 'nightly', task_id: 'task-1', task_revision: 1, task_path: 'research/tasks/task-1.json', code_commit: 'a'.repeat(40),
     not_before: new Date(now - 1000).toISOString(), deadline: new Date(now + 3600000).toISOString(), weekly: false };
 }
 async function setup(t, extra = {}) {
@@ -42,7 +41,7 @@ test('registration deduplicates and retains revision audit', async t => {
   assert.equal((await api('jobs', s)).status, 201);
   assert.equal((await api('jobs', s)).created, false);
   assert.equal((await api('jobs', { ...s, job_id: 'collision' })).status, 409);
-  assert.equal((await api('jobs/job-1/revise', { ...s, task_revision: 2, objective: 'Updated' })).status, 200);
+  assert.equal((await api('jobs/job-1/revise', { ...s, task_revision: 2, code_commit: 'b'.repeat(40) })).status, 200);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM job_revisions').first()).n, 2);
   assert.equal((await api('jobs/job-1/claim', { claim_id: randomUUID(), task_revision: 1 }, mac)).error, 'stale_revision');
 });
@@ -193,4 +192,18 @@ test('Mac Python adapter connects over HTTP through synthetic Codex and Daily', 
   const last = await api('jobs/' + task.job_id);
   assert.equal(last.job.status, 'COMPLETED');
   assert.equal(last.job.completion.outcome, 'COMPLETED');
+});
+
+
+test('Task text is rejected; D1 stores only Git references', async t => {
+  const { api, db } = await setup(t); const s = spec();
+  assert.equal((await api('jobs', {...s, objective: 'private research instruction'})).status, 400);
+  assert.equal((await api('jobs', {...s, task_path: '../private.json'})).status, 400);
+  assert.equal((await api('jobs', {...s, code_commit: 'main'})).status, 400);
+  assert.equal((await api('jobs', {...s, schema_version: 1})).status, 400);
+  assert.equal((await api('jobs', s)).status, 201);
+  const row = await db.prepare('SELECT spec_json FROM jobs').first();
+  assert.deepEqual(Object.keys(JSON.parse(row.spec_json)).sort(), Object.keys(s).sort());
+  assert.ok(!row.spec_json.includes('private research instruction'));
+  assert.equal((await api('jobs/job-1/revise', {...s, task_revision: 2, rationale: 'private'})).status, 400);
 });

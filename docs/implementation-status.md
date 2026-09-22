@@ -172,3 +172,7 @@ cloud-run / cloud-resolveと永続接続台帳を追加。開始意図を再実�
 ## 2026-09-22：定期取得・launchdとメール自動起動の削除
 
 cloud-poll / launchd-writeとlaunchd用入口を追加。Python14件を追加し、全172件中171件成功・実Docker1件スキップ。実Macの一時LaunchAgentから空受付を2回取得し、検証登録を解除した。研究用の本番常駐は未有効化。本人の依頼でcom.pepushi.mail-assistantをbootoutし、対応plistを削除、登録とファイルの不在を確認。[操作・検証記録](nightly-launchd.md)を参照。
+
+## 2026-09-22：Task原本を各研究リポジトリへ分離
+
+本人の希望によりTask本文をresearch/tasks/Task-ID.jsonでGitHub管理する方針へ変更。クラウド受付はschema 2のGit参照のみ受理し、Macが許可commitからTaskを読み込む。task-reference CLIとひな形を追加。Git参照10件を追加し、Python182件中181件成功・1件スキップ、Node15件成功。本人指定のDCLG研究リポジトリへTask手順・コピー用テンプレートを追加し、READMEと既存進捗メモへ入口を追記。既存の未コミット内容は保持した。実行用Taskの登録・クラウド配置は未実施。

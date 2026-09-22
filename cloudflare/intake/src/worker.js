@@ -1,11 +1,11 @@
-// Version 1 intake: metadata only. No model, Docker, external delivery, or automatic reruns.
+// Version 2 intake: Git references only. No model, Docker, external delivery, or automatic reruns.
 const BODY_LIMIT = 16 * 1024;
 const LEASE_MS = 60_000;
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TERMINAL = new Set(['COMPLETED', 'FAILED', 'CANCELLED', 'HELD', 'UNKNOWN']);
 const SPEC_FIELDS = ['schema_version', 'job_id', 'project_id', 'scheduled_date', 'kind',
-  'task_id', 'task_revision', 'objective', 'rationale', 'acceptance_criteria',
+  'task_id', 'task_revision', 'task_path', 'code_commit',
   'not_before', 'deadline', 'weekly'];
 
 class ApiError extends Error {
@@ -37,11 +37,12 @@ function instant(value) {
 }
 function validateSpec(value, projects) {
   exact(value, SPEC_FIELDS);
-  requireValue(value.schema_version === 1 && value.kind === 'nightly', 'unsupported_schema');
+  requireValue(value.schema_version === 2 && value.kind === 'nightly', 'unsupported_schema');
   for (const k of ['job_id', 'project_id', 'task_id']) identifier(value[k]);
   if (!projects.includes(value.project_id)) fail(403, 'project_not_allowed');
   revision(value.task_revision);
-  for (const k of ['objective', 'rationale', 'acceptance_criteria']) text(value[k], 2000);
+  requireValue(value.task_path === `research/tasks/${value.task_id}.json`, 'invalid_task_path');
+  requireValue(typeof value.code_commit === 'string' && /^[0-9a-f]{40}$/.test(value.code_commit), 'invalid_commit');
   requireValue(typeof value.weekly === 'boolean', 'invalid_weekly');
   const start = instant(value.not_before), end = instant(value.deadline);
   requireValue(end > start, 'invalid_deadline');

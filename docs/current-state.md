@@ -1,6 +1,6 @@
 # Research OSの現在地
 
-更新：2026-09-22。定期取得・launchd設定生成と実Macでの空受付の定期取得検証を追加。第1段階の実装に加え、本人の依頼で実Codexから実Dockerへの合成実験・結果収集・ローカルDailyまでの単発実行を確認した。
+更新：2026-09-22。Task原本を各研究リポジトリでGitHub管理し、CloudflareにはGit参照だけを保存する構成へ変更。定期取得・launchd設定生成と実Macでの空受付の定期取得検証を追加。第1段階の実装に加え、本人の依頼で実Codexから実Dockerへの合成実験・結果収集・ローカルDailyまでの単発実行を確認した。
 
 **現在は、研究結果を保存・配送する基盤とDocker実験に加え、実Codexの仕様準備から実Dockerの合成実験・結果収集・ローカルDaily作成まで確認した段階です。Cloudflareからの受付・定期起動・Slackでの依頼受信をつないだ無人運用は、まだ完成していません。**
 
@@ -10,7 +10,8 @@ Dockerまでの確認結果は[接続検証記録](nightly-docker-live-check.md)
 
 ```mermaid
 flowchart LR
-    A[本人のTask JSON] --> B[夜間ジョブ台帳・排他取得]
+    A[研究リポジトリのTask・commit] --> L
+    L --> B[夜間ジョブ台帳・排他取得]
     B --> C[MacのCodex・専用clone]
     C --> D[差分・検証報告・実験候補]
     D --> E[設定と明示指定がある場合：Docker実験]
@@ -18,7 +19,6 @@ flowchart LR
     F --> G[Notion保存・Slack通知]
     D --> H[Daily作成・任意で公開]
     I[Cloudflare受付API：ローカル検証済み] --> L[Mac接続CLI：ローカル検証済み]
-    L --> B
     K[未実装：定期登録] -.-> I
     J[未実装：Slack依頼・訂正受信] -.-> I
 ```
@@ -36,12 +36,14 @@ flowchart LR
 | MacのCodexランナー | 新規：ChatGPT認証確認、独立clone、JSONL・差分・最終出力、停止 | 実Codexの合成README編集・検証・差分保存・Daily作成を確認。本研究での作業は未検証 |
 | 夜間と実験の接続 | 新規：仕様ハッシュ・attempt対応、既存設定の確認、取消・期限の引継ぎ | 実Codex→実Dockerの合成実験1件を確認。結果3.0、VALID、COMPLETED。長時間の夜間連続運転は未検証 |
 | Weekly | 夜間ジョブの属性としてCodexへ振り返りを指示 | 週次の自動登録・実運用評価は未実装・未実施 |
-| Cloudflare受付 | Workers + D1の認証・登録・改訂・排他取得・開始・取消・完了受領 | ローカルAPI・HTTP結合テスト14件成功。クラウド配置・無料枠実測・Cronは未実施 |
+| Cloudflare受付 | Workers + D1の認証・登録・改訂・排他取得・開始・取消・完了受領 | ローカルAPI・HTTP結合テスト15件成功。本文を含む受付JSONは拒否。クラウド配置・無料枠実測・Cronは未実施 |
 | MacとCloudflareの単発接続 | cloud-run / cloud-resolve、永続台帳、heartbeat・停止・完了再送 | 模擬Codexと実ローカルAPIでHTTP結合を確認。接続処理16件のPythonテスト成功 |
 | Mac定期取得・launchd | cloud-poll、launchd-write、秘密値ファイル、停止シグナル対応 | 実Macの一時LaunchAgentで空受付を2回取得。本番常駐は未有効化。スリープ・再起動実機検証は未実施 |
 | Slackからの依頼・訂正 | 未実装。既存Webhookは送信専用 | 受信権限・署名検証・Task反映が今後必要 |
 
 ## 今回増えたもの
+
+- [研究リポジトリごとのTask管理](repository-tasks.md)。Gitから本文を読み、CloudflareにはID・パス・commit・予定・状態だけを渡す。Task参照の生成CLIとひな形を追加。本人指定のDCLGリポジトリに管理フォルダを導入済み。
 
 - [定期取得とlaunchd](nightly-launchd.md)。当日最大1件の取得、設定生成、実Macでの起動検証。本人の依頼でメール用launchdも登録解除・plist削除済み。
 
@@ -65,6 +67,8 @@ flowchart LR
 
 本運用を開始する前に、本人と次を確定します。
 
+- 最初の対象は本人指定のDCLG研究リポジトリ（project ID: dclg）。research/tasks/に手順とコピー用テンプレートを追加済み。具体的な実行Task・予定・予算は未確定。
+
 - 夜間の開始・終了期限、朝の報告時刻、Weekly曜日。
 - 実行する研究とTask、入力データの扱い、実験の時間・CPU・メモリ予算。
 - Codexアカウントの追加クレジット・自動購入は、今回本人が無効と確認済み。本運用までに設定を変更した場合は再確認する。
@@ -75,14 +79,14 @@ flowchart LR
 ## 次の実装と確認
 
 1. 第1段階の正常経路を実Codex・実Dockerで確認し、Dailyの実験前メモと実験後の結果の分離も完了。[Dailyの表示と再生成](daily-report-phases.md)を参照。実験後のAI考察を新たに生成する工程は今後の拡張。
-2. 第2段階：ジョブAPI・認証・lease・冪等な完了報告を実装し、ローカル検証済み。クラウド配置・Cron・無料枠実測は残っている。
+2. 第2段階：各研究リポジトリのTask原本を使うschema 2の参照契約、ジョブAPI・認証・lease・冪等な完了報告を実装し、ローカル検証済み。クラウド配置・Cron・無料枠実測は残っている。
 3. 第3段階：単発接続・定期取得・launchd設定生成を実装済み。一時LaunchAgentの定期取得を実Macで確認。本番API配置後の接続・常駐有効化と実機復帰検証が残っている。
 4. 第4段階：Slack依頼の受信と訂正・取消、朝の報告へつなぐ。
 5. 第5段階：設定を確定して1課題を一晩運用し、続いて1週間の資源・費用・失敗率を評価する。
 
 ## 検証記録
 
-- 今回：NodeのAPI・HTTP結合14件成功。Python全172件中171件成功、実Docker専用1件スキップ（接続16件・定期取得14件を含む）。実Macの一時LaunchAgentで空受付の2回取得を確認し解除済み。ruff・tyも確認。クラウド配置・実Codex起動・外部投稿なし。
+- 今回：NodeのAPI・HTTP結合15件成功。Python全182件中181件成功、実Docker専用1件スキップ（Git参照10件・接続16件・定期取得14件を含む）。実Macの一時LaunchAgentで空受付の2回取得を確認し解除済み。ruff・tyも確認。クラウド配置・実Codex起動・外部投稿なし。
 - 以下は第1段階での確認記録。
 
 - Python 3.14の通常テスト：142件中141件成功、実Docker専用1件はskip。

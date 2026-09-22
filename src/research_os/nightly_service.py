@@ -11,8 +11,8 @@ from pathlib import Path
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
-from . import cloud_bridge
-from .nightly_jobs import ACTIVE, NightlyJobs, timestamp, validate
+from . import cloud_bridge, task_refs
+from .nightly_jobs import ACTIVE, NightlyJobs, timestamp
 from .store import atomic_write, now
 from .validation import ResearchError, identifier
 
@@ -68,7 +68,7 @@ def poll(
     candidates, skipped = [], 0
     if len(config["projects"]) > 16:
         raise ResearchError("定期取得の許可projectは16件以内です")
-    for project, local in sorted(config["projects"].items()):
+    for project in sorted(config["projects"]):
         cursor = ""
         for _ in range(MAX_PAGES):
             response = client.request("jobs?" + urlencode({"project_id": project, "after": cursor}))
@@ -80,12 +80,9 @@ def poll(
                 if not isinstance(row, dict) or not isinstance(row.get("spec"), dict):
                     raise ResearchError("ジョブ一覧の形式が不正です")
                 cloud_spec = row["spec"]
-                if (
-                    cloud_spec.get("project_id") != project
-                    or {"repository", "code_commit"} & cloud_spec.keys()
-                ):
-                    raise ResearchError("一覧のproject・保存範囲が不正です")
-                spec = validate({**cloud_spec, **local})
+                if cloud_spec.get("project_id") != project:
+                    raise ResearchError("一覧のprojectが不正です")
+                spec = task_refs.validate_reference(cloud_spec)
                 if row.get("status") != "PENDING" or row.get("cancel_requested") is not False:
                     continue
                 if spec["job_id"] in known:

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "project_id": "synthetic",
+  "task_id": "task-001",
+  "task_revision": 1,
+  "objective": "テスト用READMEに、実行した確認内容を追記する。",
+  "rationale": "研究データを使わず、依頼から結果記録までの接続を確認する。",
+  "acceptance_criteria": "変更差分と実施した確認結果をローカルDailyへ記録する。"
+}

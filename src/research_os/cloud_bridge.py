@@ -12,8 +12,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from . import codex_runner
-from .nightly_jobs import NightlyJobs, timestamp, validate
+from . import codex_runner, task_refs
+from .nightly_jobs import NightlyJobs, timestamp
 from .store import atomic_write, now
 from .validation import ResearchError, canonical, digest, identifier, parse_json
 
@@ -169,7 +169,7 @@ def exclusive(store):
 
 def check_remote(response, spec, config, *, status=None, token_required=False):
     job = response.get("job")
-    cloud_spec = {k: v for k, v in spec.items() if k not in {"repository", "code_commit"}}
+    cloud_spec = task_refs.reference(spec)
     if (
         not isinstance(job, dict)
         or job.get("spec") != cloud_spec
@@ -271,11 +271,7 @@ def deliver(client, journal, row):
             },
         )
         job = response.get("job", {})
-        cloud_spec = {
-            k: v
-            for k, v in json.loads(row["spec_json"]).items()
-            if k not in {"repository", "code_commit"}
-        }
+        cloud_spec = task_refs.reference(json.loads(row["spec_json"]))
         if (
             response.get("recorded") is not True
             or job.get("completion") != receipt
@@ -331,12 +327,9 @@ def run(
         cloud_spec = remote.get("spec", {})
         if not isinstance(cloud_spec, dict):
             raise ResearchError("Taskの形式が不正です")
-        local = config["projects"].get(cloud_spec.get("project_id"))
-        if not local or "repository" in cloud_spec or "code_commit" in cloud_spec:
-            raise ResearchError("許可projectのTaskではありません")
-        spec = validate({**cloud_spec, **local})
-        if expected_spec is not None and spec != expected_spec:
+        if expected_spec is not None and cloud_spec != expected_spec:
             raise ResearchError("一覧取得後にTaskが変更されました。次回の取得で再確認します")
+        spec = task_refs.materialize(cloud_spec, config)
         if (
             spec["job_id"] != job_id
             or remote.get("status") != "PENDING"
@@ -447,11 +440,7 @@ def resolve(store, job_id, config_path, note, *, client=None):
                 "先に元プロセスを停止・照合し、ローカルUNKNOWNをresolveしてください"
             )
         remote = client.request(f"jobs/{job_id}").get("job", {})
-        cloud_spec = {
-            k: v
-            for k, v in json.loads(row["spec_json"]).items()
-            if k not in {"repository", "code_commit"}
-        }
+        cloud_spec = task_refs.reference(json.loads(row["spec_json"]))
         if remote.get("spec") != cloud_spec or remote.get("status") not in {
             "FAILED",
             "CANCELLED",

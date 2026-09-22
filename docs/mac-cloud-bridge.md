@@ -1,6 +1,6 @@
 # Macランナーと受付APIの接続
 
-2026-09-22追加。[現在地](current-state.md) / [受付API契約](cloudflare-intake.md)
+2026-09-22更新。Task原本は[研究リポジトリで管理](repository-tasks.md)する。[現在地](current-state.md) / [受付API契約](cloudflare-intake.md)
 
 `nightly cloud-run`で、受付APIのジョブを1件取得し、既存のMacランナー、ローカルDaily、完了報告へつなぐ。ローカルWorkers・D1と模擬CodexのHTTP結合を確認済み。定期取得とlaunchd設定生成は[常駐手順](nightly-launchd.md)として追加済み。クラウド配置、本番常駐有効化、実機の再起動・スリープ復帰は未実施。
 
@@ -32,7 +32,7 @@ API側のMAC_TOKENと同じ秘密値を`RESEARCH_OS_MAC_TOKEN`環境変数に設
 
 このコマンドは実Codexを起動する。`--subscription-only-confirmed`は、追加クレジット・自動購入が無効であるという本人確認を表し、自動でアカウント設定を確認する機能ではない。`--codex`で信頼する実行ファイルを指定できる。実験まで接続する場合だけ`--run-experiments`を追加し、既存autonomyの対象・予算・配送設定も確認する。Dailyはこのコマンドから公開しない。実験経由の既存配送設定の扱いは[ローカルランナー](nightly-local-runner.md)を参照。
 
-初回はAPIからTaskを取得し、ローカル設定を補完して検証する。同名のローカルジョブがあれば自動で紐付けない。開始予定より前、期限後、許可project外では取得・実行しない。
+初回はAPIからschema 2のTask参照を取得し、Macの許可commitと照合してGit内のTask本文を読む。原本は`research/tasks/Task-ID.json`。本文入りのクラウドschema 1は拒否する。同名のローカルジョブがあれば自動で紐付けない。開始予定より前、期限後、許可project外では取得・実行しない。
 
 ## 記録と再送
 
@@ -74,7 +74,7 @@ Macの`state.sqlite3`に接続台帳`cloud_bridge`を追加し、接続先・確
 ## 検証と残り
 
 - Python接続テスト16件：実プロセスの模擬Codex→Daily、claim/start応答喪失、完了再送、取消・revision不一致、排他、再起動相当の台帳再読込、通信断停止、壁時計による期限検査、手動照合、秘密値・設定・証拠の検査。
-- Node側14件：既存API13件に、Python接続処理→実ローカルWorkers/D1→模擬Codex→Daily→完了受領のHTTP結合1件を追加。
+- Node側15件：API・本文拒否・参照保存、Python接続処理→実ローカルWorkers/D1→Git内Task→模擬Codex→Daily→完了受領のHTTP結合を確認。
 - 実Codex利用、実Docker実験、クラウド配置、外部投稿は今回実施していない。
 
 再現にはPythonの開発環境と`cloudflare/intake`で`npm ci`が必要。`npm test`のHTTP結合テストはリポジトリの`.venv/bin/python`を使用する。補助スクリプト`check_cloud_bridge.py`はテスト専用で、単独の本番実行コマンドではない。

@@ -7,9 +7,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 import test_nightly  # noqa: E402
-from research_os import cloud_bridge, nightly_service  # noqa: E402
+from research_os import cloud_bridge, nightly_service, task_refs  # noqa: E402
 from research_os.nightly_jobs import NightlyJobs  # noqa: E402
 from research_os.validation import canonical  # noqa: E402
+from test_cloud_bridge import install_task  # noqa: E402
 
 fixture = test_nightly.NightlyTests()
 fixture.setUp()
@@ -18,7 +19,8 @@ try:
         fixture.spec[key] = datetime.fromisoformat(fixture.spec[key]).isoformat(
             timespec="milliseconds"
         )
-    spec = {k: v for k, v in fixture.spec.items() if k not in {"repository", "code_commit"}}
+    install_task(fixture)
+    spec = task_refs.reference(fixture.spec)
     print(canonical(spec), flush=True)
     connection = json.loads(sys.stdin.readline())
     config = fixture.root / "cloud.json"

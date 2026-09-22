@@ -1,5 +1,7 @@
 # 夜間実行と朝のレビューによる研究自動化
 
+Task本文の原本は各研究リポジトリの`research/tasks/Task-ID.json`でGitHub管理する。CloudflareにはTask ID・相対パス・固定commit・予定・状態だけを保存し、MacがGitから本文を読む。[Task管理](repository-tasks.md)を参照。
+
 ## 採用方針（2026-09-22）
 
 本人との対話で決めたTaskを夜間にMac上のCodexで進め、朝のDailyを読んで次の方針を決める。基本は1日1回の作業サイクル。日中の依頼・コメントは次の夜へ引き継ぎ、即時実行を既定にしない。

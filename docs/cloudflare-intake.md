@@ -4,33 +4,32 @@
 
 ## 保存範囲
 
-`cloudflare/intake/`に独立したNode開発環境を置く。Worker自体に外部依存・モデル呼出し・実験処理はない。D1にはTaskの要約、予定、状態、revision履歴、状態遷移履歴、Macからの完了受領記録を保存する。コード・CSV・ローカルパス・実験出力は受け付けない。自由記述欄の内容を自動で匿名化する機能はないため、外部保存する要約の範囲は配置前に確定する。
+`cloudflare/intake/`に独立したNode開発環境を置く。Worker自体に外部依存・モデル呼出し・実験処理はない。D1にはTaskのGit参照、予定、状態、参照のrevision履歴、状態遷移履歴、Macからの完了受領記録を保存する。Task本文・コード・CSV・ローカルパス・実験出力は受け付けない。Task原本は[各研究リポジトリ](repository-tasks.md)に保存する。手動照合や完了のnoteは自動匿名化しないため、研究本文を貼らない。
 
 受付用`INTAKE_TOKEN`とMac用`MAC_TOKEN`は別の32文字以上の秘密値。すべてのAPIがBearer認証を要求する。秘密値は環境のSecretに設定し、D1やアプリケーションログへ記録しない。許可projectは`ALLOWED_PROJECTS`、単一Macの識別子は`MAC_ID`。初期設定はprojectなし、公開URLなし、D1 IDは仮値で、実運用できない状態にしている。
 
 ## Task契約
 
-POST `/v1/jobs`のJSONは以下のキーだけを許可する。既存のローカル夜間JSONとは異なり、`repository`と`code_commit`を含まない。Mac側が許可済みproject設定と固定commitを照合・補完するアダプターをMac接続CLIとして実装済み。
+POST `/v1/jobs`のJSONは以下のキーだけを許可する。本文と`repository`は含めず、Task相対パスと`code_commit`を含むschema 2を使用する。Mac側が許可済みcommitを照合し、そのcommitのGit内Taskを読み込む。`nightly task-reference`でこのJSONを生成できる。
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "job_id": "synthetic-20260923",
   "project_id": "synthetic",
   "scheduled_date": "2026-09-23",
   "kind": "nightly",
   "task_id": "task-1",
   "task_revision": 1,
-  "objective": "合成データで動作確認する",
-  "rationale": "受付からローカル処理への接続検証",
-  "acceptance_criteria": "合成結果が記録される",
+  "task_path": "research/tasks/task-1.json",
+  "code_commit": "0000000000000000000000000000000000000000",
   "not_before": "2026-09-23T01:00:00+09:00",
   "deadline": "2026-09-23T06:00:00+09:00",
   "weekly": false
 }
 ```
 
-予定日は開始時刻のJST日付に一致させる。期限は開始より後。IDは英数字・`_`・`-`で最大80文字、先頭は英数字。要約3項目は各2,000文字、JSON全体は16KiB以内。同じproject・JST予定日・kindは1件だけ登録できる。期限済みの新規依頼はHELDにする。
+予定日は開始時刻のJST日付に一致させる。期限は開始より後。IDは英数字・`_`・`-`で最大80文字、先頭は英数字。Taskパスは`research/tasks/Task-ID.json`、commitは完全な40桁SHA、JSON全体は16KiB以内。例のゼロSHAは実行用ではない。同じproject・JST予定日・kindは1件だけ登録できる。期限済みの新規依頼はHELDにする。
 
 ## API一覧
 
@@ -38,10 +37,10 @@ GET以外はPOST、Content-Typeは`application/json`。成功は200（新規登�
 
 | パス | 権限 | 本文と動作 |
 |---|---|---|
-| `/v1/jobs` | 受付 | Taskを登録。同一内容の再送は既存を返す。内容や日次枠の衝突は409 |
+| `/v1/jobs` | 受付 | Task参照を登録。同一内容の再送は既存を返す。内容や日次枠の衝突は409 |
 | `/v1/jobs?project_id=...&after=...` | 両方 | 一覧。job_id順、50件、続きはnext_cursor |
-| `/v1/jobs/:id` | 両方 | 現在のTask・状態・完了受領記録を取得。実行許可にはならない |
-| `/v1/jobs/:id/revise` | 受付 | Task全体。未取得PENDINGのみ改訂可。revision増加必須、識別情報は変更不可 |
+| `/v1/jobs/:id` | 両方 | 現在のTask参照・状態・完了受領記録を取得。実行許可にはならない |
+| `/v1/jobs/:id/revise` | 受付 | Task参照全体。未取得PENDINGのみ改訂可。revision増加必須、識別情報は変更不可 |
 | `/v1/jobs/:id/claim` | Mac | `claim_id`（UUID）、`task_revision`。取得して試行トークンを返す。実行許可はfalse |
 | `/v1/jobs/:id/start` | Mac | `attempt_token`、`task_revision`。CLAIMEDからRUNNINGへの更新成功時だけ実行許可true |
 | `/v1/jobs/:id/heartbeat` | Mac | `attempt_token`、`phase`（RUNNING / REPORT_PENDING）。lease更新、取消時はstop_requested |
@@ -86,4 +85,4 @@ npm run dev -- --ip 127.0.0.1 --var 'ALLOWED_PROJECTS:["synthetic"]'
 
 API結合テスト13件：登録重複・revision履歴、同時開始、project間排他、完了再送、lease切れと手動確定、取消、認証・入力制約、状態遷移、永続D1からの再起動、設定不足・保存障害、回復件数、開始予定と改訂制約、不正試行を確認。通信断は「書込み後の応答を利用せず再送する」形で検証し、実ネットワーク切断試験は未実施。
 
-Macアダプターの永続台帳とclaim/start/heartbeat/finish接続を追加し、模擬ランナーとローカルAPIのHTTP結合を確認した。Python接続込みでNodeテストは14件。定期取得・launchd設定生成も[常駐手順](nightly-launchd.md)に追加済み。本番有効化と実機復帰検証は残っている。以後、本人とCloudflareアカウント・保存範囲を確定して配置、Cron・launchd・実機復帰検証へ進む。無料枠の利用量実測とバックアップ復元方針も未完了。
+Macアダプターの永続台帳とclaim/start/heartbeat/finish接続を追加し、模擬ランナーとローカルAPIのHTTP結合を確認した。Git参照契約・本文拒否検査を含めNodeテストは15件。定期取得・launchd設定生成も[常駐手順](nightly-launchd.md)に追加済み。本番有効化と実機復帰検証は残っている。以後、本人とCloudflareアカウント・保存範囲を確定して配置、Cron・launchd・実機復帰検証へ進む。無料枠の利用量実測とバックアップ復元方針も未完了。
