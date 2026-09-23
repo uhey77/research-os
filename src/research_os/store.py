@@ -7,15 +7,12 @@ import shutil
 import sqlite3
 import tempfile
 from contextlib import contextmanager
-from datetime import UTC, datetime
 from pathlib import Path
 
+from . import schema
+from .clock import now
 from .reports import render_report
 from .validation import ResearchError, canonical, digest, load_import
-
-
-def now():
-    return datetime.now(UTC).isoformat()
 
 
 def atomic_write(path, data):
@@ -44,13 +41,7 @@ class Store:
         try:
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("PRAGMA journal_mode=WAL")
-            db.execute("""CREATE TABLE IF NOT EXISTS historical_imports (
-                project_id TEXT NOT NULL, experiment_id TEXT NOT NULL, revision INTEGER NOT NULL,
-                snapshot_hash TEXT NOT NULL, imported_at TEXT NOT NULL, record_json TEXT NOT NULL,
-                PRIMARY KEY (project_id, experiment_id, revision))""")
-            from .outbox import SCHEMA
-
-            db.executescript(SCHEMA)
+            schema.apply(db)
             db.commit()
             yield db
         finally:
@@ -65,15 +56,25 @@ class Store:
                 )
             ]
 
+    def latest(self, project_id, experiment_id):
+        """指定した実験の最新revisionの記録を返す。未登録ならNone。"""
+        with self.connection() as db:
+            row = db.execute(
+                "SELECT record_json FROM historical_imports WHERE project_id=? "
+                "AND experiment_id=? ORDER BY revision DESC LIMIT 1",
+                (project_id, experiment_id),
+            ).fetchone()
+        return json.loads(row[0]) if row else None
+
     def import_results(self, path):
-        return self._save_import(*load_import(path))
+        return self.save_import(*load_import(path))
 
     def import_dclg(self, repository, revision=1):
         from .dclg_import import load_dclg_comparison
 
-        return self._save_import(*load_dclg_comparison(repository, revision))
+        return self.save_import(*load_dclg_comparison(repository, revision))
 
-    def _save_import(
+    def save_import(
         self, spec, summary, blobs, snapshot, *, execution=None, record_type="HISTORICAL_IMPORT"
     ):
         key = (spec["project_id"], spec["experiment_id"], spec["revision"])

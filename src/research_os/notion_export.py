@@ -48,14 +48,9 @@ def export_notion(store, project_id, experiment_id, destination, data_source_id)
         raise ResearchError("Notionのdata source IDはUUIDで指定してください") from exc
     if not re.fullmatch(r"notion:[A-Za-z0-9_-]{1,64}", destination):
         raise ResearchError("Notionの配送先を指定してください")
-    records = [
-        r
-        for r in store.records()
-        if r["spec"]["project_id"] == project_id and r["spec"]["experiment_id"] == experiment_id
-    ]
-    if not records:
+    record = store.latest(project_id, experiment_id)
+    if record is None:
         raise ResearchError("指定した取り込み記録がありません")
-    record = max(records, key=lambda r: r["spec"]["revision"])
     store.verify(record)
     if not supports_sync(record):
         raise ResearchError("この記録形式の自動同期には対応していません")

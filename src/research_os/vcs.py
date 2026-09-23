@@ -1,0 +1,48 @@
+"""研究リポジトリへのGit操作を一箇所に集約する。"""
+
+import os
+import subprocess
+
+from .validation import ResearchError
+
+
+def environment():
+    # Do not inherit API credentials, provider URLs, shell startup hooks or Git overrides.
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "HOME", "CODEX_HOME", "TMPDIR", "LANG")
+        if key in os.environ
+    }
+    env.update(
+        {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
+    )
+    return env
+
+
+def git(repository, *args, timeout=30, error="Git操作に失敗しました"):
+    """hook・置換オブジェクト・利用者設定を無効にして実行し、標準出力を返す。
+
+    Codexが編集した作業領域にも使うため、リポジトリ側の設定でコマンドが
+    起動されないようにする。失敗時は詳細を出さず `error` を返す。
+    """
+    try:
+        result = subprocess.run(
+            [
+                "git",
+                "-c",
+                "core.hooksPath=" + os.devnull,
+                "--no-replace-objects",
+                "-C",
+                str(repository),
+                *args,
+            ],
+            env=environment(),
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ResearchError(error) from exc
+    if result.returncode:
+        raise ResearchError(error)
+    return result.stdout

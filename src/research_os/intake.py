@@ -6,13 +6,11 @@ import re
 import subprocess
 from datetime import datetime, time, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from . import cloud_bridge, task_refs
+from .clock import JST
 from .store import atomic_write
 from .validation import ResearchError, canonical, identifier, parse_json
-
-JST = ZoneInfo("Asia/Tokyo")
 
 STATES = {
     "PENDING",

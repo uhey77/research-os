@@ -3,10 +3,11 @@
 import re
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
+from .clock import JST
 from .nightly_jobs import validate
 from .validation import ResearchError, identifier, parse_json
+from .vcs import git
 
 BODY_FIELDS = {
     "schema_version",
@@ -71,8 +72,6 @@ def validate_reference(value):
 
 
 def read_body(repository, commit, task_id, project_id):
-    from .codex_runner import git
-
     if not isinstance(repository, str) or not Path(repository).is_absolute():
         raise ResearchError("研究リポジトリは絶対パスで指定してください")
     if not isinstance(commit, str) or not re.fullmatch("[0-9a-f]{40}", commit):
@@ -136,7 +135,7 @@ def build(config, project_id, task_id, job_id, not_before, deadline, *, weekly=F
         "schema_version": 2,
         "job_id": job_id,
         "project_id": project_id,
-        "scheduled_date": start.astimezone(ZoneInfo("Asia/Tokyo")).date().isoformat(),
+        "scheduled_date": start.astimezone(JST).date().isoformat(),
         "kind": "nightly",
         "task_id": task_id,
         "task_revision": body["task_revision"],

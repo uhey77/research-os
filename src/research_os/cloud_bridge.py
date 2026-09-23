@@ -12,18 +12,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from . import codex_runner, task_refs
+from . import codex_runner, net, task_refs
+from .clock import now
 from .nightly_jobs import NightlyJobs, timestamp
-from .store import atomic_write, now
+from .store import atomic_write
 from .validation import ResearchError, canonical, digest, identifier, parse_json
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS cloud_bridge (
- job_id TEXT PRIMARY KEY, base_url TEXT NOT NULL, spec_json TEXT NOT NULL,
- claim_id TEXT NOT NULL, attempt_token TEXT, phase TEXT NOT NULL,
- receipt_json TEXT, evidence_json TEXT, detail TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL
-);
-"""
 
 
 def configuration(path):
@@ -64,11 +57,6 @@ class HTTPStatusError(ResearchError):
         self.code = code
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 class Client:
     def __init__(self, base_url, token, *, token_name="RESEARCH_OS_MAC_TOKEN"):
         if (
@@ -81,7 +69,7 @@ class Client:
         self.base_url = base_url
         self.token = token
         # No redirects or environment proxy: do not forward authentication elsewhere.
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        self.opener = net.opener(ignore_proxy_environment=True)
 
     def request(self, path, payload=None):
         req = urllib.request.Request(
@@ -113,8 +101,8 @@ class Client:
 class Journal:
     def __init__(self, store):
         self.store = store
-        with store.connection() as db:
-            db.executescript(SCHEMA)
+        with store.connection():
+            pass  # 台帳ファイルを作成してから権限を所有者のみに絞る
         (store.root / "state.sqlite3").chmod(0o600)
 
     def get(self, job_id):

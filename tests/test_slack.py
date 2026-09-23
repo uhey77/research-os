@@ -7,7 +7,8 @@ from unittest.mock import patch
 
 import test_outbox
 from research_os.backup import create_backup
-from research_os.slack import _NoRedirect, configure, post, send_one
+from research_os.net import NoRedirect
+from research_os.slack import configure, post, send_one
 from research_os.validation import ResearchError
 
 URL = "https://hooks.slack.com/services/T123/B123/secret"
@@ -76,7 +77,7 @@ class SlackTests(unittest.TestCase):
             self.assertEqual(post(URL, b"{}")[0], "UNKNOWN")
 
     def test_redirect_is_disabled(self):
-        self.assertIsNone(_NoRedirect().redirect_request(None, None, 302, "", {}, URL))
+        self.assertIsNone(NoRedirect().redirect_request(None, None, 302, "", {}, URL))
 
     def test_ack_rejects_wrong_service(self):
         self.fixture.enqueue()

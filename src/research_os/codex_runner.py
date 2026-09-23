@@ -6,7 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import autonomy, daily
+from . import autonomy, daily, vcs
 from .nightly_jobs import NightlyJobs, timestamp
 from .store import atomic_write
 from .validation import ResearchError, canonical, digest, parse_json
@@ -29,29 +29,8 @@ FINAL_SCHEMA = {
 }
 
 
-def environment():
-    # Do not inherit API credentials, provider URLs, shell startup hooks or Git overrides.
-    env = {
-        key: os.environ[key]
-        for key in ("PATH", "HOME", "CODEX_HOME", "TMPDIR", "LANG")
-        if key in os.environ
-    }
-    env.update(
-        {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
-    )
-    return env
-
-
 def git(repository, *args, timeout=30):
-    result = subprocess.run(
-        ["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(repository), *args],
-        env=environment(),
-        capture_output=True,
-        timeout=timeout,
-    )
-    if result.returncode:
-        raise ResearchError("専用作業領域のGit操作に失敗しました")
-    return result.stdout
+    return vcs.git(repository, *args, timeout=timeout, error="専用作業領域のGit操作に失敗しました")
 
 
 def remaining_timeout(deadline, maximum=30):
@@ -140,7 +119,7 @@ def preflight(executable, directory, deadline):
     # Status is never persisted: some versions include account metadata.
     result = subprocess.run(
         [str(executable), "-c", 'forced_login_method="chatgpt"', "login", "status"],
-        env=environment(),
+        env=vcs.environment(),
         cwd=directory,
         capture_output=True,
         timeout=remaining_timeout(deadline, 15),
@@ -150,7 +129,7 @@ def preflight(executable, directory, deadline):
         raise ResearchError("ChatGPT認証を確認できません。再認証後に手動で照合してください")
     help_result = subprocess.run(
         [str(executable), "exec", "--help"],
-        env=environment(),
+        env=vcs.environment(),
         cwd=directory,
         capture_output=True,
         timeout=remaining_timeout(deadline, 15),
@@ -314,7 +293,7 @@ def run(
         ):
             process = subprocess.Popen(
                 command(executable, workspace, directory),
-                env=environment(),
+                env=vcs.environment(),
                 cwd=workspace,
                 stdin=stdin,
                 stdout=stdout,

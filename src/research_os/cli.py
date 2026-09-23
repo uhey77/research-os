@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import autonomy, cloud_bridge, codex_runner, daily, intake, nightly_service, task_refs
 from .backup import create_backup, restore_backup
+from .clock import now
 from .discovery import discover_dclg
 from .experiments import Proposals
 from .nightly_jobs import NightlyJobs
@@ -17,7 +18,7 @@ from .notion_http import configure as configure_notion
 from .outbox import Outbox
 from .reports import render_context
 from .slack import configure, send_one
-from .store import Store, atomic_write, now
+from .store import Store, atomic_write
 from .sync import after_import, configure_immediate, notify, prepare
 from .validation import ResearchError
 
@@ -363,15 +364,10 @@ def main(argv=None):
                     store, args.notion_destination, args.data_source_id, args.slack_destination
                 )
             elif args.sync_action == "run":
-                records = [
-                    r
-                    for r in store.records()
-                    if r["spec"]["project_id"] == args.project_id
-                    and r["spec"]["experiment_id"] == args.experiment_id
-                ]
-                if not records:
+                record = store.latest(args.project_id, args.experiment_id)
+                if record is None:
                     raise ResearchError("取り込み済みの実験がありません")
-                result = after_import(store, max(records, key=lambda r: r["spec"]["revision"]))
+                result = after_import(store, record)
             elif args.sync_action == "prepare":
                 result = prepare(
                     store, args.notion_destination, args.data_source_id, args.slack_destination

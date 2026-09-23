@@ -10,11 +10,12 @@ import urllib.request
 from typing import Any, cast
 from uuid import UUID
 
+from . import net
+from .clock import now
 from .notion_export import export_notion
 from .outbox import Outbox
 from .reports import render_report
-from .slack import _NoRedirect
-from .store import atomic_write, now
+from .store import atomic_write
 from .validation import ResearchError, canonical
 
 VERSION = "2025-09-03"
@@ -40,7 +41,7 @@ class Client:
             },
         )
         try:
-            with urllib.request.build_opener(_NoRedirect()).open(request, timeout=30) as response:
+            with net.opener().open(request, timeout=30) as response:
                 return json.load(response)
         except urllib.error.HTTPError as exc:
             code = exc.code

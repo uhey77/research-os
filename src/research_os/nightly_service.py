@@ -9,11 +9,11 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
-from zoneinfo import ZoneInfo
 
 from . import cloud_bridge, task_refs
+from .clock import JST, now
 from .nightly_jobs import ACTIVE, NightlyJobs, timestamp
-from .store import atomic_write, now
+from .store import atomic_write
 from .validation import ResearchError, identifier
 
 LABEL = "com.research-os.nightly"
@@ -66,7 +66,7 @@ def poll(
             client=client,
         )
     current = clock() if clock else datetime.now().timestamp()
-    today = datetime.fromtimestamp(current, ZoneInfo("Asia/Tokyo")).date().isoformat()
+    today = datetime.fromtimestamp(current, JST).date().isoformat()
     candidates, skipped = [], 0
     if len(config["projects"]) > 16:
         raise ResearchError("定期取得の許可projectは16件以内です")
@@ -106,10 +106,7 @@ def poll(
         return {"status": "IDLE", "skipped_outside_today_or_expired": skipped}
     selected = min(candidates, key=lambda spec: (timestamp(spec["not_before"]), spec["job_id"]))
     handoff_time = clock() if clock else datetime.now().timestamp()
-    if (
-        selected["scheduled_date"]
-        != datetime.fromtimestamp(handoff_time, ZoneInfo("Asia/Tokyo")).date().isoformat()
-    ):
+    if selected["scheduled_date"] != datetime.fromtimestamp(handoff_time, JST).date().isoformat():
         return {"status": "IDLE", "detail": "一覧取得中にJST予定日を過ぎました"}
     # run rereads the Task and checks its revision and deadline before acquiring ownership.
     return cloud_bridge.run(
