@@ -58,20 +58,26 @@ def configuration(path):
     return value
 
 
+class HTTPStatusError(ResearchError):
+    def __init__(self, code):
+        super().__init__(f"受付APIがHTTP {code}を返しました")
+        self.code = code
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
 
 class Client:
-    def __init__(self, base_url, token):
+    def __init__(self, base_url, token, *, token_name="RESEARCH_OS_MAC_TOKEN"):
         if (
             not isinstance(token, str)
             or len(token) < 32
             or not token.isascii()
             or any(c.isspace() for c in token)
         ):
-            raise ResearchError("RESEARCH_OS_MAC_TOKENに32文字以上の秘密値を設定してください")
+            raise ResearchError(f"{token_name}に32文字以上の秘密値を設定してください")
         self.base_url = base_url
         self.token = token
         # No redirects or environment proxy: do not forward authentication elsewhere.
@@ -81,7 +87,11 @@ class Client:
         req = urllib.request.Request(
             self.base_url + "/v1/" + path,
             data=None if payload is None else canonical(payload).encode(),
-            headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json"},
+            headers={
+                "Authorization": "Bearer " + self.token,
+                "Content-Type": "application/json",
+                "User-Agent": "ResearchOS/0.1",
+            },
         )
         try:
             with self.opener.open(req, timeout=5) as response:
@@ -92,6 +102,9 @@ class Client:
                 if not isinstance(result, dict):
                     raise ResearchError("受付API応答が不正です")
                 return result
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            raise HTTPStatusError(exc.code) from None
         except (OSError, ValueError, urllib.error.URLError) as exc:
             # Never echo URLs, bearer tokens, remote bodies or exception details.
             raise ResearchError("受付APIの通信・認証・状態確認に失敗しました") from exc
@@ -291,7 +304,50 @@ def deliver(client, journal, row):
     return journal.public(row["job_id"])
 
 
+def publish_daily(store, result):
+    """完了受領後にDailyをNotion・Slackへ配送する。失敗してもジョブ結果は変えない。"""
+    if result.get("status") != "ACK":
+        return result
+    job_id = result["job_id"]
+    try:
+        job = NightlyJobs(store).get(job_id)
+        if "daily" not in job["result"]:
+            sync = {"status": "NO_DAILY"}
+        else:
+            # outboxが送信済みを記録するため、再呼出しでも二重投稿しない。
+            published = codex_runner.report(store, job_id, publish=True)
+            sync = published["result"]["daily"]["sync"]
+    except Exception as exc:  # 配送の失敗は朝のnightly report --publishで再送する
+        sync = {"status": "ERROR", "detail": str(exc)[:300]}
+    return {**result, "daily_sync": sync}
+
+
 def run(
+    store,
+    job_id,
+    config_path,
+    *,
+    executable="codex",
+    subscription_only_confirmed=False,
+    run_experiments=False,
+    publish=False,
+    client=None,
+    expected_spec=None,
+):
+    result = _run(
+        store,
+        job_id,
+        config_path,
+        executable=executable,
+        subscription_only_confirmed=subscription_only_confirmed,
+        run_experiments=run_experiments,
+        client=client,
+        expected_spec=expected_spec,
+    )
+    return publish_daily(store, result) if publish else result
+
+
+def _run(
     store,
     job_id,
     config_path,

@@ -1,6 +1,6 @@
 # Cloudflare受付API：実装と接続契約
 
-更新：2026-09-22。Workers + D1用の受付APIを実装し、Miniflare/workerdのローカルD1で検証した。**クラウドへの配置、Cron・本番launchdの有効化・Slack受信はまだ行っていない。Macランナーとの単発接続は[Mac接続CLI](mac-cloud-bridge.md)で実装・ローカルHTTP検証済み。** 全体は[現在地](current-state.md)を参照。
+更新：2026-09-22。Workers + D1用の受付APIを実装し、Miniflare/workerdのローカルD1で検証した。**検証用projectでクラウド配置・Mac接続を確認済み（[配置記録](cloudflare-deployment.md)）。Cron・本番launchdの有効化・Slack受信はまだ行っていない。Macランナーとの単発接続は[Mac接続CLI](mac-cloud-bridge.md)で実装・ローカルHTTP検証済み。** 全体は[現在地](current-state.md)を参照。
 
 ## 保存範囲
 
@@ -86,3 +86,7 @@ npm run dev -- --ip 127.0.0.1 --var 'ALLOWED_PROJECTS:["synthetic"]'
 API結合テスト13件：登録重複・revision履歴、同時開始、project間排他、完了再送、lease切れと手動確定、取消、認証・入力制約、状態遷移、永続D1からの再起動、設定不足・保存障害、回復件数、開始予定と改訂制約、不正試行を確認。通信断は「書込み後の応答を利用せず再送する」形で検証し、実ネットワーク切断試験は未実施。
 
 Macアダプターの永続台帳とclaim/start/heartbeat/finish接続を追加し、模擬ランナーとローカルAPIのHTTP結合を確認した。Git参照契約・本文拒否検査を含めNodeテストは15件。定期取得・launchd設定生成も[常駐手順](nightly-launchd.md)に追加済み。本番有効化と実機復帰検証は残っている。以後、本人とCloudflareアカウント・保存範囲を確定して配置、Cron・launchd・実機復帰検証へ進む。無料枠の利用量実測とバックアップ復元方針も未完了。
+
+Task参照の登録・訂正・取消・照会は[受付操作CLI](intake-cli.md)を参照してください。
+
+2026-09-22追記：検証用projectでクラウド配置と接続を確認した。上記のローカル検証時点以降の結果は[配置記録](cloudflare-deployment.md)を参照。

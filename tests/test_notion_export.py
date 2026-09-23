@@ -39,6 +39,8 @@ class NotionExportTests(unittest.TestCase):
     def test_report_has_four_conditions_without_false_execution_claim(self):
         page = self.export()["request"]["pages"][0]
         properties = page["properties"]
+        self.assertTrue(properties["Name"].startswith("DCLD尺度比較（2026-09-20）"))
+        self.assertIn("研究全体の目的・次のTaskを限定するものではありません", page["content"])
         self.assertIsNone(properties["Metric Value"])
         self.assertIsNone(properties["Completed Runs"])
         self.assertEqual(properties["Planned Runs"], 4)

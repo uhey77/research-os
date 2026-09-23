@@ -119,6 +119,43 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.client.calls.count("start"), 1)
         self.assertNotIn("a" * 64, canonical(result))
 
+    def test_publish_daily_after_receipt_and_failure_keeps_ack(self):
+        calls = []
+
+        def report(store, job_id, publish=False, refresh=False):
+            calls.append((job_id, publish, self.client.receipt is not None))
+            return {"result": {"daily": {"sync": {"status": "DONE"}}}}
+
+        # 実Dailyを作成した後で、公開呼出しだけを差し替える
+        original = cloud_bridge.codex_runner.report
+
+        def publish_only(store, job_id, *, publish=False, refresh=False):
+            if publish:
+                return report(store, job_id, publish)
+            return original(store, job_id, publish=publish, refresh=refresh)
+
+        with patch.object(cloud_bridge.codex_runner, "report", publish_only):
+            result = cloud_bridge.run(
+                self.store,
+                self.job_id,
+                self.config,
+                executable=str(self.fixture.fake("ok")),
+                subscription_only_confirmed=True,
+                publish=True,
+                client=self.client,
+            )
+        self.assertEqual(result["status"], "ACK")
+        self.assertEqual(result["daily_sync"], {"status": "DONE"})
+        self.assertEqual(calls, [(self.job_id, True, True)])
+
+        def broken(store, job_id, *, publish=False, refresh=False):
+            raise ResearchError("Notion不通")
+
+        with patch.object(cloud_bridge.codex_runner, "report", broken):
+            again = cloud_bridge.publish_daily(self.store, result)
+        self.assertEqual(again["status"], "ACK")
+        self.assertEqual(again["daily_sync"]["status"], "ERROR")
+
     def test_lost_start_is_never_restarted(self):
         self.client.drop = "start"
         with patch.object(cloud_bridge.codex_runner, "run") as runner:

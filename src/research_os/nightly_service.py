@@ -27,6 +27,7 @@ def poll(
     executable="codex",
     subscription_only_confirmed=False,
     run_experiments=False,
+    publish=False,
     client=None,
     clock=None,
 ):
@@ -61,6 +62,7 @@ def poll(
             executable=executable,
             subscription_only_confirmed=True,
             run_experiments=run_experiments,
+            publish=publish,
             client=client,
         )
     current = clock() if clock else datetime.now().timestamp()
@@ -117,6 +119,7 @@ def poll(
         executable=executable,
         subscription_only_confirmed=True,
         run_experiments=run_experiments,
+        publish=publish,
         client=client,
         expected_spec=selected,
     )
@@ -154,6 +157,7 @@ def launchd_write(
     executable="codex",
     subscription_only_confirmed=False,
     run_experiments=False,
+    publish=False,
 ):
     if not subscription_only_confirmed:
         raise ResearchError("--subscription-only-confirmedが必要です")
@@ -184,6 +188,8 @@ def launchd_write(
     ]
     if run_experiments:
         arguments.append("--run-experiments")
+    if publish:
+        arguments.append("--publish-daily")
     logs = store.root / "service-logs"
     logs.mkdir(parents=True, exist_ok=True, mode=0o700)
     plist = {
@@ -232,6 +238,7 @@ def main(argv=None):
     parser.add_argument("--codex", default="codex")
     parser.add_argument("--subscription-only-confirmed", action="store_true")
     parser.add_argument("--run-experiments", action="store_true")
+    parser.add_argument("--publish-daily", action="store_true")
     args = parser.parse_args(argv)
 
     def terminate(signum, frame):
@@ -247,6 +254,7 @@ def main(argv=None):
             executable=args.codex,
             subscription_only_confirmed=args.subscription_only_confirmed,
             run_experiments=args.run_experiments,
+            publish=args.publish_daily,
             client=client,
         )
         # Idle polling does not grow logs; persist only the latest non-secret status.

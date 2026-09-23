@@ -86,7 +86,7 @@ def export_notion(store, project_id, experiment_id, destination, data_source_id)
             "【接続テスト・架空データ】Research Agent同期検証"
             if project_id == "research-os-selftest"
             else (
-                "DCLG：ベクトル長をそろえた条件と従来条件の比較"
+                "DCLD尺度比較（2026-09-20）：ベクトル長をそろえた条件と従来条件"
                 if dclg
                 else ("Daily：" if daily else "自動実験：") + experiment_id
             )

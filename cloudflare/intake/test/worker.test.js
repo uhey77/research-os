@@ -166,13 +166,13 @@ test('claim cannot report success before start and foreign attempts cannot mutat
   assert.equal((await api('jobs/job-1/finish', { attempt_token: c.attempt_token, report: report('HELD') }, mac)).status, 200);
 });
 
-test('Mac Python adapter connects over HTTP through synthetic Codex and Daily', { timeout: 30000 }, async t => {
+for (const cancel of [false, true]) test('Python intake CLI and Mac HTTP adapter; cancel=' + cancel, { timeout: 30000 }, async t => {
   const { spawn } = await import('node:child_process');
   const { createInterface } = await import('node:readline');
   const { mf, api } = await setup(t);
   const root = new URL('../../..', import.meta.url).pathname;
-  const child = spawn(root + '/.venv/bin/python', [root + '/scripts/check_cloud_bridge.py'], {
-    cwd: root, env: { ...process.env, RESEARCH_OS_MAC_TOKEN: mac }, stdio: ['pipe', 'pipe', 'pipe'],
+  const child = spawn(root + '/.venv/bin/python', [root + '/scripts/check_cloud_bridge.py', ...(cancel ? ['--cancel'] : [])], {
+    cwd: root, env: { ...process.env, RESEARCH_OS_MAC_TOKEN: mac, RESEARCH_OS_INTAKE_TOKEN: intake }, stdio: ['pipe', 'pipe', 'pipe'],
   });
   t.after(() => child.kill());
   const done = new Promise((resolve, reject) => {
@@ -185,13 +185,12 @@ test('Mac Python adapter connects over HTTP through synthetic Codex and Daily', 
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const first = await lines.next();
   const task = JSON.parse(first.value);
-  const registration = await api('jobs', task);
-  assert.equal(registration.status, 201, JSON.stringify(registration));
   child.stdin.end(JSON.stringify({ base_url: (await mf.ready).origin }) + '\n');
   await done;
   const last = await api('jobs/' + task.job_id);
-  assert.equal(last.job.status, 'COMPLETED');
-  assert.equal(last.job.completion.outcome, 'COMPLETED');
+  assert.equal(last.job.status, cancel ? 'CANCELLED' : 'COMPLETED');
+  assert.equal(last.job.spec.task_revision, 2);
+  if (!cancel) assert.equal(last.job.completion.outcome, 'COMPLETED');
 });
 
 

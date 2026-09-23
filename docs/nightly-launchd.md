@@ -2,7 +2,7 @@
 
 2026-09-22追加。[現在地](current-state.md) / [Mac接続設定](mac-cloud-bridge.md)
 
-定期取得の`nightly cloud-poll`、LaunchAgent生成の`nightly launchd-write`、launchd用の実行入口を実装した。実際のMacのlaunchdから、空のローカル受付を2回取得してIDLEとなることを確認済み。検証用LaunchAgentは解除した。**研究用の本番常駐は未登録・未有効化。クラウドAPIの配置、接続先と保存範囲の確定が先に必要。**
+定期取得の`nightly cloud-poll`、LaunchAgent生成の`nightly launchd-write`、launchd用の実行入口を実装した。実際のMacのlaunchdから、空のローカル受付を2回取得してIDLEとなることを確認済み。検証用LaunchAgentは解除した。2026-09-23に研究用の本番常駐を有効化した（下記の記録を参照）。
 
 ## 定期取得の動作
 
@@ -35,6 +35,19 @@ plutil -lint /absolute/com.research-os.nightly.plist
 生成するlabelは`com.research-os.nightly`。既存のplistを上書きしない。実験接続は必要な場合だけ`--run-experiments`で有効化する。追加クレジット・自動購入の無効確認と、研究対象・時間・CPU・メモリ・配送設定の確認は[ローカル実行手順](nightly-local-runner.md)に従う。
 
 生成したplistは60秒周期、ログイン後のRunAtLoad、KeepAliveなし。1回の取得処理がジョブ終了まで監視するため、毎分Codexを追加起動する設定ではない。Python仮想環境とCodexの絶対パスを記録する。プロジェクト・仮想環境を移動したら再生成する。
+
+## 本番の有効化記録（2026-09-23）
+
+本人の承認を得て、`com.research-os.nightly`を`~/Library/LaunchAgents`へ配置し`launchctl bootstrap`した。
+
+- state：`.research-os/state`（既存のNotion/Slack配送設定を持つ本番state）
+- 接続設定：`.research-os/deployment/bridge.json`（`multilingual-embedding-geometry`のみ、0600）、秘密値：`.research-os/deployment/mac-token`（0600）
+- Codex：`/opt/homebrew/bin/codex`、`--subscription-only-confirmed`、`--run-experiments`、`--publish-daily`
+- Dailyの自動公開：完了報告がクラウドに受領された後、DailyをNotionへ保存し、保存確認後にSlackへ通知する。配送台帳で送信済みを記録するため再呼出しで二重投稿しない。公開に失敗してもジョブ結果は変えず、`service-status.json`の`daily_sync`に残る。朝に`nightly report JOB_ID --publish`で再送できる。取消・UNKNOWNなどDailyがないジョブは公開しない
+- 実験予算（autonomy）：1日10800秒・6CPU・14GB。Docker DesktopのVMメモリが約15.6GiBのため、本人指定の16GBから14GBに下げた
+- 登録直後の取得は`IDLE`（翌日01:00開始のジョブ1件を開始前として見送り）
+
+夜間運用の前提：Macがスリープしていないこと、Docker Desktopが起動していること。現在のシステム設定はスリープ1分で、アプリによる抑止が外れると01:00に起動しない。電源接続時のスリープ無効化などは本人がシステム設定で行う。
 
 ## 本番を有効化する段階の操作
 

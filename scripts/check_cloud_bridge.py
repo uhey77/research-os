@@ -1,5 +1,7 @@
 """Local Miniflare integration helper. Only a synthetic executable, never real Codex."""
 
+import contextlib
+import io
 import json
 import sys
 from datetime import datetime
@@ -8,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 import test_nightly  # noqa: E402
 from research_os import cloud_bridge, nightly_service, task_refs  # noqa: E402
+from research_os.cli import main  # noqa: E402
 from research_os.nightly_jobs import NightlyJobs  # noqa: E402
 from research_os.validation import canonical  # noqa: E402
 from test_cloud_bridge import install_task  # noqa: E402
@@ -35,6 +38,43 @@ try:
             }
         )
     )
+    reference_file = fixture.root / "reference.json"
+
+    def command(action, target):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = main(
+                [
+                    "--state-dir",
+                    str(fixture.store.root),
+                    "nightly",
+                    action,
+                    str(target),
+                    "--config",
+                    str(config),
+                ]
+            )
+        assert code == 0, output.getvalue()
+        return json.loads(output.getvalue())
+
+    reference_file.write_text(canonical(spec))
+    assert command("cloud-register", reference_file)["status"] == "ACK"
+    assert command("cloud-register", reference_file)["status"] == "ACK"
+    fixture.spec["task_revision"] = 2
+    install_task(fixture)
+    spec = task_refs.reference(fixture.spec)
+    settings = json.loads(config.read_text())
+    settings["projects"]["synthetic"]["code_commit"] = fixture.commit
+    config.write_text(canonical(settings))
+    reference_file.write_text(canonical(spec))
+    assert command("cloud-revise", reference_file)["status"] == "ACK"
+    assert command("cloud-revise", reference_file)["status"] == "ACK"
+    assert command("cloud-show", spec["job_id"])["spec"] == spec
+    if "--cancel" in sys.argv:
+        assert command("cloud-cancel", spec["job_id"])["cancel_effect"] == "CANCELLED"
+        assert command("cloud-cancel", spec["job_id"])["cancel_effect"] == "CANCELLED"
+        assert NightlyJobs(fixture.store).list() == []
+        sys.exit(0)
     result = nightly_service.poll(
         fixture.store,
         config,
@@ -44,6 +84,7 @@ try:
     assert result["status"] == "ACK", result
     assert NightlyJobs(fixture.store).get(spec["job_id"])["status"] == "COMPLETED"
     assert cloud_bridge.run(fixture.store, spec["job_id"], config)["status"] == "ACK"
+    assert command("cloud-cancel", spec["job_id"])["cancel_effect"] == "ALREADY_TERMINAL"
     print(canonical(result), flush=True)
 finally:
     fixture.doCleanups()
