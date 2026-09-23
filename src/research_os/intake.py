@@ -156,6 +156,11 @@ def enqueue(
 ):
     """朝のレビュー後、その夜のTaskを1件登録する。同じ夜の再実行は再送・訂正として扱う。"""
     config = cloud_bridge.configuration(config_path)
+    if project_id is None:
+        # 研究名はコードに持たず、デプロイ済みの接続設定（受付APIの許可projectと共通）に従う。
+        if len(config["projects"]) != 1:
+            raise ResearchError("接続設定に複数のprojectがあります。--project-idを指定してください")
+        project_id = next(iter(config["projects"]))
     identifier(project_id, "project_id")
     local = config["projects"].get(project_id)
     if not local:

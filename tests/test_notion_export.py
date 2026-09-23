@@ -4,21 +4,23 @@ import json
 import unittest
 from pathlib import Path
 
-import test_dclg_import
+import test_dcld_unit_comparison
 from research_os.cli import main
 from research_os.notion_export import export_notion
 from research_os.outbox import Outbox
-from research_os.studies.dclg.importer import load_dclg_comparison
+from research_os.studies.multilingual_embedding_geometry.dcld_unit_comparison import (
+    load_dcld_unit_comparison,
+)
 from research_os.validation import ResearchError
 
 
 class NotionExportTests(unittest.TestCase):
     def setUp(self):
-        fixture = test_dclg_import.DclgImportTests()
+        fixture = test_dcld_unit_comparison.DcldUnitComparisonTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         self.store = fixture.store
-        self.record, _ = self.store.save_import(*load_dclg_comparison(fixture.repo))
+        self.record, _ = self.store.save_import(*load_dcld_unit_comparison(fixture.repo))
         self.source_id = "11111111-2222-4333-8444-555555555555"
 
     def export(self, source_id=None):

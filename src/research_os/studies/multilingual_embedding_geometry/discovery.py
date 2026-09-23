@@ -1,4 +1,4 @@
-"""Read-only discovery of DCLG result locations; never import research code."""
+"""研究リポジトリ内の実験メモとmanifestを探す。研究コードはimport・実行しない。"""
 
 import csv
 import io
@@ -7,10 +7,13 @@ from pathlib import Path
 from ...validation import ResearchError, digest, parse_json
 
 
-def discover_dclg(repository):
+def discover(repository):
     root = Path(repository).expanduser().resolve(strict=True)
+    # src/dclg は研究コードのPythonパッケージ名。
     if not (root / "src/dclg").is_dir():
-        raise ResearchError("src/dclgがありません。DCLG研究リポジトリを指定してください")
+        raise ResearchError(
+            "src/dclgがありません。multilingual-embedding-geometryの研究リポジトリを指定してください"
+        )
     logs = []
     for path in sorted((root / "experiments/logbook").glob("*.md"), reverse=True):
         if not path.resolve().is_relative_to(root):

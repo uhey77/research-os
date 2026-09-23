@@ -247,6 +247,27 @@ class EnqueueTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchError, "別Task"):
             self.enqueue()
 
+    def test_project_defaults_to_the_only_configured_project(self):
+        plan = intake.enqueue(
+            self.base.store,
+            self.base.config,
+            None,
+            self.task,
+            commit=self.fixture.commit,
+            current=self.morning,
+            client=self,
+            dry_run=True,
+        )
+        self.assertEqual(plan["job_id"], f"{self.project}-20990102")
+
+    def test_project_required_when_several_are_configured(self):
+        data = json.loads(self.base.config.read_text())
+        data["projects"]["other-study"] = dict(data["projects"][self.project])
+        self.base.config.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ResearchError, "--project-id"):
+            intake.enqueue(self.base.store, self.base.config, None, self.task, client=self)
+        self.assertEqual(self.calls, [])
+
     def test_resolve_commit_from_local_ref(self):
         commit = intake.resolve_commit(self.fixture.repo, "HEAD", fetch=False)
         self.assertEqual(commit, self.fixture.commit)

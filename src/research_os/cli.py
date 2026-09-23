@@ -100,18 +100,7 @@ def _add_records(commands):
         handler=lambda store, args: _imported(store, *store.import_results(args.manifest)),
         exit_code=_import_exit_code,
     )
-    for command in studies.COMMANDS:
-        study = commands.add_parser(command.name, help=command.help)
-        command.add_arguments(study)
-        if command.imports_result:
-            study.set_defaults(
-                handler=lambda store, args, run=command.run: _imported(
-                    store, *store.save_import(*run(args))
-                ),
-                exit_code=_import_exit_code,
-            )
-        else:
-            study.set_defaults(handler=lambda store, args, run=command.run: run(args))
+    _add_studies(commands)
     commands.add_parser("status", help="ローカルの取り込み履歴を表示").set_defaults(handler=status)
     commands.add_parser("verify", help="保存済み成果物のハッシュを検査").set_defaults(
         handler=lambda store, args: {"verified_imports": len(_verified_records(store))}
@@ -125,6 +114,26 @@ def _add_records(commands):
     context = commands.add_parser("context", help="研究相談用の文脈を生成")
     context.add_argument("action", choices=["build"])
     context.set_defaults(handler=build_context)
+
+
+def _add_studies(commands):
+    study = commands.add_parser("study", help="研究固有の結果の探索・取り込み")
+    projects = study.add_subparsers(dest="project_id", required=True, metavar="PROJECT_ID")
+    for project_id, module in studies.STUDIES.items():
+        project = projects.add_parser(project_id, help=module.TITLE)
+        actions = project.add_subparsers(dest="study_action", required=True)
+        for command in module.COMMANDS:
+            action = actions.add_parser(command.name, help=command.help)
+            command.add_arguments(action)
+            if command.imports_result:
+                action.set_defaults(
+                    handler=lambda store, args, run=command.run: _imported(
+                        store, *store.save_import(*run(args))
+                    ),
+                    exit_code=_import_exit_code,
+                )
+            else:
+                action.set_defaults(handler=lambda store, args, run=command.run: run(args))
 
 
 def _imported(store, record, created):
@@ -510,7 +519,7 @@ def _add_nightly(commands):
     )
     enq.add_argument("task_id")
     enq.add_argument("--config", type=Path, required=True)
-    enq.add_argument("--project-id", default="multilingual-embedding-geometry")
+    enq.add_argument("--project-id", help="接続設定のprojectsのキー。登録が1件だけなら省略可")
     enq.add_argument("--ref", default="origin/main", help="採用するGit参照")
     enq.add_argument("--commit", help="完全なcommit SHA。指定時は--refを使わない")
     enq.add_argument("--no-fetch", action="store_true", help="git fetch originを省略")

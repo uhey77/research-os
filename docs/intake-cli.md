@@ -49,7 +49,7 @@ export RESEARCH_OS_INTAKE_TOKEN=...   # 受付用Secret。コマンド引数に�
   --config .research-os/deployment/bridge.json
 ```
 
-`enqueue`は`git fetch origin`後に`origin/main`の完全なSHAを解決し、Git内Taskを照合してから接続設定の許可commitを更新する。次に来る01:00〜06:00 JSTを予定・期限とし、projectの既定値は`multilingual-embedding-geometry`、job IDは`multilingual-embedding-geometry-YYYYMMDD`（予定日）。送信した参照JSONは`STATE/intake/JOB_ID/`に保存する。
+`enqueue`は`git fetch origin`後に`origin/main`の完全なSHAを解決し、Git内Taskを照合してから接続設定の許可commitを更新する。次に来る01:00〜06:00 JSTを予定・期限とし、`--project-id`を省略すると接続設定の`projects`に登録された唯一のproject（現在は`multilingual-embedding-geometry`）を使い、複数あれば指定を求める。job IDは`multilingual-embedding-geometry-YYYYMMDD`（予定日）。送信した参照JSONは`STATE/intake/JOB_ID/`に保存する。
 
 - 未登録なら登録、同じ内容なら再送として既存状態を返す。
 - 同じ夜に同じTaskの新revisionを送ると、受付がPENDINGの場合だけ訂正する。別Taskへの差し替えは拒否する。

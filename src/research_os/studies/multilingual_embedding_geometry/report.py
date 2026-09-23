@@ -1,7 +1,8 @@
-"""2026-09-20のDCLD尺度比較（4条件）の記録種別。"""
+"""multilingual-embedding-geometry研究：2026-09-20のDCLD尺度比較（4条件）の記録種別。"""
 
 from ...kinds import RecordKind
 
+# 保存済みsummaryのkindと一致させる（取り込み済みの記録の表示に使う）。
 KIND = "dclg-unit-comparison"
 TITLE = "DCLD尺度比較（2026-09-20）：ベクトル長をそろえた条件と従来条件"
 
