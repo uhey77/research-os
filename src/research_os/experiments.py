@@ -1,19 +1,18 @@
 """Immutable execution proposals. Approval and execution stay disabled until OS isolation."""
 
 import re
-import subprocess
 from pathlib import Path
 
-from .store import now
-from .validation import ResearchError, canonical, digest, parse_json, require_text
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS experiment_proposals (
- project_id TEXT NOT NULL, experiment_id TEXT NOT NULL, revision INTEGER NOT NULL,
- spec_hash TEXT NOT NULL, spec_json TEXT NOT NULL, created_at TEXT NOT NULL,
- PRIMARY KEY(project_id, experiment_id, revision)
-);
-"""
+from . import vcs
+from .clock import now
+from .validation import (
+    ResearchError,
+    canonical,
+    digest,
+    identifier,
+    parse_json,
+    require_text,
+)
 
 
 def integer(value, name, minimum=1):
@@ -57,10 +56,7 @@ def validate(spec):
     if type(spec["schema_version"]) is not int or spec["schema_version"] != 2:
         raise ResearchError("実行仕様はschema_version 2が必要です")
     for key in ("project_id", "experiment_id"):
-        if not isinstance(spec[key], str) or not re.fullmatch(
-            "[A-Za-z0-9][A-Za-z0-9_-]{0,99}", spec[key]
-        ):
-            raise ResearchError(f"{key}: IDが不正です")
+        identifier(spec[key], key)
     integer(spec["revision"], "revision")
     require_text(spec["question"], "question")
     if not isinstance(spec["code_commit"], str) or not re.fullmatch(
@@ -104,9 +100,9 @@ def validate(spec):
     for run in runs:
         if not isinstance(run, dict) or set(run) != {"key", "parameters", "seed"}:
             raise ResearchError("run: key, parameters, seedが必要です")
-        key = require_text(run["key"], "run key")
-        if key in keys or not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]{0,99}", key):
-            raise ResearchError("run key: 重複または不正なIDです")
+        key = identifier(run["key"], "run key")
+        if key in keys:
+            raise ResearchError("run key: 重複したIDです")
         keys.add(key)
         if not isinstance(run["parameters"], dict):
             raise ResearchError("parameters: オブジェクトが必要です")
@@ -141,18 +137,9 @@ def validate(spec):
 
 
 def git(repository, *args):
-    try:
-        proc = subprocess.run(
-            ["git", "--no-replace-objects", "-C", str(repository), *args],
-            capture_output=True,
-            timeout=20,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ResearchError("固定コードの検査を実行できません") from exc
-    if proc.returncode:
-        raise ResearchError("指定リポジトリ・commit・依存ロックを確認できません")
-    return proc.stdout
+    return vcs.git(
+        repository, *args, timeout=20, error="指定リポジトリ・commit・依存ロックを確認できません"
+    )
 
 
 def verify_sources(spec):
@@ -202,7 +189,6 @@ class Proposals:
         encoded = canonical(spec)
         fingerprint = digest(encoded.encode())
         with self.store.connection() as db:
-            db.executescript(SCHEMA)
             db.execute("BEGIN IMMEDIATE")
             key = (spec["project_id"], spec["experiment_id"], spec["revision"])
             old = db.execute(
@@ -228,7 +214,6 @@ class Proposals:
 
     def list(self):
         with self.store.connection() as db:
-            db.executescript(SCHEMA)
             return [
                 dict(row)
                 for row in db.execute("SELECT * FROM experiment_proposals ORDER BY created_at")

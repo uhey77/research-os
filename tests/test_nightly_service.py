@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import test_cloud_bridge
 from research_os import cloud_bridge, nightly_service
+from research_os.clock import JST
 from research_os.nightly_jobs import NightlyJobs
 from research_os.validation import ResearchError
 
@@ -80,11 +81,7 @@ class ServiceTests(unittest.TestCase):
     def test_future_start_is_not_run(self):
         now = time.time()
         self.task["not_before"] = datetime.fromtimestamp(now + 600, UTC).isoformat()
-        self.task["scheduled_date"] = (
-            datetime.fromtimestamp(now + 600, nightly_service.ZoneInfo("Asia/Tokyo"))
-            .date()
-            .isoformat()
-        )
+        self.task["scheduled_date"] = datetime.fromtimestamp(now + 600, JST).date().isoformat()
         with patch.object(cloud_bridge, "run") as runner:
             self.assertEqual(self.poll()["status"], "IDLE")
             runner.assert_not_called()

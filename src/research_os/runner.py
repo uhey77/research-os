@@ -5,21 +5,10 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+from .clock import now
 from .experiments import git, validate, verify_sources
-from .store import atomic_write, now
+from .store import atomic_write
 from .validation import ResearchError, canonical, digest, parse_json
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS execution_attempts (
- attempt_id TEXT PRIMARY KEY, spec_hash TEXT NOT NULL, run_key TEXT NOT NULL,
- status TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT,
- exit_code INTEGER, detail TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS execution_events (
- sequence INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id TEXT NOT NULL,
- observed_at TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL
-);
-"""
 
 
 class UnconfiguredAdapter:
@@ -104,10 +93,6 @@ def stage(spec, destination):
 
 
 def quarantine_restored_runs(db):
-    if not db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='execution_attempts'"
-    ).fetchone():
-        return
     db.execute(
         "UPDATE execution_attempts SET status='UNKNOWN', detail=? WHERE status IN ('STARTING','RUNNING')",
         ("バックアップから復元。元プロセスの停止・照合が必要",),
@@ -124,8 +109,6 @@ class Coordinator:
     def __init__(self, store, adapter=None, *, clock=time.time, sleep=time.sleep):
         self.store, self.adapter = store, adapter or UnconfiguredAdapter()
         self.clock, self.sleep = clock, sleep
-        with store.connection() as db:
-            db.executescript(SCHEMA)
 
     def event(self, attempt, status, detail="", exit_code=None):
         with self.store.connection() as db:

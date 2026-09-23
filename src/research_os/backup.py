@@ -7,10 +7,12 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
+from . import schema
+from .clock import now
 from .nightly_jobs import quarantine_restored_jobs
 from .outbox import quarantine_restored_deliveries
 from .runner import quarantine_restored_runs
-from .store import atomic_write, now
+from .store import atomic_write
 from .validation import ResearchError, canonical, digest
 
 
@@ -35,13 +37,9 @@ def create_backup(store, destination):
             target = sqlite3.connect(staging / "state.sqlite3")
             try:
                 source.backup(target)
-                nightly_rows = []
-                if target.execute(
-                    "SELECT 1 FROM sqlite_master WHERE name='nightly_jobs'"
-                ).fetchone():
-                    nightly_rows = list(
-                        target.execute("SELECT job_id, attempt_token FROM nightly_jobs")
-                    )
+                nightly_rows = list(
+                    target.execute("SELECT job_id, attempt_token FROM nightly_jobs")
+                )
                 records = [
                     json.loads(row[0])
                     for row in target.execute("SELECT record_json FROM historical_imports")
@@ -128,6 +126,8 @@ def restore_backup(source, destination):
         try:
             if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise ResearchError("バックアップDBの整合性検査に失敗しました")
+            # 古い版のバックアップにない台帳も作成してから、未完了の状態を隔離する。
+            schema.apply(db)
             records = [
                 json.loads(row[0])
                 for row in db.execute("SELECT record_json FROM historical_imports")

@@ -4,26 +4,25 @@ import re
 import time
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
+from .clock import JST, now
 from .docker_runner import DockerAdapter, image_id
 from .experiments import git, integer, validate, verify_sources
 from .runner import Coordinator
-from .store import atomic_write, now
+from .store import atomic_write
 from .sync import after_import
-from .validation import ResearchError, canonical, digest, load_import, parse_json
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS autonomy_reservations (
- spec_hash TEXT PRIMARY KEY, day TEXT NOT NULL, seconds INTEGER NOT NULL,
- status TEXT NOT NULL, created_at TEXT NOT NULL
-);
-"""
+from .validation import (
+    ResearchError,
+    canonical,
+    digest,
+    identifier,
+    load_import,
+    parse_json,
+    require_text,
+)
 
 
 def configure(store, repository, project_id, image, daily_seconds, cpus=2, memory="2g"):
-    from .validation import identifier
-
     repository = Path(repository).resolve(strict=True)
     identifier(project_id, "project_id")
     if (
@@ -50,7 +49,6 @@ def configure(store, repository, project_id, image, daily_seconds, cpus=2, memor
 def status(store):
     path = store.root / "autonomy.json"
     with store.connection() as db:
-        db.executescript(SCHEMA)
         reservations = [
             dict(row)
             for row in db.execute("SELECT * FROM autonomy_reservations ORDER BY created_at")
@@ -82,12 +80,8 @@ def execute(store, spec_path, *, workspace_origin=None, cancelled=lambda: False,
         policy["repository"] = str(repository)
     if spec["evaluation"]["aggregation"] not in {"mean", "none"}:
         raise ResearchError("自動収集はmeanまたはnone（条件別）に対応しています")
-    from .validation import identifier, require_text
-
-    for field in ("project_id", "experiment_id"):
-        identifier(spec[field], field)
+    # IDの形式はvalidateで検査済み。条件値にはプレースホルダーを残さない。
     for run in spec["runs"]:
-        identifier(run["key"], "run key")
         require_text(canonical(run["parameters"]), "run parameters")
     verify_sources(spec)
     expected_output = (
@@ -109,7 +103,7 @@ def execute(store, spec_path, *, workspace_origin=None, cancelled=lambda: False,
     allowance = spec["limits"]["max_elapsed_seconds"]
     if allowance < 10:
         raise ResearchError("実行上限は停止猶予を含め10秒以上にしてください")
-    day = datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+    day = datetime.now(JST).date().isoformat()
     deadline = time.time() + allowance
     if job_deadline is not None and deadline > job_deadline:
         raise ResearchError("実験の上限時間が夜間ジョブの残り時間を超えます")
@@ -118,7 +112,6 @@ def execute(store, spec_path, *, workspace_origin=None, cancelled=lambda: False,
     adapter = DockerAdapter(policy, fingerprint, deadline)
     adapter.authorize(fingerprint, spec)
     with store.connection() as db:
-        db.executescript(SCHEMA)
         db.execute("BEGIN IMMEDIATE")
         if db.execute("SELECT 1 FROM autonomy_reservations WHERE status='RESERVED'").fetchone():
             raise ResearchError("未完了の予約があります。実プロセスを照合してください")
@@ -253,7 +246,7 @@ def collect(store, attempt_id):
     snapshot = digest(canonical({k: digest(v) for k, v in blobs.items()}).encode())
     from .reports import render_report
 
-    record, _ = store._save_import(imported_spec, summary, blobs, snapshot, execution=receipt)
+    record, _ = store.save_import(imported_spec, summary, blobs, snapshot, execution=receipt)
     public_output = Path(spec["output_directory"])
     expected_output = (
         store.root
@@ -272,7 +265,6 @@ def collect(store, attempt_id):
     state = "COMPLETED" if summary["validation_status"] == "VALID" else "FAILED"
     coordinator.event(attempt_id, state, "成果物を自動収集・検査して保存", 0)
     with store.connection() as db:
-        db.executescript(SCHEMA)
         db.execute(
             "UPDATE autonomy_reservations SET status=? WHERE spec_hash=?",
             (state, attempt["spec_hash"]),
@@ -322,7 +314,6 @@ def reconcile(store, attempt_id):
     if completed:
         return collect(store, attempt_id)
     with store.connection() as db:
-        db.executescript(SCHEMA)
         db.execute(
             "UPDATE autonomy_reservations SET status='FAILED' WHERE spec_hash=?",
             (attempt["spec_hash"],),

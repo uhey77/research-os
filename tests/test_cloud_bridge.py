@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import test_nightly
-from research_os import cloud_bridge, task_refs
+from research_os import cloud_bridge, task_refs, vcs
 from research_os.nightly_jobs import NightlyJobs
 from research_os.validation import ResearchError, canonical
 
@@ -302,7 +302,7 @@ class BridgeTests(unittest.TestCase):
 
     def test_secret_not_in_codex_environment(self):
         with patch.dict("os.environ", {"RESEARCH_OS_MAC_TOKEN": "secret-value"}):
-            self.assertNotIn("RESEARCH_OS_MAC_TOKEN", cloud_bridge.codex_runner.environment())
+            self.assertNotIn("RESEARCH_OS_MAC_TOKEN", vcs.environment())
 
     def test_local_evidence_tamper_blocks_receipt(self):
         self.client.drop = "finish"

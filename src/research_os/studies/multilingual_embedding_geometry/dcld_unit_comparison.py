@@ -1,14 +1,15 @@
-"""Import the saved 2026-09-20 DCLG comparison without running its evaluator."""
+"""2026-09-20のDCLD尺度比較（4条件）の保存済み結果を、評価コードを実行せずに取り込む。"""
 
 import csv
 import io
 import itertools
 import math
 import statistics
-import subprocess
 from pathlib import Path
 
-from .validation import ResearchError, canonical, digest, parse_json
+from ...validation import ResearchError, canonical, digest, parse_json
+from ...vcs import git
+from .report import KIND
 
 ASSETS = "experiments/logbook/assets/2026-09-20_dcld-unit-external-validation"
 LOGBOOK = "experiments/logbook/2026-09-20_dcld-unit-external-validation.md"
@@ -16,10 +17,16 @@ DATASET = "massive_v1.1_12langs_132b8d68"
 EMBEDDING = "pool-mean_layer-last_len-128"
 CONDITIONS = tuple(itertools.product(("labse", "xlmr"), ("none", "unit")))
 
+# 研究のproject IDを multilingual-embedding-geometry に変える前（2026-09-20）に取り込み、
+# Notion・Slackへ同期済みの記録と同じIDにする。IDはハッシュ固定の証拠に含まれるため、
+# 変えると再取り込みが別の記録・別のNotionページになる。
+RECORDED_PROJECT_ID = "dclg"
+EXPERIMENT_ID = "DCLG-2026-09-20-UNIT-COMPARISON"
+
 
 def require(condition, message):
     if not condition:
-        raise ResearchError(f"DCLG取り込み: {message}")
+        raise ResearchError(f"DCLD尺度比較の取り込み: {message}")
 
 
 def number(value, label, low=-math.inf, high=math.inf):
@@ -52,7 +59,7 @@ def csv_rows(data):
     return rows
 
 
-def load_dclg_comparison(repository, revision=1):
+def load_dcld_unit_comparison(repository, revision=1):
     require(type(revision) is int and revision > 0, "revisionは正の整数にしてください")
     root = Path(repository).expanduser().resolve(strict=True)
     blobs = {}
@@ -108,16 +115,13 @@ def load_dclg_comparison(repository, revision=1):
         matched_at = "current-file"
         if digest(data) != expected:
             # This commit was identified during read-only discovery of this specific experiment.
-            try:
-                response = subprocess.run(
-                    ["git", "-C", str(root), "show", f"156c0b4:{relative}"],
-                    capture_output=True,
-                    check=True,
-                    timeout=15,
-                )
-                data = response.stdout
-            except OSError, subprocess.SubprocessError:
-                raise ResearchError(f"実験時のコードを復元できません: {relative}") from None
+            data = git(
+                root,
+                "show",
+                f"156c0b4:{relative}",
+                timeout=15,
+                error=f"実験時のコードを復元できません: {relative}",
+            )
             matched_at = "git-object:156c0b4"
         require(digest(data) == expected, f"実験時のコードハッシュ不一致: {relative}")
         evidence = "recorded-code/" + relative
@@ -363,8 +367,8 @@ def load_dclg_comparison(repository, revision=1):
     spec = {
         "schema_version": 1,
         "adapter": "dclg-unit-comparison-v1",
-        "project_id": "dclg",
-        "experiment_id": "DCLG-2026-09-20-UNIT-COMPARISON",
+        "project_id": RECORDED_PROJECT_ID,
+        "experiment_id": EXPERIMENT_ID,
         "revision": revision,
         "repository": str(root),
         "experiment_date_source": LOGBOOK,
@@ -378,7 +382,7 @@ def load_dclg_comparison(repository, revision=1):
         },
     }
     summary = {
-        "kind": "dclg-unit-comparison",
+        "kind": KIND,
         "validation_status": "VALID",
         "value": None,
         "planned_conditions": 4,

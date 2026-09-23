@@ -5,52 +5,8 @@ import re
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from .store import now
+from .clock import now
 from .validation import ResearchError, canonical, digest
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS destination_bindings (
-    destination TEXT PRIMARY KEY,
-    config_json TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS outbox (
-    event_id TEXT PRIMARY KEY,
-    destination TEXT NOT NULL,
-    project_id TEXT NOT NULL,
-    experiment_id TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    snapshot_hash TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    status TEXT NOT NULL CHECK(status IN
-        ('PENDING','IN_FLIGHT','SUCCEEDED','FAILED','UNKNOWN','SUPERSEDED')),
-    attempts INTEGER NOT NULL DEFAULT 0,
-    external_id TEXT,
-    attempt_token TEXT,
-    lease_until TEXT,
-    available_at TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    UNIQUE(destination, project_id, experiment_id, revision),
-    FOREIGN KEY(project_id, experiment_id, revision)
-        REFERENCES historical_imports(project_id, experiment_id, revision)
-);
-CREATE TABLE IF NOT EXISTS delivery_attempts (
-    token TEXT PRIMARY KEY,
-    event_id TEXT NOT NULL REFERENCES outbox(event_id),
-    started_at TEXT NOT NULL,
-    finished_at TEXT,
-    outcome TEXT,
-    detail TEXT
-);
-CREATE TABLE IF NOT EXISTS external_objects (
-    destination TEXT NOT NULL,
-    project_id TEXT NOT NULL,
-    experiment_id TEXT NOT NULL,
-    external_id TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY(destination, project_id, experiment_id)
-);
-"""
 
 
 def _time_after(seconds):
@@ -66,10 +22,6 @@ def _required(value, label):
 
 def quarantine_restored_deliveries(db):
     """A backup cannot establish what was delivered after it was captured."""
-    if not db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='outbox'"
-    ).fetchone():
-        return
     timestamp = now()
     for (event_id,) in db.execute(
         "SELECT event_id FROM outbox WHERE status IN ('PENDING','FAILED','IN_FLIGHT')"

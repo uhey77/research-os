@@ -16,7 +16,7 @@ from typing import Any
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from research_os import codex_runner
+from research_os import codex_runner, vcs
 from research_os.backup import create_backup, restore_backup
 from research_os.cli import main
 from research_os.nightly_jobs import NightlyJobs, validate
@@ -111,7 +111,7 @@ class NightlyTests(unittest.TestCase):
         return subprocess.check_output(
             ["git", "-C", str(self.repo), *args],
             stderr=subprocess.DEVNULL,
-            env=codex_runner.environment(),
+            env=vcs.environment(),
         ).decode()
 
     def save_spec(self):
@@ -516,7 +516,7 @@ class NightlyTests(unittest.TestCase):
             Path(__file__).resolve().parents[1] / "examples/historical/import.json"
         )
         spec["project_id"] = self.spec["project_id"]
-        evidence, _ = self.store._save_import(
+        evidence, _ = self.store.save_import(
             spec,
             summary,
             blobs,

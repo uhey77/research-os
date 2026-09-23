@@ -80,13 +80,13 @@ Research OSの探索にはその環境をロードせず、標準ライブラリ
 
 ## 再探索
 
-Research OSから `researchctl discover-dclg <研究フォルダ>` でJSON形式の候補一覧を取得できます。
+Research OSから `researchctl study multilingual-embedding-geometry discover <研究フォルダ>` でJSON形式の候補一覧を取得できます（2026-09-23までのコマンド名は `discover-dclg`）。
 このコマンドは研究コードを実行せず、状態DBも作成しません。
 今回の機械可読な結果はGit管理外の `.research-os/discovery/dclg.json` と `dclg-audit-check.json` に保存しています。
 
 ## 取り込みの検証
 
-`import-dclg-unit-comparison` を実装し、`.research-os/state` に保存しました。
+`import-dclg-unit-comparison`（現在は `study multilingual-embedding-geometry import-dcld-unit-comparison`）を実装し、`.research-os/state` に保存しました。
 データ・設定29ファイル、実験時のハッシュに一致するコード4ファイル、元ログと公開用の表・auditを含む出典を保存しています。
 生成したspec・summary・reportを合わせ、ハッシュ対象は41ファイル（別途record.json）です。
 

@@ -7,6 +7,7 @@ import re
 import urllib.error
 import urllib.request
 
+from . import net
 from .outbox import Outbox
 from .store import atomic_write
 from .validation import ResearchError, canonical, digest
@@ -51,17 +52,11 @@ def configure(store, destination, team_id, channel_id, url=None):
     return {"destination": destination, "configured": True, "channel_id": channel_id}
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def post(url, body):
     """Return sanitized outcome; neither response bodies nor exceptions reach logs."""
     request = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
-    opener = urllib.request.build_opener(_NoRedirect())
     try:
-        with opener.open(request, timeout=30) as response:
+        with net.opener().open(request, timeout=30) as response:
             if response.status == 200 and response.read(32).strip() == b"ok":
                 return "SUCCEEDED", "Slack HTTP 200 / ok（メッセージID未取得）", 0
             return "UNKNOWN", "Slack応答を成功と判定できません。外部照合が必要", 0

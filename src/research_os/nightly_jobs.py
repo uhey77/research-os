@@ -5,25 +5,10 @@ import re
 from datetime import UTC, date, datetime
 from pathlib import Path
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
-from .store import now
+from .clock import JST, now
 from .validation import ResearchError, canonical, identifier, parse_json
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS nightly_jobs (
- job_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, scheduled_date TEXT NOT NULL,
- kind TEXT NOT NULL, spec_json TEXT NOT NULL, status TEXT NOT NULL,
- attempt_token TEXT, lease_until REAL, cancel_requested INTEGER NOT NULL DEFAULT 0,
- detail TEXT NOT NULL DEFAULT '', result_json TEXT NOT NULL DEFAULT '{}',
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- UNIQUE(project_id, scheduled_date, kind)
-);
-CREATE TABLE IF NOT EXISTS nightly_events (
- sequence INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL,
- observed_at TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL
-);
-"""
 ACTIVE = {"CLAIMED", "RUNNING", "REPORT_PENDING", "UNKNOWN"}
 
 
@@ -78,7 +63,7 @@ def validate(spec):
     except (TypeError, ValueError) as exc:
         raise ResearchError("scheduled_dateはYYYY-MM-DDです") from exc
     start, end = timestamp(spec["not_before"]), timestamp(spec["deadline"])
-    if end <= start or datetime.fromtimestamp(start, ZoneInfo("Asia/Tokyo")).date() != day:
+    if end <= start or datetime.fromtimestamp(start, JST).date() != day:
         raise ResearchError("予定日は開始日時のJST日付、期限は開始より後にしてください")
     if not isinstance(spec["code_commit"], str) or not re.fullmatch(
         r"[0-9a-f]{40}", spec["code_commit"]
@@ -90,7 +75,6 @@ def validate(spec):
 
 
 def quarantine_restored_jobs(db):
-    db.executescript(SCHEMA)
     db.execute(
         "UPDATE nightly_jobs SET status='UNKNOWN', lease_until=NULL, detail=?, updated_at=? "
         "WHERE status IN ('PENDING','CLAIMED','RUNNING','REPORT_PENDING','HELD')",
@@ -102,8 +86,6 @@ class NightlyJobs:
     def __init__(self, store, *, clock=None):
         self.store = store
         self.clock = clock or (lambda: datetime.now(UTC).timestamp())
-        with store.connection() as db:
-            db.executescript(SCHEMA)
 
     @staticmethod
     def _decode(row):
@@ -200,22 +182,19 @@ class NightlyJobs:
             job = self._decode(
                 db.execute("SELECT * FROM nightly_jobs WHERE job_id=?", (job_id,)).fetchone()
             )
-            if db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cloud_bridge'"
-            ).fetchone():
-                rows = db.execute(
-                    "SELECT job_id,phase FROM cloud_bridge WHERE phase<>'ACK' OR job_id=?",
-                    (job_id,),
-                ).fetchall()
-                if rows and not (
-                    cloud_reserved
-                    and len(rows) == 1
-                    and rows[0]["job_id"] == job_id
-                    and rows[0]["phase"] == "RESERVED"
-                ):
-                    raise ResearchError(
-                        "クラウド管理ジョブまたは未照合の接続があります。nightly cloud-runを使用してください"
-                    )
+            rows = db.execute(
+                "SELECT job_id,phase FROM cloud_bridge WHERE phase<>'ACK' OR job_id=?",
+                (job_id,),
+            ).fetchall()
+            if rows and not (
+                cloud_reserved
+                and len(rows) == 1
+                and rows[0]["job_id"] == job_id
+                and rows[0]["phase"] == "RESERVED"
+            ):
+                raise ResearchError(
+                    "クラウド管理ジョブまたは未照合の接続があります。nightly cloud-runを使用してください"
+                )
             spec = job["spec"]
             if job["status"] != "PENDING":
                 raise ResearchError("待機中のジョブだけ取得できます。自動再実行はしません")

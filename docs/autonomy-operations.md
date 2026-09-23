@@ -38,7 +38,7 @@ CPU・メモリ・プロセス数・1ファイルのサイズを制限する。�
 ```sh
 .venv/bin/researchctl --state-dir .research-os/state autonomy configure \
   --repository '/absolute/research/repository' \
-  --project-id dclg \
+  --project-id multilingual-embedding-geometry \
   --image 'sha256:LOCAL_IMAGE_ID' \
   --daily-seconds 3600 --cpus 2 --memory 2g
 ```

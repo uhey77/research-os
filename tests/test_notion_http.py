@@ -185,9 +185,9 @@ class NotionHttpTests(unittest.TestCase):
             return {"status": "NOTION_PENDING"}
 
         # An unchanged import still provides an explicit opportunity to finish pending delivery.
-        import test_dclg_import
+        import test_dcld_unit_comparison
 
-        fixture = test_dclg_import.DclgImportTests()
+        fixture = test_dcld_unit_comparison.DcldUnitComparisonTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         with (
@@ -198,7 +198,9 @@ class NotionHttpTests(unittest.TestCase):
                 [
                     "--state-dir",
                     str(fixture.store.root),
-                    "import-dclg-unit-comparison",
+                    "study",
+                    "multilingual-embedding-geometry",
+                    "import-dcld-unit-comparison",
                     str(fixture.repo),
                 ]
             )

@@ -2,16 +2,19 @@
 
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
+from .clock import JST
 from .outbox import Outbox
 from .runner import Coordinator
 from .sync import after_import
 from .validation import ResearchError, canonical, digest, parse_json
 
+# Dailyは研究横断の記録として、この固定のproject_idに保存する。
+DAILY_PROJECT = "research-daily"
+
 
 def build(store, brief=None, *, publish=False, day=None, nightly_job_id=None):
-    day = day or datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+    day = day or datetime.now(JST).date().isoformat()
     if datetime.strptime(day, "%Y-%m-%d").date().isoformat() != day:
         raise ResearchError("日付はYYYY-MM-DDで指定してください")
     analysis = {
@@ -46,7 +49,7 @@ def build(store, brief=None, *, publish=False, day=None, nightly_job_id=None):
     for attempt in Coordinator(store).list()[-10:]:
         observations.append(f"実行 {attempt['attempt_id']}: {attempt['status']}")
     for item in Outbox(store).list():
-        if item["project_id"] != "research-daily" and item["status"] not in {
+        if item["project_id"] != DAILY_PROJECT and item["status"] not in {
             "SUCCEEDED",
             "SUPERSEDED",
         }:
@@ -74,20 +77,14 @@ def build(store, brief=None, *, publish=False, day=None, nightly_job_id=None):
     if nightly_job_id is not None:
         job = NightlyJobs(store).get(nightly_job_id)
         summary.update(nightly_sections(store, job, records))
-    previous = [
-        r
-        for r in records
-        if r["spec"]["project_id"] == "research-daily"
-        and r["spec"]["experiment_id"] == "DAILY-" + day
-    ]
-    latest = max(previous, key=lambda r: r["spec"]["revision"]) if previous else None
+    latest = store.latest(DAILY_PROJECT, "DAILY-" + day)
     if latest and latest["summary"] == summary:
         store.verify(latest)
         record, created = latest, False
     else:
         spec = {
             "schema_version": 1,
-            "project_id": "research-daily",
+            "project_id": DAILY_PROJECT,
             "experiment_id": "DAILY-" + day,
             "revision": latest["spec"]["revision"] + 1 if latest else 1,
             "question": "研究の現在地・考察・次の作業",
@@ -101,7 +98,7 @@ def build(store, brief=None, *, publish=False, day=None, nightly_job_id=None):
             },
         }
         blobs = {"daily.json": canonical({"spec": spec, "summary": summary}).encode()}
-        record, created = store._save_import(
+        record, created = store.save_import(
             spec, summary, blobs, digest(blobs["daily.json"]), record_type="DAILY"
         )
     return {

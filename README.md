@@ -45,6 +45,21 @@ uv run python -m unittest discover -s tests -v
 ruff・tyともにPython 3.14を対象とし、`src` と `tests` を検査します。
 設定の参照：[ruff公式](https://docs.astral.sh/ruff/configuration/)、[ty公式](https://docs.astral.sh/ty/reference/configuration/)。
 
+## 研究固有の処理を追加するとき
+
+共通モジュール（レポート・Notion・Slack・CLI）は研究名で分岐しません。
+研究固有の取り込み・レポートは `src/research_os/studies/<研究>/` に置き、project IDで識別します。
+project IDはCloudflareの受付API（`ALLOWED_PROJECTS`）・Macの接続設定（`projects`）・Git内Taskと共通です。
+現在は `studies/multilingual_embedding_geometry/`（project ID `multilingual-embedding-geometry`）があります。
+
+- `PROJECT_ID`・`TITLE`：CLIの `researchctl study <PROJECT_ID> ...` とヘルプに使います。
+- `KINDS`：`summary.kind` の値と記録種別（`kinds.RecordKind` の派生）の対応。レポート本文・研究の現在地・Notion項目・同期対象かどうかを定義します。
+- `COMMANDS`：`studies.base.StudyCommand` の並び。`researchctl study <PROJECT_ID> <コマンド>` で呼び出します。`imports_result=True` の場合、保存・登録直後の同期・終了コードは `import-results` と同じ処理を使います。
+- `studies/__init__.py` の `STUDIES` に追加します。
+
+正規化した取り込み形式（`import-results`）で表せる結果は、研究固有のコードを追加せずに取り込めます。
+テーブル定義は `schema.py`、Git操作は `vcs.git`、外部HTTPのリダイレクト禁止は `net.opener` に集約しています。
+
 ## 合成データでの確認
 
 以下の例は研究結果ではありません。例示用の数値2と4を取り込みます。
@@ -79,7 +94,7 @@ uv run researchctl --state-dir /tmp/research-os-demo context build
 
 ## 多言語埋め込み研究の結果を探す
 
-`uv run researchctl discover-dclg '<研究リポジトリのパス>'` で、実験メモとmanifestに記録された出力を探索します。
+`uv run researchctl study multilingual-embedding-geometry discover '<研究リポジトリのパス>'` で、実験メモとmanifestに記録された出力を探索します。
 研究コードやモデルを実行せず、状態DBを作らずに候補をJSONで表示します。
 出力の存在とCSVの行数照合は行いますが、研究上の数値の正しさや実験成功を判定するものではありません。
 指定された研究の確認結果は[研究リポジトリの調査記録](docs/dclg-discovery.md)にあります。
@@ -87,7 +102,8 @@ uv run researchctl --state-dir /tmp/research-os-demo context build
 ## DCLD尺度比較の保存済み結果を取り込む
 
 ```bash
-uv run researchctl --state-dir .research-os/state import-dclg-unit-comparison \
+uv run researchctl --state-dir .research-os/state \
+  study multilingual-embedding-geometry import-dcld-unit-comparison \
   '/Users/yuhei/Desktop/Research/Domain-Conditioned Language Geometry in Frozen Multilingual LLM Embeddings'
 uv run researchctl --state-dir .research-os/state verify
 uv run researchctl --state-dir .research-os/state context build
@@ -104,6 +120,9 @@ auditの出典ハッシュ、CSVの行数・言語と分野の組、モデル・
 研究リポジトリは変更しません。今回の保存先 `.research-os/state` はGit管理外です。
 既定の保存先とは異なるため、状態確認・context・バックアップにも同じ `--state-dir` を指定してください。
 同じ結果は重複登録されず、変更された出典を取り込む場合は新しい `--revision` が必要です。
+
+この記録のproject IDは、研究のproject IDを改名する前に取り込んだ `dclg`（実験ID `DCLG-2026-09-20-UNIT-COMPARISON`）のままです。
+IDはハッシュ固定の証拠とNotion・Slackの同期済み記録に含まれるため変更しません。`src/dclg` は研究コードのPythonパッケージ名です。
 
 ## バックアップと復元
 

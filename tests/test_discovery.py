@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from research_os.discovery import discover_dclg
+from research_os.studies.multilingual_embedding_geometry.discovery import discover
 from research_os.validation import ResearchError
 
 
@@ -23,7 +23,7 @@ class DiscoveryTests(unittest.TestCase):
             (folder / "run_manifest.json").write_text(json.dumps(manifest))
             (folder / "scores.csv").write_text("metric,value\nrho,0.1\n")
             before = sorted(str(path) for path in root.rglob("*"))
-            result = discover_dclg(root)
+            result = discover(root)
             candidate = result["candidates"][0]
             self.assertEqual(len(candidate["issues"]), 2)
             self.assertEqual(candidate["outputs"][0]["rows"], 1)
@@ -41,7 +41,7 @@ class DiscoveryTests(unittest.TestCase):
             (folder / "link.csv").symlink_to(outside)
             (folder / "a_manifest.json").write_text(json.dumps({"outputs": {"escape": "link.csv"}}))
             (folder / "b_manifest.json").write_text("broken")
-            result = discover_dclg(root)
+            result = discover(root)
             self.assertEqual(len(result["candidates"]), 2)
             self.assertTrue(all(item["issues"] for item in result["candidates"]))
             self.assertNotIn("secret", json.dumps(result))
@@ -49,4 +49,4 @@ class DiscoveryTests(unittest.TestCase):
     def test_unknown_repository_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             with self.assertRaises(ResearchError):
-                discover_dclg(temporary)
+                discover(temporary)

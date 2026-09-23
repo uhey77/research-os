@@ -32,7 +32,7 @@ DGSとDCLDは研究で用いる指標。DCLDの尺度補正・検索との比較
 ## Research OSの対応範囲
 
 - Git参照型Task・夜間ランナーは上記の研究作業をTask本文として受け取れる。実行の可否は許可commit・環境・個別の完了条件で検証する。
-- 既存の`import-dclg-unit-comparison`は、2026-09-20のDCLD尺度比較4条件を読む専用アダプターである。研究全体の成果を自動的に取り込む実装ではない。
+- 既存の`study multilingual-embedding-geometry import-dcld-unit-comparison`（旧`import-dclg-unit-comparison`）は、2026-09-20のDCLD尺度比較4条件を読む専用アダプターである。研究全体の成果を自動的に取り込む実装ではない。
 - その他の成果は形式を確認し、対応する汎用取り込み形式へ変換するか、別途アダプターを実装する。Taskとして扱えることと、その結果形式の取り込みに対応済みであることを区別する。
 - 現在のCloudflare配置は`synthetic`のみ許可。今回の範囲修正で実研究Taskを登録・起動していない。
 
