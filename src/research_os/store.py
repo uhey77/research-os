@@ -69,11 +69,6 @@ class Store:
     def import_results(self, path):
         return self.save_import(*load_import(path))
 
-    def import_dclg(self, repository, revision=1):
-        from .dclg_import import load_dclg_comparison
-
-        return self.save_import(*load_dclg_comparison(repository, revision))
-
     def save_import(
         self, spec, summary, blobs, snapshot, *, execution=None, record_type="HISTORICAL_IMPORT"
     ):

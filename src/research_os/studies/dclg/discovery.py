@@ -4,7 +4,7 @@ import csv
 import io
 from pathlib import Path
 
-from .validation import ResearchError, digest, parse_json
+from ...validation import ResearchError, digest, parse_json
 
 
 def discover_dclg(repository):

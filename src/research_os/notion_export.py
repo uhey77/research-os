@@ -4,16 +4,20 @@ import re
 from uuid import UUID
 
 from .outbox import Outbox
-from .reports import render_report
+from .reports import kind_for, render_report, supports_sync
 from .validation import ResearchError, canonical, digest
+
+
+def notion_report_text(record):
+    """Notionへ載せる自動レポート本文。本人欄を除き、ローカルリンクは名前だけ残す。"""
+    report = render_report(record).split("## 本人の考察・判断", 1)[0]
+    # Local relative links would be broken on Notion; retain their labels only.
+    return re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1（出典はローカル保存）", report)
 
 
 def _notion_report(record):
     """Convert our deterministic report tables; never attach local evidence files."""
-    report = render_report(record).split("## 本人の考察・判断", 1)[0]
-    # Local relative links would be broken on Notion; retain their labels only.
-    report = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1（出典はローカル保存）", report)
-    lines = report.splitlines()[1:]
+    lines = notion_report_text(record).splitlines()[1:]
     output = ["## 自動レポート"]
     in_table = False
     for line in lines:
@@ -71,25 +75,19 @@ def export_notion(store, project_id, experiment_id, destination, data_source_id)
     if item["snapshot_hash"] != record["snapshot_hash"]:
         raise ResearchError("準備中に新しい結果が登録されました。再度出力してください")
     spec, summary = record["spec"], record["summary"]
-    dclg = summary.get("kind") == "dclg-unit-comparison"
-    daily = summary.get("kind") == "daily"
+    fields = kind_for(record).notion_fields(record)
     executed = record.get("execution") is not None
-    planned = summary["planned_conditions"] if dclg else summary["planned_runs"]
-    valid = summary["validated_conditions"] if dclg else summary["valid_runs"]
+    planned, valid = fields["planned"], fields["valid"]
     properties = {
         "Name": (
             "【接続テスト・架空データ】Research Agent同期検証"
             if project_id == "research-os-selftest"
-            else (
-                "DCLD尺度比較（2026-09-20）：ベクトル長をそろえた条件と従来条件"
-                if dclg
-                else ("Daily：" if daily else "自動実験：") + experiment_id
-            )
+            else fields["title"]
         ),
         "Project ID": project_id,
         "Experiment ID": experiment_id,
         "Revision": spec["revision"],
-        "Record Type": "Daily" if daily else "自動実験" if executed else "過去結果の取り込み",
+        "Record Type": fields["record_type"],
         "Execution Status": "完了" if executed else "未確認",
         "Validation Status": "適合" if summary["validation_status"] == "VALID" else "不適合",
         # Validation of historical conditions is not evidence of successful executions.
@@ -97,13 +95,11 @@ def export_notion(store, project_id, experiment_id, destination, data_source_id)
         "Completed Runs": planned if executed else None,
         "Metric Name": spec["evaluation"]["metric"],
         "Unit": spec["evaluation"]["unit"],
-        "Metric Value": None if dclg or daily else summary["value"],
-        "Comparison Group": "モデル・正規化条件ごとに分離。4条件の平均なし"
-        if dclg
-        else spec["evaluation"]["comparison_group"],
+        "Metric Value": fields["metric_value"],
+        "Comparison Group": fields["comparison_group"],
         "date:Last Observed:start": record["imported_at"],
         "date:Last Observed:is_datetime": 1,
-        "Analysis Status": "完了" if daily and summary.get("analysis_performed") else "未実施",
+        "Analysis Status": "完了" if fields["analysis_done"] else "未実施",
         "Review Status": "未確認",
         "Snapshot Hash": record["snapshot_hash"],
         "Last Event ID": item["event_id"],
@@ -131,10 +127,3 @@ def export_notion(store, project_id, experiment_id, destination, data_source_id)
         "request": request,
         "transport": "ローカル送信データ。配送は別の同期処理が担当",
     }
-
-
-def supports_sync(record):
-    return (
-        record["summary"].get("kind") in {"dclg-unit-comparison", "daily"}
-        or record.get("record_type") == "AUTOMATED_EXECUTION"
-    )

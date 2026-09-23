@@ -5,10 +5,11 @@ import io
 import itertools
 import math
 import statistics
-import subprocess
 from pathlib import Path
 
-from .validation import ResearchError, canonical, digest, parse_json
+from ...validation import ResearchError, canonical, digest, parse_json
+from ...vcs import git
+from .report import KIND
 
 ASSETS = "experiments/logbook/assets/2026-09-20_dcld-unit-external-validation"
 LOGBOOK = "experiments/logbook/2026-09-20_dcld-unit-external-validation.md"
@@ -108,16 +109,13 @@ def load_dclg_comparison(repository, revision=1):
         matched_at = "current-file"
         if digest(data) != expected:
             # This commit was identified during read-only discovery of this specific experiment.
-            try:
-                response = subprocess.run(
-                    ["git", "-C", str(root), "show", f"156c0b4:{relative}"],
-                    capture_output=True,
-                    check=True,
-                    timeout=15,
-                )
-                data = response.stdout
-            except OSError, subprocess.SubprocessError:
-                raise ResearchError(f"実験時のコードを復元できません: {relative}") from None
+            data = git(
+                root,
+                "show",
+                f"156c0b4:{relative}",
+                timeout=15,
+                error=f"実験時のコードを復元できません: {relative}",
+            )
             matched_at = "git-object:156c0b4"
         require(digest(data) == expected, f"実験時のコードハッシュ不一致: {relative}")
         evidence = "recorded-code/" + relative
@@ -378,7 +376,7 @@ def load_dclg_comparison(repository, revision=1):
         },
     }
     summary = {
-        "kind": "dclg-unit-comparison",
+        "kind": KIND,
         "validation_status": "VALID",
         "value": None,
         "planned_conditions": 4,

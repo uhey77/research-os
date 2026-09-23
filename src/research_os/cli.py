@@ -7,10 +7,18 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import autonomy, cloud_bridge, codex_runner, daily, intake, nightly_service, task_refs
+from . import (
+    autonomy,
+    cloud_bridge,
+    codex_runner,
+    daily,
+    intake,
+    nightly_service,
+    studies,
+    task_refs,
+)
 from .backup import create_backup, restore_backup
 from .clock import now
-from .discovery import discover_dclg
 from .experiments import Proposals
 from .nightly_jobs import NightlyJobs
 from .notion_export import export_notion
@@ -33,17 +41,14 @@ def main(argv=None):
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor", help="実行・通信せず実装状況と未設定項目を表示")
-    discover = commands.add_parser("discover-dclg", help="研究コードを実行せずDCLGの既存結果を探す")
-    discover.add_argument("repository", type=Path)
     importer = commands.add_parser(
         "import-results", help="正規化したJSON形式の過去の結果を取り込む"
     )
     importer.add_argument("manifest", type=Path)
-    dclg = commands.add_parser(
-        "import-dclg-unit-comparison", help="2026-09-20の保存済みDCLG比較4条件を取り込む"
-    )
-    dclg.add_argument("repository", type=Path)
-    dclg.add_argument("--revision", type=int, default=1)
+    for study_command in studies.COMMANDS:
+        study_parser = commands.add_parser(study_command.name, help=study_command.help)
+        study_command.add_arguments(study_parser)
+        study_parser.set_defaults(study_command=study_command)
     commands.add_parser("status", help="ローカルの取り込み履歴を表示")
     commands.add_parser("verify", help="保存済み成果物のハッシュを検査")
     backup = commands.add_parser("backup", help="SQLiteと対応する出典・レポートをバックアップ")
@@ -207,6 +212,7 @@ def main(argv=None):
     launch.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     store = Store(args.state_dir)
+    study_command = getattr(args, "study_command", None)
     try:
         if args.command == "nightly":
             jobs = NightlyJobs(store)
@@ -338,8 +344,8 @@ def main(argv=None):
                 result = proposals.check(args.project_id, args.experiment_id, args.revision)
                 print(json.dumps(result, ensure_ascii=False, indent=2))
                 return 3 if not result["executable"] else 0
-        elif args.command == "discover-dclg":
-            result = discover_dclg(args.repository)
+        elif study_command is not None and not study_command.imports_result:
+            result = study_command.run(args)
         elif args.command == "doctor":
             result = {
                 "python": sys.version.split()[0],
@@ -406,11 +412,11 @@ def main(argv=None):
             result = create_backup(store, args.destination)
         elif args.command == "restore":
             result = restore_backup(args.source, store.root)
-        elif args.command in ("import-results", "import-dclg-unit-comparison"):
-            if args.command == "import-results":
+        elif args.command == "import-results" or study_command is not None:
+            if study_command is None:
                 record, created = store.import_results(args.manifest)
             else:
-                record, created = store.import_dclg(args.repository, args.revision)
+                record, created = store.save_import(*study_command.run(args))
             result = {
                 "created": created,
                 "record_type": record["record_type"],

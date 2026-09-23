@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from research_os.discovery import discover_dclg
+from research_os.studies.dclg.discovery import discover_dclg
 from research_os.validation import ResearchError
 
 

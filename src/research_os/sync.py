@@ -2,8 +2,9 @@
 
 from uuid import UUID
 
-from .notion_export import export_notion, supports_sync
+from .notion_export import export_notion
 from .outbox import Outbox
+from .reports import supports_sync
 from .slack import send_one
 from .validation import ResearchError
 

@@ -12,9 +12,8 @@ from uuid import UUID
 
 from . import net
 from .clock import now
-from .notion_export import export_notion
+from .notion_export import export_notion, notion_report_text
 from .outbox import Outbox
-from .reports import render_report
 from .store import atomic_write
 from .validation import ResearchError, canonical
 
@@ -107,8 +106,7 @@ def block(kind, text):
 
 
 def report_blocks(record, event_id):
-    text = render_report(record).split("## 本人の考察・判断", 1)[0]
-    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1（出典はローカル保存）", text)
+    text = notion_report_text(record)
     rows = []
     table: dict[str, Any] | None = None
     for line in text.splitlines():

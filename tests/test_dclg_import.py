@@ -10,7 +10,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from research_os.backup import create_backup, restore_backup
-from research_os.dclg_import import (
+from research_os.reports import render_context
+from research_os.store import Store
+from research_os.studies.dclg.importer import (
     ASSETS,
     CONDITIONS,
     DATASET,
@@ -18,8 +20,6 @@ from research_os.dclg_import import (
     LOGBOOK,
     load_dclg_comparison,
 )
-from research_os.reports import render_context
-from research_os.store import Store
 from research_os.validation import ResearchError, digest
 
 
@@ -221,7 +221,7 @@ class DclgImportTests(unittest.TestCase):
             self.write_json(f"{ASSETS}/audit.json", self.audit)
 
     def test_import_has_four_conditions_no_global_mean_and_survives_restore(self):
-        record, created = self.store.import_dclg(self.repo)
+        record, created = self.store.save_import(*load_dclg_comparison(self.repo))
         self.assertTrue(created)
         self.assertIsNone(record["approval_reference"])
         self.assertIsNone(record["spec"]["code_commit"])
@@ -231,7 +231,7 @@ class DclgImportTests(unittest.TestCase):
             [c["metrics"]["pair_rho_mean"] for c in record["summary"]["conditions"]],
             [-0.1, -0.2, -0.3, -0.4],
         )
-        self.assertFalse(self.store.import_dclg(self.repo)[1])
+        self.assertFalse(self.store.save_import(*load_dclg_comparison(self.repo))[1])
         self.store.verify(record)
         report = (Path(record["artifact_path"]) / "report.md").read_text()
         self.assertIn("BY", report)
@@ -246,7 +246,7 @@ class DclgImportTests(unittest.TestCase):
         relative = next(iter(self.hashes))
         (self.repo / relative).write_bytes(b"changed")
         with self.assertRaisesRegex(ResearchError, "ハッシュ不一致"):
-            self.store.import_dclg(self.repo)
+            self.store.save_import(*load_dclg_comparison(self.repo))
         self.assertFalse(self.store.root.exists())
 
     def test_wrong_comparison_and_nan_rejected(self):
@@ -302,15 +302,15 @@ class DclgImportTests(unittest.TestCase):
 
     def test_recorded_code_restored_from_git_without_executing_it(self):
         self.write("src/dclg/dcld_external_validation.py", b"changed current code")
-        with patch("research_os.dclg_import.subprocess.run") as run:
-            run.return_value.stdout = self.code
+        with patch("research_os.studies.dclg.importer.git") as run:
+            run.return_value = self.code
             _, summary, blobs, _ = load_dclg_comparison(self.repo)
             self.assertEqual(
                 summary["recorded_code"]["src/dclg/dcld_external_validation.py"]["matched_at"],
                 "git-object:156c0b4",
             )
             self.assertIn(self.code, blobs.values())
-            self.assertEqual(run.call_args.args[0][3], "show")
+            self.assertEqual(run.call_args.args[1], "show")
 
     def test_source_path_escape_rejected(self):
         outside = self.root / "private"
