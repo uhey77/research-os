@@ -1,6 +1,8 @@
+更新：2026-09-23。研究全体の範囲は[対象研究](research-scope.md)、現在の配置状況は[現在地](current-state.md)を参照。以下の日時付き記録は各時点の履歴。
+
 # Notion保存・Slack通知の連携
 
-実装済みの `sync prepare` は、取り込み済みDCLGの最新版を検証し、配送先ごとの必要作業を返す。外部通信は行わない。
+実装済みの `sync prepare` は、対応形式（DCLD尺度比較・自動実験・Daily）の最新版を検証し、配送先ごとの必要作業を返す。外部通信は行わない。
 
 ```sh
 .venv/bin/researchctl --state-dir .research-os/state sync prepare --notion-destination notion:research-home --data-source-id 9ab50b03-0517-4dbd-8336-99ad73366e7a --slack-destination slack:research
@@ -19,7 +21,7 @@
 
 2026-09-21時点: 全66テスト・lint・型検査成功。実DCLG rev1はDONEで再送なしを確認。定期タスクは未作成。ユーザーに15分ごとのCodexタスクと取り込み直後の同期の選択を確認中。前者は既存Notion接続を利用する対話型の定期処理、後者の完全なローカル実装にはNotion HTTP認証・アダプターが別途必要。
 
-定期化する場合の対象は、既にローカルへ取り込み済みのDCLGに限る。実験・新しい取り込み・AI分析は自動実行しない。Notion大学ワークスペースと既存data sourceを確認し、従来承認された集計値・評価条件・検査結果・定型レポートだけを保存する。元CSVと研究コードは送信しない。変更がなければ無通知とする。
+当時の定期化案は、取り込み済みDCLD尺度比較だけを対象としていた。これは当時の送信範囲であり、研究や現在のTask管理の範囲を限定しない。実験・新しい取り込み・AI分析は自動実行しない。Notion大学ワークスペースと既存data sourceを確認し、従来承認された集計値・評価条件・検査結果・定型レポートだけを保存する。元CSVと研究コードは送信しない。変更がなければ無通知とする。
 
 ## 登録直後の同期（採用方式）
 

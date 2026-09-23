@@ -1,10 +1,12 @@
-# DCLG研究リポジトリの確認
+# 多言語埋め込み研究リポジトリの確認
 
 確認日：2026-09-21。読み取りとハッシュ・CSV行数の照合のみ実施。研究プログラムは実行していません。
 
 対象：`/Users/yuhei/Desktop/Research/Domain-Conditioned Language Geometry in Frozen Multilingual LLM Embeddings`
 
 調査時HEAD：`3c8bd3ca6e3c36858d88f97d3875780aef672891`。作業ツリーに変更はありませんでした。
+
+2026-09-23補足：以下は初回取り込み対象を探した時点の調査記録。選んだDCLD尺度比較は研究全体の一部であり、対象を限定しない。[研究全体の範囲](research-scope.md)を参照。
 
 ## 見つかった結果
 

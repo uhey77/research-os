@@ -176,3 +176,21 @@ cloud-poll / launchd-writeとlaunchd用入口を追加。Python14件を追加し
 ## 2026-09-22：Task原本を各研究リポジトリへ分離
 
 本人の希望によりTask本文をresearch/tasks/Task-ID.jsonでGitHub管理する方針へ変更。クラウド受付はschema 2のGit参照のみ受理し、Macが許可commitからTaskを読み込む。task-reference CLIとひな形を追加。Git参照10件を追加し、Python182件中181件成功・1件スキップ、Node15件成功。本人指定のDCLG研究リポジトリへTask手順・コピー用テンプレートを追加し、READMEと既存進捗メモへ入口を追記。既存の未コミット内容は保持した。実行用Taskの登録・クラウド配置は未実施。
+
+## 2026-09-22：Task受付操作CLI
+
+- cloud-register / cloud-revise / cloud-cancel / cloud-showを追加。登録・訂正は許可commit内のTaskと照合し、本文を送らない。
+- 受付用認証を分離し、応答不明時は同じ操作・ID・JSONでの照会と再送を案内。取消の受付と実プロセス停止を区別。
+- 手順は[intake-cli.md](intake-cli.md)。クラウド配置・実Task登録・本番常駐の有効化は未実施。
+
+## 2026-09-22：Cloudflare初回配置とMac接続
+
+Workers + D1へsynthetic projectのみを許可して配置。実クラウドへCLI登録・訂正、Mac模擬Codex実行、Daily、完了報告まで成功。接続時の403を受け、HTTP User-AgentにResearchOSの識別名を追加。証拠・配置先・残課題は[配置記録](cloudflare-deployment.md)を参照。実研究の運用・本番launchd・Cronは未有効化。
+
+## 2026-09-23：研究範囲の説明を修正
+
+研究計画・進捗メモ・README・Taskfile・原稿構成を再確認。直近のDCLD尺度比較と、RQ1〜RQ3を扱う研究全体を区別し、Taskガイド・テンプレートを修正。既存project IDと取り込み済み記録は保持。[範囲と作業選定](research-scope.md)を参照。研究実験・本番設定の変更はない。
+
+## 2026-09-23：Notionと生成元への範囲修正の反映
+
+Research Home・DCLD個別結果・過去Dailyを更新し読み戻し確認。タスク・振り返りDBと停止中の自動化も点検。Notionタイトル・自動レポート生成元・運用文書・ローカルDaily入力例も修正。過去の数値・出典・同期ID・本人欄と保存済み成果物は保持した。詳細は[点検記録](research-scope.md#反映先の点検2026-09-23)。

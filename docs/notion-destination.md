@@ -1,5 +1,19 @@
 # Notionの保存先
 
+## 現在の構成（2026-09-23確認）
+
+Research Homeは研究全体（RQ1〜RQ3・実装・再現性・記録・論文）の入口。`dclg`は研究リポジトリの既存識別子で、DCLDだけを対象にする意味ではない。
+
+- ホームの研究範囲・運用状況・Task原本の所在を更新した。
+- DCLD尺度比較の個別ページはタイトルと位置づけを修正。数値・出典・revision・snapshot hash・配送IDは保持した。
+- 2026-09-22 Dailyには、DCLDの次候補が研究全体の優先課題として確定したものではないことを追記。過去本文は履歴として保持した。
+- 実験結果DBは4件（実研究の過去結果1件、接続試験2件、Daily 1件）。タスクDB・振り返りDBはともに0件で、DCLD限定フィルターはなかった。
+- 対応形式のHTTP同期は接続済み。Dailyの自動保存先は現在「実験結果」DB。振り返りDBへの自動振り分け・NotionタスクとGit Taskの自動同期は未実装。
+- Task本文の正本は研究リポジトリの`research/tasks/`。実研究の定期実行は未開始。
+
+以下の作成・初回登録・接続記録は当時の履歴。[研究範囲](research-scope.md)と[現在地](current-state.md)を併読する。
+
+
 2026-09-21、大学アカウントで接続先を確認して作成。Research Homeはワークスペース直下のプライベートページとして作成した。
 
 - アカウント：g212603718@edu.teu.ac.jp
@@ -33,7 +47,7 @@
 
 ## 初回の実結果登録（2026-09-21）
 
-- [DCLGの比較結果](https://app.notion.com/p/3e2f46eb69cd81b589a1d75fc7da2c0b)
+- [DCLD尺度比較の個別結果](https://app.notion.com/p/3e2f46eb69cd81b589a1d75fc7da2c0b)
 - Page ID：`3e2f46eb-69cd-81b5-89a1-d75fc7da2c0b`
 - Project ID：`dclg` / Experiment ID：`DCLG-2026-09-20-UNIT-COMPARISON` / Revision：1
 - 配送先別名：`notion:research-home`（data source IDに固定済み）

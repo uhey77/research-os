@@ -2,6 +2,8 @@
 
 2026-09-22。本人の希望に合わせ、**Task本文の原本は各研究リポジトリに置き、GitHubで変更履歴を管理する**方針へ変更した。Research OS自身のリポジトリには管理用の実装とひな形を置く。[現在地](current-state.md) / [Mac接続](mac-cloud-bridge.md)
 
+対象リポジトリではRQ1〜RQ3・実装・記録・論文を含む研究全体を扱う。DCLD比較だけに限定しない。[研究範囲とTaskの選び方](research-scope.md)を参照。
+
 ## 置き場所
 
 ```text
@@ -75,10 +77,16 @@ GitHub pushは履歴共有のための通常運用であり、この実装がpus
 
 クラウド受付JSONを`schema_version: 2`へ変更した。以前の本文入りschema 1は拒否する。HTTPパスは`/v1/...`のまま。既存の手動ローカル`nightly register`用JSONは従来のschema 1を維持する。
 
-クラウドは未配置のため、本番データの移行は発生していない。過去のローカル検証DBや接続台帳をそのまま新しい本番へ持ち込まない。旧形式の未完了記録がある場合は照合してから別stateで検証する。
+schema 2導入時点ではクラウド未配置だったため、本番データの移行は発生していない。現在は検証用projectで[配置・接続確認済み](cloudflare-deployment.md)。過去のローカル検証DBや接続台帳をそのまま新しい本番へ持ち込まない。旧形式の未完了記録がある場合は照合してから別stateで検証する。
 
-Git参照のテスト10件を追加し、Python全182件中181件成功・実Docker専用1件スキップ。Node側15件では本文の拒否、D1の参照保存、MacがGit内のTaskを読み模擬Codex・Daily・完了受領へ進むHTTP結合を確認。本人指定のDCLG研究リポジトリに手順とコピー用テンプレートを追加した。実行用Taskの登録、Cloudflareへの配置はまだ行っていない。
+Git参照のテスト10件を追加し、Python全182件中181件成功・実Docker専用1件スキップ。Node側15件では本文の拒否、D1の参照保存、MacがGit内のTaskを読み模擬Codex・Daily・完了受領へ進むHTTP結合を確認。本人指定の多言語埋め込み研究リポジトリに手順とコピー用テンプレートを追加した。この時点では実行用Task登録・Cloudflare配置は未実施。その後の検証用配置は上記記録を参照。
 
 ## 最初の導入先
 
 本人が指定した「Domain-Conditioned Language Geometry in Frozen Multilingual LLM Embeddings」リポジトリへ、project ID `dclg`で導入した。`research/tasks/README.md`と`research/tasks/templates/DCLG-TEMPLATE.json`を追加し、既存README・進捗メモへ入口を追記。編集中だった進捗メモの内容と未追跡の相談資料は保持した。テンプレートは実行対象の直下ではなくtemplates内に置き、具体的な研究Taskを勝手に登録しない構成にしている。
+
+Task参照の登録・訂正・取消・照会は[受付操作CLI](intake-cli.md)を参照してください。
+
+2026-09-23：project IDを研究名に合わせ`multilingual-embedding-geometry`へ変更。Taskは`research/tasks/task-001.json`、テンプレートは`templates/TEMPLATE.json`。研究コードのPythonパッケージ名`dclg`と過去記録は変更しない。
+
+2026-09-23：研究計画のRQ1〜RQ3を対象とするTaskガイドへ修正。`dclg`は既存記録と対応するproject IDとして保持し、DCLD専用という意味には使わない。

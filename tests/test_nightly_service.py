@@ -154,6 +154,18 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(data["ExitTimeOut"], 30)
         self.assertNotIn(secret, output.read_text())
         self.assertIn(str(token), data["ProgramArguments"])
+        self.assertNotIn("--publish-daily", data["ProgramArguments"])
+        published = self.fixture.root / "publish.plist"
+        nightly_service.launchd_write(
+            self.store,
+            self.config,
+            token,
+            published,
+            executable=str(self.fixture.fake()),
+            subscription_only_confirmed=True,
+            publish=True,
+        )
+        self.assertIn("--publish-daily", plistlib.loads(published.read_bytes())["ProgramArguments"])
         with self.assertRaises(ResearchError):
             nightly_service.launchd_write(
                 self.store,

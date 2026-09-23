@@ -13,9 +13,11 @@ Docker内での実行、日次の時間予算、重複抑止、数値検査、Ma
 本研究の実行範囲とDaily時刻は確認中のため、本運用の自動実験は無効、定期タスクは停止状態です。
 研究ごとの出力を主要指標のJSONへ書き出す処理と、依存環境を含むDockerイメージが必要です。
 
-保存済み結果の手動取り込みも引き続き利用できます。2026-09-20のDCLG既存結果1件・4条件は登録・同期済みです。
-汎用JSONの手動取り込みはローカル保存に対応し、外部同期はDCLG比較・自動実験記録・Dailyが対象です。
+保存済み結果の手動取り込みも引き続き利用できます。2026-09-20のDCLD尺度比較の既存結果1件・4条件は登録・同期済みです。
+汎用JSONの手動取り込みはローカル保存に対応し、外部同期はDCLD尺度比較・自動実験記録・Dailyが対象です。
 専用OSアカウントの追加は不要です。
+
+対象研究の範囲は[研究範囲とTaskの選び方](docs/research-scope.md)を参照してください。既存のDCLD比較取り込みは研究内の一実験に対応するもので、Task管理の対象を限定しません。
 
 ## 起動
 
@@ -75,14 +77,14 @@ uv run researchctl --state-dir /tmp/research-os-demo context build
 
 次に必要な情報と受け入れ条件の状況は[実装状況](docs/implementation-status.md)に記録しています。
 
-## DCLGの結果を探す
+## 多言語埋め込み研究の結果を探す
 
 `uv run researchctl discover-dclg '<研究リポジトリのパス>'` で、実験メモとmanifestに記録された出力を探索します。
 研究コードやモデルを実行せず、状態DBを作らずに候補をJSONで表示します。
 出力の存在とCSVの行数照合は行いますが、研究上の数値の正しさや実験成功を判定するものではありません。
-指定された研究の確認結果は[DCLG調査記録](docs/dclg-discovery.md)にあります。
+指定された研究の確認結果は[研究リポジトリの調査記録](docs/dclg-discovery.md)にあります。
 
-## DCLGの保存済み比較を取り込む
+## DCLD尺度比較の保存済み結果を取り込む
 
 ```bash
 uv run researchctl --state-dir .research-os/state import-dclg-unit-comparison \
@@ -91,7 +93,7 @@ uv run researchctl --state-dir .research-os/state verify
 uv run researchctl --state-dir .research-os/state context build
 ```
 
-このアダプターは2026-09-20のDCLG比較形式専用です。LaBSE/XLM-R × none/unitを1件の過去実験・4条件として保存します。
+このアダプターは2026-09-20のDCLD尺度比較形式専用です。LaBSE/XLM-R × none/unitを1件の過去実験・4条件として保存します。
 4条件をまとめた平均値は作らず、1言語除外の中央値とBY補正件数、66ペアの平均相関と共有分野順列検定のp値を分けて表示します。
 
 auditの出典ハッシュ、CSVの行数・言語と分野の組、モデル・正規化・split・検定条件、比較表と元の集計値を照合します。
@@ -167,7 +169,7 @@ Notionは同一実験の既存ページIDを維持し、Slackはrevisionごと�
 ## Notionへの初回登録と送信データの再生成
 
 大学アカウントの[Research Home](https://app.notion.com/p/3e2f46eb69cd817ebbefdd6d7f7d0d64)に、
-[DCLGの既存結果1件・4条件](https://app.notion.com/p/3e2f46eb69cd81b589a1d75fc7da2c0b)を登録済みです。
+[DCLD尺度比較の既存結果1件・4条件](https://app.notion.com/p/3e2f46eb69cd81b589a1d75fc7da2c0b)を登録済みです。
 数値・評価条件・検査結果・定型レポートを送信し、元CSV・研究コードは添付していません。
 Notionから読み戻した本文・プロパティを照合し、ページIDと照合記録をoutboxに保存しました。
 
@@ -178,7 +180,7 @@ uv run researchctl --state-dir .research-os/state notion export \
   --data-source-id 9ab50b03-0517-4dbd-8336-99ad73366e7a
 ```
 
-このコマンドはDCLG専用です。検証済みの最新revisionをoutboxに登録し、Notion MCP向けのページ作成データをJSONで返します。
+このコマンドは対応する記録形式（DCLD尺度比較・自動実験・Daily）を対象にします。検証済みの最新revisionをoutboxに登録し、Notion MCP向けのページ作成データをJSONで返します。
 送信・配送試行の取得はしません。成功済みのイベントは `SUCCEEDED` と既存ページIDを返します。
 返された `request` を無条件に再送しないでください。新しい版の更新はHTTP同期処理が担当します。
 
@@ -197,13 +199,15 @@ outbound内の送信プレビューは再生成可能な作業ファイルで、
 
 ## Slackへの初回通知
 
-本人指定のMy Slack / #researchへ、[DCLGの結果概要とNotionリンクを通知済み](https://myslack-0fo8027.slack.com/archives/C0C34HYK7UK/p1789990606624319)です。
+本人指定のMy Slack / #researchへ、[DCLD尺度比較の結果概要とNotionリンクを通知済み](https://myslack-0fo8027.slack.com/archives/C0C34HYK7UK/p1789990606624319)です。
 通知先は[Slack通知先](docs/slack-destination.md)に記録しました。
 対話中の操作で、過去結果の取り込み・Notion登録・Slack通知の一周を確認しました。
 配送台帳は両方SUCCEEDEDです。現在は登録直後のHTTP同期も設定済みです。
 
 Slackの専用Webhookによる明示送信に対応しました。設定方法・現在の接続状態・配送結果の扱いは[Slack設定](docs/slack-destination.md)を参照してください。定期送信は未実装です。
 
-DCLG結果の登録直後にNotion保存・Slack通知を続ける機能を追加しました。専用Notion認証の設定後、`sync enable-immediate`で有効化します。[設定と失敗時の再開手順](docs/sync-automation.md)を参照してください。
+対応形式の結果の登録直後にNotion保存・Slack通知を続ける機能を追加しました。専用Notion認証の設定後、`sync enable-immediate`で有効化します。[設定と失敗時の再開手順](docs/sync-automation.md)を参照してください。
 
 承認型実行の準備として、固定仕様の登録・検査コマンドを追加しました。[実行候補の登録手順](docs/execution-proposals.md)を参照してください。候補の保存と変更検出に対応しています。実験起動は別経路の`autonomy run`が担当し、設定済みの研究範囲と予算を検査します。
+
+Task参照の登録・訂正・取消・照会は[受付操作CLI](docs/intake-cli.md)を参照してください。

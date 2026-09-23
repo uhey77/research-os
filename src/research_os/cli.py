@@ -7,7 +7,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import autonomy, cloud_bridge, codex_runner, daily, nightly_service, task_refs
+from . import autonomy, cloud_bridge, codex_runner, daily, intake, nightly_service, task_refs
 from .backup import create_backup, restore_backup
 from .discovery import discover_dclg
 from .experiments import Proposals
@@ -154,6 +154,10 @@ def main(argv=None):
             sub.add_argument("--codex", default="codex", help="信頼するCodex実行ファイル")
             sub.add_argument("--subscription-only-confirmed", action="store_true")
             sub.add_argument("--run-experiments", action="store_true")
+            if action == "cloud-run":
+                sub.add_argument(
+                    "--publish-daily", action="store_true", help="完了受領後にDailyを公開"
+                )
         if action == "report":
             sub.add_argument("--publish", action="store_true")
             sub.add_argument(
@@ -170,6 +174,26 @@ def main(argv=None):
     task_ref.add_argument("--deadline", required=True)
     task_ref.add_argument("--weekly", action="store_true")
     task_ref.add_argument("--output", type=Path, required=True)
+    for operation in ("register", "revise", "cancel", "show"):
+        sub = night_actions.add_parser("cloud-" + operation, help="受付APIの" + operation)
+        sub.add_argument("--config", type=Path, required=True)
+        if operation in {"register", "revise"}:
+            sub.add_argument("reference_file", type=Path)
+        else:
+            sub.add_argument("job_id")
+    enq = night_actions.add_parser(
+        "enqueue", help="朝のレビュー後、今夜のTaskをorigin/mainの最新commitで登録"
+    )
+    enq.add_argument("task_id")
+    enq.add_argument("--config", type=Path, required=True)
+    enq.add_argument("--project-id", default="multilingual-embedding-geometry")
+    enq.add_argument("--ref", default="origin/main", help="採用するGit参照")
+    enq.add_argument("--commit", help="完全なcommit SHA。指定時は--refを使わない")
+    enq.add_argument("--no-fetch", action="store_true", help="git fetch originを省略")
+    enq.add_argument("--start", default="01:00", help="開始時刻（JST, HH:MM）")
+    enq.add_argument("--deadline", default="06:00", help="期限（JST, HH:MM）")
+    enq.add_argument("--weekly", action="store_true")
+    enq.add_argument("--dry-run", action="store_true", help="送信・設定更新をせず内容だけ表示")
     poll = night_actions.add_parser("cloud-poll", help="当日の実行可能ジョブを最大1件取得")
     launch = night_actions.add_parser("launchd-write", help="launchd設定の生成（登録はしない）")
     for sub in (poll, launch):
@@ -177,6 +201,7 @@ def main(argv=None):
         sub.add_argument("--codex", default="codex")
         sub.add_argument("--subscription-only-confirmed", action="store_true")
         sub.add_argument("--run-experiments", action="store_true")
+        sub.add_argument("--publish-daily", action="store_true", help="完了受領後にDailyを公開")
     launch.add_argument("--token-file", type=Path, required=True)
     launch.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -203,6 +228,27 @@ def main(argv=None):
                     "job_id": args.job_id,
                     "reference": str(args.output),
                 }
+            elif action in {"cloud-register", "cloud-revise", "cloud-cancel", "cloud-show"}:
+                result = intake.manage(
+                    action.removeprefix("cloud-"),
+                    args.config,
+                    reference_path=getattr(args, "reference_file", None),
+                    job_id=getattr(args, "job_id", None),
+                )
+            elif action == "enqueue":
+                result = intake.enqueue(
+                    store,
+                    args.config,
+                    args.project_id,
+                    args.task_id,
+                    ref=args.ref,
+                    commit=args.commit,
+                    start=args.start,
+                    deadline=args.deadline,
+                    weekly=args.weekly,
+                    fetch=not args.no_fetch,
+                    dry_run=args.dry_run,
+                )
             elif action == "cloud-poll":
                 result = nightly_service.poll(
                     store,
@@ -210,6 +256,7 @@ def main(argv=None):
                     executable=args.codex,
                     subscription_only_confirmed=args.subscription_only_confirmed,
                     run_experiments=args.run_experiments,
+                    publish=args.publish_daily,
                 )
             elif action == "launchd-write":
                 result = nightly_service.launchd_write(
@@ -220,6 +267,7 @@ def main(argv=None):
                     executable=args.codex,
                     subscription_only_confirmed=args.subscription_only_confirmed,
                     run_experiments=args.run_experiments,
+                    publish=args.publish_daily,
                 )
             elif action in {"register", "revise"}:
                 result = getattr(jobs, action)(args.spec_file)
@@ -241,6 +289,7 @@ def main(argv=None):
                     executable=args.codex,
                     subscription_only_confirmed=args.subscription_only_confirmed,
                     run_experiments=args.run_experiments,
+                    publish=args.publish_daily,
                 )
             elif action == "run":
                 result = codex_runner.run(

@@ -144,9 +144,10 @@ def render_context(records, generated_at, deliveries=None):
 def render_dclg_report(record):
     summary = record["summary"]
     rows = [
-        "# DCLG：ベクトル長をそろえた条件と従来条件の比較",
+        "# DCLD尺度比較（2026-09-20）：ベクトル長をそろえた条件と従来条件",
         "",
         "記録種別：過去の結果として取り込み。実験の再実行・本人の実行承認を記録するものではありません。",
+        "研究内の個別検証：DCLDの尺度と検索性能の関係を扱います。研究全体の目的・次のTaskを限定するものではありません。",
         "実験日：2026-09-20（元の実験メモの記録。従来条件の結果を再利用）。",
         f"取り込み日時：{record['imported_at']}",
         f"取り込みID：{record['snapshot_hash']}",
