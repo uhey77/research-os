@@ -45,6 +45,18 @@ uv run python -m unittest discover -s tests -v
 ruff・tyともにPython 3.14を対象とし、`src` と `tests` を検査します。
 設定の参照：[ruff公式](https://docs.astral.sh/ruff/configuration/)、[ty公式](https://docs.astral.sh/ty/reference/configuration/)。
 
+## 研究固有の処理を追加するとき
+
+共通モジュール（レポート・Notion・Slack・CLI）は研究名で分岐しません。
+研究固有の取り込み・レポートは `src/research_os/studies/<研究名>/` に置きます。現在の例は `studies/dclg/` です。
+
+- `KINDS`：`summary.kind` の値と記録種別（`kinds.RecordKind` の派生）の対応。レポート本文・研究の現在地・Notion項目・同期対象かどうかを定義します。
+- `COMMANDS`：`studies.base.StudyCommand` の並び。`imports_result=True` の場合、保存・登録直後の同期・終了コードは `import-results` と同じ処理を使います。
+- `studies/__init__.py` の `STUDIES` に追加します。
+
+正規化した取り込み形式（`import-results`）で表せる結果は、研究固有のコードを追加せずに取り込めます。
+テーブル定義は `schema.py`、Git操作は `vcs.git`、外部HTTPのリダイレクト禁止は `net.opener` に集約しています。
+
 ## 合成データでの確認
 
 以下の例は研究結果ではありません。例示用の数値2と4を取り込みます。
