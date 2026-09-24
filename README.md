@@ -1,6 +1,6 @@
 # Research OS
 
-**現在地は[進捗の概要](docs/current-state.md)から確認できます。** 夜間Taskを管理してMacのCodexで1回実行するCLIを追加し、[実Codexから実Dockerの合成実験・Daily作成まで確認](docs/nightly-docker-live-check.md)しました。[ローカル夜間実行の手順](docs/nightly-local-runner.md)を参照してください。
+**現在地は[進捗の概要](docs/current-state.md)から確認できます。** 毎日のTaskはSlackの[Daily](docs/slack-daily.md)で相談・登録します。 夜間Taskを管理してMacのCodexで1回実行するCLIを追加し、[実Codexから実Dockerの合成実験・Daily作成まで確認](docs/nightly-docker-live-check.md)しました。[ローカル夜間実行の手順](docs/nightly-local-runner.md)を参照してください。
 
 [設計書](docs/research-os-v2-local-first-design.md)に基づく、Macローカルの研究記録システムです。
 Dailyから実験の起動・結果収集・Notion保存・Slack通知までつなぐ機能を追加しました。

@@ -1,0 +1,609 @@
+"""Slack Daily：受信の絞り込み、壁打ち、Task登録、朝の報告、Socket Mode通信。"""
+
+import base64
+import hashlib
+import json
+import os
+import socket
+import struct
+import subprocess
+import tempfile
+import threading
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
+
+from research_os import cloud_bridge, slack_daily, websocket
+from research_os.clock import JST
+from research_os.nightly_jobs import NightlyJobs
+from research_os.slack_api import split_text
+from research_os.slack_daily_service import Service
+from research_os.store import Store
+from research_os.validation import ResearchError, canonical
+
+CHANNEL, USER = "C0TEST", "U0OWNER"
+GIT_IDENTITY = {
+    "GIT_AUTHOR_NAME": "Test",
+    "GIT_AUTHOR_EMAIL": "test@example.invalid",
+    "GIT_COMMITTER_NAME": "Test",
+    "GIT_COMMITTER_EMAIL": "test@example.invalid",
+}
+TASK = {"objective": "目的", "rationale": "経緯", "acceptance_criteria": "完了条件"}
+
+
+def git(repository, *args):
+    return subprocess.check_output(
+        ["git", "-C", str(repository), *args],
+        stderr=subprocess.DEVNULL,
+        env={**os.environ, **GIT_IDENTITY},
+    ).decode()
+
+
+class FakeSlack:
+    def __init__(self):
+        self.posts, self.updates, self.counter = [], [], 0
+
+    def post(self, channel, text, *, thread_ts=None, blocks=None):
+        self.counter += 1
+        ts = f"2000000000.{self.counter:06d}"
+        self.posts.append({"channel": channel, "text": text, "thread_ts": thread_ts, "ts": ts})
+        return ts
+
+    def update(self, channel, ts, text):
+        self.updates.append({"ts": ts, "text": text})
+
+
+class StatusSlack(FakeSlack):
+    """「考え中」表示に対応したSlack。unsupportedなら権限エラーを返す。"""
+
+    def __init__(self, unsupported=False):
+        super().__init__()
+        self.statuses, self.unsupported = [], unsupported
+
+    def set_status(self, channel, thread_ts, status, loading_messages=None):
+        if self.unsupported:
+            raise ResearchError("Slack API assistant.threads.setStatus: missing_scope")
+        self.statuses.append((thread_ts, status, loading_messages))
+
+
+class FakeIntake:
+    """受付APIの代わり。今夜の枠の登録・訂正・取消だけを再現する。"""
+
+    def __init__(self, fail_writes=False):
+        self.remote: dict = {}
+        self.status, self.cancelled, self.calls = "PENDING", False, []
+        self.fail_writes = fail_writes
+
+    def request(self, path, payload=None):
+        self.calls.append((path, payload))
+        if self.fail_writes and payload is not None:
+            raise ResearchError("通信失敗")
+        if path.endswith("/cancel"):
+            self.cancelled, self.status = True, "CANCELLED"
+        elif payload is not None:
+            self.remote = payload
+        elif not self.remote:
+            raise cloud_bridge.HTTPStatusError(404)
+        return {
+            "job": {"spec": self.remote, "status": self.status, "cancel_requested": self.cancelled}
+        }
+
+
+class SlackDailyTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        patcher = patch.dict(os.environ, GIT_IDENTITY)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.origin = self.root / "origin.git"
+        subprocess.check_call(["git", "init", "-q", "--bare", "-b", "main", str(self.origin)])
+        self.repo = self.root / "research repo"
+        subprocess.check_call(
+            ["git", "clone", "-q", str(self.origin), str(self.repo)], stderr=subprocess.DEVNULL
+        )
+        tasks = self.repo / "research" / "tasks"
+        tasks.mkdir(parents=True)
+        (tasks / "task-001.json").write_text(
+            canonical(
+                {
+                    "schema_version": 1,
+                    "project_id": "synthetic",
+                    "task_id": "task-001",
+                    "task_revision": 1,
+                    **TASK,
+                }
+            )
+        )
+        (self.repo / "dirty.txt").write_text("本人の作業\n")
+        git(self.repo, "add", "research")
+        git(self.repo, "commit", "-qm", "init")
+        git(self.repo, "push", "-q", "origin", "HEAD:main")
+        self.head = git(self.repo, "rev-parse", "HEAD").strip()
+        self.bridge = self.root / "bridge.json"
+        self.bridge.write_text(
+            json.dumps(
+                {
+                    "base_url": "https://intake.example.invalid",
+                    "mac_id": "test-mac",
+                    "projects": {
+                        "synthetic": {"repository": str(self.repo), "code_commit": self.head}
+                    },
+                }
+            )
+        )
+        self.config = {
+            "team_id": "T0TEST",
+            "channel_id": CHANNEL,
+            "user_id": USER,
+            "project_id": "synthetic",
+            "morning_time": "08:00",
+            "night_start": "01:00",
+            "night_deadline": "06:00",
+        }
+        self.store = Store(self.root / "state")
+        self.slack = FakeSlack()
+        self.intake = FakeIntake()
+        self.now = datetime(2099, 1, 1, 9, 0, tzinfo=JST)
+        self.replies: list[dict] = []
+        self.prompts = []
+        self.daily = slack_daily.Daily(
+            self.store,
+            self.config,
+            self.bridge,
+            self.slack,
+            intake_client=self.intake,
+            chat=self.chat,
+            clock=lambda: self.now,
+        )
+
+    def chat(self, prompt, thread):
+        self.prompts.append(prompt)
+        return self.replies.pop(0)
+
+    def message(self, text, ts, thread=None, **extra):
+        event = {"type": "message", "channel": CHANNEL, "user": USER, "text": text, "ts": ts}
+        if thread:
+            event["thread_ts"] = thread
+        return {**event, **extra}
+
+    def run_inbox(self):
+        for row in self.daily.pending():
+            self.daily.process(row)
+
+    # ---- 受信 ---------------------------------------------------------------
+
+    def test_accepts_only_owner_plain_messages_once(self):
+        ignored = [
+            self.message("x", "1.1", user="U0OTHER"),
+            self.message("x", "1.2", channel="C0OTHER"),
+            self.message("x", "1.3", bot_id="B1"),
+            self.message("x", "1.4", subtype="message_changed"),
+            self.message("   ", "1.5"),
+            {"type": "reaction_added", "user": USER},
+            None,
+        ]
+        for event in ignored:
+            self.assertFalse(self.daily.accept(event))
+        self.assertTrue(self.daily.accept(self.message("相談", "1.6")))
+        self.assertFalse(self.daily.accept(self.message("相談", "1.6")))
+        self.assertEqual([r["ts"] for r in self.daily.pending()], ["1.6"])
+
+    def test_commands_need_exact_phrases(self):
+        self.assertTrue(slack_daily.is_command(slack_daily.REGISTER, "登録"))
+        self.assertTrue(slack_daily.is_command(slack_daily.REGISTER, " 登録してください。"))
+        self.assertFalse(slack_daily.is_command(slack_daily.REGISTER, "登録の前に相談したい"))
+        self.assertTrue(slack_daily.is_command(slack_daily.CANCEL, "取消"))
+        self.assertFalse(slack_daily.is_command(slack_daily.CANCEL, "取消すべきか迷う"))
+
+    # ---- 壁打ち -------------------------------------------------------------
+
+    def test_conversation_keeps_thread_history_and_proposal(self):
+        self.replies = [
+            {"reply": "論点は2つです", "task": None},
+            {"reply": "Task案をまとめました", "task": TASK},
+        ]
+        self.daily.accept(self.message("次は何をやるべき？", "1.1"))
+        self.run_inbox()
+        self.daily.accept(self.message("案にして", "1.2", thread="1.1"))
+        self.run_inbox()
+        # 2回目の問い合わせには、1回目の本人発言とBotの応答が含まれる。
+        self.assertIn("次は何をやるべき？", self.prompts[1])
+        self.assertIn("論点は2つです", self.prompts[1])
+        self.assertEqual(self.slack.updates[0]["text"], "論点は2つです")
+        self.assertIn("「登録」と返信", self.slack.posts[-1]["text"])
+        self.assertTrue(all(p["thread_ts"] == "1.1" for p in self.slack.posts))
+
+    def test_failure_is_reported_in_thread_and_next_message_continues(self):
+        self.replies = [{"reply": "ok", "task": None}]
+
+        def broken(prompt, thread):
+            raise ResearchError("Codexの応答に失敗しました")
+
+        self.daily.chat = broken
+        self.daily.accept(self.message("質問", "1.1"))
+        self.run_inbox()
+        self.assertIn("処理できませんでした", self.slack.posts[-1]["text"])
+        self.daily.chat = self.chat
+        self.daily.accept(self.message("もう一度", "1.2", thread="1.1"))
+        self.run_inbox()
+        self.assertEqual(self.slack.updates[-1]["text"], "ok")
+
+    def test_thinking_status_replaces_placeholder(self):
+        self.daily.slack = self.slack = StatusSlack()
+        self.replies = [{"reply": "答えです", "task": None}]
+        self.daily.accept(self.message("質問", "1.1"))
+        self.run_inbox()
+        self.assertEqual(self.slack.statuses[0][:2], ("1.1", slack_daily.THINKING))
+        self.assertEqual([p["text"] for p in self.slack.posts], ["答えです"])
+        self.assertEqual(self.slack.updates, [])
+
+    def test_unsupported_status_falls_back_to_placeholder_once(self):
+        self.daily.slack = self.slack = StatusSlack(unsupported=True)
+        self.replies = [{"reply": "一回目", "task": None}, {"reply": "二回目", "task": None}]
+        for ts in ("1.1", "1.2"):
+            self.daily.accept(self.message("質問", ts, thread="1.1"))
+            self.run_inbox()
+        self.assertFalse(self.daily.status_supported)
+        self.assertEqual([u["text"] for u in self.slack.updates], ["一回目", "二回目"])
+        self.assertEqual([p["text"] for p in self.slack.posts].count("考えています…"), 2)
+
+    def test_progress_is_shown_while_codex_runs(self):
+        self.daily.slack = self.slack = StatusSlack()
+        events = self.root / "events.jsonl"
+        lines = [
+            {"type": "item.completed", "item": {"type": "agent_message", "text": "計画を読みます"}},
+            {
+                "type": "item.started",
+                "item": {
+                    "type": "command_execution",
+                    "command": "/bin/zsh -c 'cat a/plan.md b.py'",
+                },
+            },
+            {"type": "item.completed", "item": {"type": "agent_message", "text": '{"reply":"x"}'}},
+        ]
+        events.write_text("".join(json.dumps(line) + "\n" for line in lines))
+
+        class Process:
+            polls, returncode, pid = iter([None, None, 0]), 0, 0
+
+            def poll(self):
+                return next(self.polls)
+
+        with patch("research_os.slack_daily.time.sleep"):
+            self.daily.follow(Process(), events, "1.1")
+        shown = self.slack.statuses[-1][2]
+        self.assertEqual(shown, ["計画を読みます", "読んでいます：plan.md、b.py"])
+
+    def test_reply_schema_is_validated(self):
+        path = self.root / "reply.json"
+        for bad in (
+            {"reply": "", "task": None},
+            {"reply": "x"},
+            {"reply": "x", "task": {"objective": "a"}},
+        ):
+            path.write_text(json.dumps(bad))
+            with self.assertRaises(ResearchError):
+                slack_daily.read_reply(path)
+        path.write_text(json.dumps({"reply": "x", "task": TASK}))
+        self.assertEqual(slack_daily.read_reply(path)["task"], TASK)
+
+    # ---- 登録 ---------------------------------------------------------------
+
+    def propose(self, thread="1.1"):
+        self.replies.append({"reply": "案です", "task": TASK})
+        self.daily.accept(self.message("案にして", thread))
+        self.run_inbox()
+
+    def test_register_requires_proposal(self):
+        self.daily.accept(self.message("登録", "1.1"))
+        self.run_inbox()
+        self.assertIn("Task案がまだありません", self.slack.posts[-1]["text"])
+        self.assertEqual(self.intake.calls, [])
+
+    def test_register_pushes_next_task_and_enqueues_tonight(self):
+        self.propose()
+        (self.repo / "dirty.txt").write_text("未保存の作業\n")
+        self.daily.accept(self.message("登録", "1.2", thread="1.1"))
+        self.run_inbox()
+        self.assertIn("今夜の枠に登録しました", self.slack.posts[-1]["text"])
+        # originのmainにtask-002が1commitで追加され、本人の作業ツリーとHEADは変わらない。
+        remote = git(self.origin, "rev-parse", "main").strip()
+        self.assertEqual(git(self.origin, "rev-parse", "main~1").strip(), self.head)
+        body = json.loads(git(self.origin, "show", "main:research/tasks/task-002.json"))
+        self.assertEqual((body["task_id"], body["task_revision"]), ("task-002", 1))
+        self.assertEqual(body["objective"], TASK["objective"])
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD").strip(), self.head)
+        self.assertEqual((self.repo / "dirty.txt").read_text(), "未保存の作業\n")
+        self.assertEqual(self.intake.remote["task_id"], "task-002")
+        self.assertEqual(self.intake.remote["code_commit"], remote)
+        self.assertEqual(self.intake.remote["not_before"], "2099-01-02T01:00:00.000+09:00")
+        self.assertNotIn("objective", self.intake.remote)
+        # 再度「登録」しても二重にpushしない。
+        self.daily.accept(self.message("登録", "1.3", thread="1.1"))
+        self.run_inbox()
+        self.assertIn("登録済み", self.slack.posts[-1]["text"])
+        self.assertEqual(git(self.origin, "rev-parse", "main").strip(), remote)
+
+    def test_second_registration_same_night_revises_task(self):
+        self.propose()
+        self.daily.accept(self.message("登録", "1.2", thread="1.1"))
+        self.run_inbox()
+        self.propose(thread="2.1")
+        self.daily.accept(self.message("登録", "2.2", thread="2.1"))
+        self.run_inbox()
+        self.assertIn("訂正しました", self.slack.posts[-1]["text"])
+        body = json.loads(git(self.origin, "show", "main:research/tasks/task-002.json"))
+        self.assertEqual(body["task_revision"], 2)
+        self.assertFalse(
+            git(self.origin, "ls-tree", "--name-only", "main", "research/tasks/")
+            .splitlines()
+            .count("research/tasks/task-003.json")
+        )
+
+    def test_cancelled_night_refuses_new_task(self):
+        self.propose()
+        self.daily.accept(self.message("登録", "1.2", thread="1.1"))
+        self.run_inbox()
+        self.daily.accept(self.message("取消", "1.3", thread="1.1"))
+        self.run_inbox()
+        self.assertIn("取り消しました", self.slack.posts[-1]["text"])
+        before = git(self.origin, "rev-parse", "main").strip()
+        self.propose(thread="2.1")
+        self.daily.accept(self.message("登録", "2.2", thread="2.1"))
+        self.run_inbox()
+        self.assertIn("新しいTaskを登録できません", self.slack.posts[-1]["text"])
+        self.assertEqual(git(self.origin, "rev-parse", "main").strip(), before)
+
+    def test_push_resumes_without_duplicate_commit(self):
+        self.propose()
+        self.intake.fail_writes = True
+        self.daily.accept(self.message("登録", "1.2", thread="1.1"))
+        self.run_inbox()
+        self.assertIn("処理できませんでした", self.slack.posts[-1]["text"])
+        pushed = git(self.origin, "rev-parse", "main").strip()
+        self.intake = FakeIntake()
+        self.daily.intake_client = self.intake
+        self.daily.accept(self.message("登録", "1.3", thread="1.1"))
+        self.run_inbox()
+        self.assertIn("登録しました", self.slack.posts[-1]["text"])
+        self.assertEqual(git(self.origin, "rev-parse", "main").strip(), pushed)
+
+    # ---- 朝の報告 -----------------------------------------------------------
+
+    def add_job(self, status):
+        spec = {
+            "schema_version": 1,
+            "job_id": "synthetic-20990101",
+            "project_id": "synthetic",
+            "scheduled_date": "2099-01-01",
+            "kind": "nightly",
+            "task_id": "task-001",
+            "task_revision": 1,
+            "not_before": "2099-01-01T01:00:00+09:00",
+            "deadline": "2099-01-01T06:00:00+09:00",
+            "weekly": False,
+            "repository": str(self.repo),
+            "code_commit": self.head,
+            **TASK,
+        }
+        result = {
+            "brief": {
+                "findings": ["実装した"],
+                "limitations": ["未実施あり"],
+                "next_actions": ["次"],
+            },
+            "tests": ["112件成功"],
+            "experiments": [],
+        }
+        with self.store.connection() as db:
+            db.execute(
+                "INSERT INTO nightly_jobs (job_id, project_id, scheduled_date, kind, spec_json,"
+                " status, detail, result_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (
+                    spec["job_id"],
+                    "synthetic",
+                    "2099-01-01",
+                    "nightly",
+                    canonical(spec),
+                    status,
+                    "状態",
+                    canonical(result),
+                    "t",
+                    "t",
+                ),
+            )
+            db.commit()
+
+    def test_morning_waits_for_time_and_posts_once(self):
+        self.add_job("COMPLETED")
+        self.now = datetime(2099, 1, 1, 7, 59, tzinfo=JST)
+        self.assertIsNone(self.daily.morning())
+        self.now = datetime(2099, 1, 1, 8, 0, tzinfo=JST)
+        ts = self.daily.morning(publish_notion=lambda job_id: "https://notion.example/page")
+        self.assertIsNotNone(ts)
+        self.assertIsNone(self.daily.morning())
+        text = self.slack.posts[0]["text"]
+        self.assertIsNone(self.slack.posts[0]["thread_ts"])
+        for fragment in (
+            "task-001 rev 1（完了）",
+            "実装した",
+            "112件成功",
+            "https://notion.example",
+        ):
+            self.assertIn(fragment, text)
+        # 朝の報告のスレッドへの返信は、報告本文を踏まえて応答する。
+        self.replies = [{"reply": "了解", "task": None}]
+        self.daily.accept(self.message("今日は何を？", "3.1", thread=ts))
+        self.run_inbox()
+        self.assertIn("実装した", self.prompts[0])
+
+    def test_morning_defers_running_job_until_noon(self):
+        self.add_job("RUNNING")
+        self.assertIsNone(self.daily.morning())
+        self.now = datetime(2099, 1, 1, 12, 0, tzinfo=JST)
+        self.daily.morning()
+        self.assertIn("実行中", self.slack.posts[0]["text"])
+
+    def test_morning_without_job_still_opens_daily(self):
+        self.daily.morning()
+        self.assertIn("登録されたTaskがありませんでした", self.slack.posts[0]["text"])
+        self.assertEqual(NightlyJobs(self.store).list(), [])
+
+    def test_configuration_rejects_unknown_fields(self):
+        path = self.root / "slack-daily.json"
+        path.write_text(json.dumps(self.config))
+        self.assertEqual(slack_daily.configuration(path)["user_id"], USER)
+        path.write_text(json.dumps({**self.config, "extra": 1}))
+        with self.assertRaises(ResearchError):
+            slack_daily.configuration(path)
+
+
+class SplitTextTests(unittest.TestCase):
+    def test_split_respects_limit(self):
+        text = "\n".join(["あ" * 30] * 10) + "\n" + "い" * 120
+        chunks = split_text(text, limit=100)
+        self.assertTrue(all(len(c) <= 100 for c in chunks))
+        self.assertEqual("".join(chunks).replace("\n", ""), text.replace("\n", ""))
+
+
+class SocketModeTests(unittest.TestCase):
+    """平文ソケットで最小WebSocketサーバーを動かし、ack・ping・再接続を確認する。"""
+
+    def serve(self, server, frames, received):
+        request = b""
+        while b"\r\n\r\n" not in request:
+            request += server.recv(4096)
+        key = [
+            line.split(b":", 1)[1].strip()
+            for line in request.split(b"\r\n")
+            if line.lower().startswith(b"sec-websocket-key")
+        ][0]
+        accept = base64.b64encode(hashlib.sha1(key + websocket.GUID).digest())
+        server.sendall(
+            b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+            b"Connection: Upgrade\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n"
+        )
+        for opcode, payload in frames:
+            server.sendall(bytes([0x80 | opcode, len(payload)]) + payload)
+            if opcode == 0x9:
+                received.append(self.read_frame(server))
+        # クライアントのack（テキスト）を読む。
+        while True:
+            frame = self.read_frame(server)
+            received.append(frame)
+            if frame[0] == 0x8:
+                break
+
+    def read_frame(self, server):
+        head = server.recv(2)
+        size = head[1] & 0x7F
+        if size == 126:
+            size = struct.unpack("!H", server.recv(2))[0]
+        mask = server.recv(4)
+        data = b""
+        while len(data) < size:
+            data += server.recv(size - len(data))
+        return head[0] & 0x0F, bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+
+    def test_events_are_acked_and_accepted(self):
+        client, server = socket.socketpair()
+        envelope = {
+            "type": "events_api",
+            "envelope_id": "env-1",
+            "payload": {"event": {"type": "message", "text": "hi"}},
+        }
+        frames = [
+            (0x1, json.dumps({"type": "hello"}).encode()),
+            (0x9, b"ping"),
+            (0x1, json.dumps(envelope).encode()),
+            (0x1, json.dumps({"type": "disconnect"}).encode()),
+        ]
+        received = []
+        thread = threading.Thread(target=self.serve, args=(server, frames, received))
+        thread.start()
+
+        accepted = []
+
+        class Daily:
+            def accept(self, event):
+                accepted.append(event)
+                return True
+
+        class App:
+            def socket_url(self):
+                return "wss://example.invalid/link"
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        service = Service(
+            Store(temp.name), Daily(), App(), status_path=Path(temp.name) / "status.json"
+        )
+        connections = iter([client])
+
+        def connect(host, port):
+            try:
+                return next(connections)
+            except StopIteration:
+                service.stopping.set()
+                raise OSError("no more") from None
+
+        with patch("research_os.slack_daily_service.time.sleep"):
+            service.listen(connect=connect)
+        thread.join(5)
+        server.close()
+        self.assertEqual(accepted, [{"type": "message", "text": "hi"}])
+        self.assertIn((0xA, b"ping"), received)
+        self.assertIn((0x1, b'{"envelope_id": "env-1"}'), received)
+        self.assertTrue(service.wake.is_set())
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class ModelSettingsTests(unittest.TestCase):
+    """Codexのモデル・推論レベルは設定どおりに起動引数へ渡し、不正値は拒否する。"""
+
+    def test_nightly_and_chat_commands_pin_model(self):
+        from research_os import codex_runner
+
+        sol = {"model": "gpt-5.6-sol", "reasoning_effort": "high"}
+        nightly = codex_runner.command("codex", Path("/w"), Path("/d"), sol)
+        self.assertIn('model="gpt-5.6-sol"', nightly)
+        self.assertIn('model_reasoning_effort="high"', nightly)
+        self.assertLess(nightly.index('model="gpt-5.6-sol"'), nightly.index("--cd"))
+        chat = slack_daily.chat_command(
+            "codex", Path("/r"), Path("/d"), {"model": "gpt-6-astra", "reasoning_effort": "medium"}
+        )
+        self.assertIn('model="gpt-6-astra"', chat)
+        self.assertNotIn("model=", " ".join(codex_runner.command("codex", Path("/w"), Path("/d"))))
+
+    def test_invalid_settings_are_rejected(self):
+        from research_os import codex_runner
+
+        for bad in (
+            {"model": "gpt-5.6-sol"},
+            {"model": 'x" -c other="y', "reasoning_effort": "high"},
+            {"model": "gpt-5.6-sol", "reasoning_effort": "extreme"},
+        ):
+            with self.assertRaises(ResearchError):
+                codex_runner.model_settings(bad)
+
+    def test_bridge_configuration_accepts_optional_codex(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "bridge.json"
+            base = {
+                "base_url": "https://intake.example.invalid",
+                "mac_id": "m",
+                "projects": {"p": {"repository": "/r", "code_commit": "0" * 40}},
+            }
+            path.write_text(
+                json.dumps({**base, "codex": {"model": "gpt-5.6-sol", "reasoning_effort": "xhigh"}})
+            )
+            self.assertEqual(cloud_bridge.configuration(path)["codex"]["reasoning_effort"], "xhigh")
+            path.write_text(json.dumps({**base, "codex": {"model": "gpt-5.6-sol"}}))
+            with self.assertRaises(ResearchError):
+                cloud_bridge.configuration(path)
