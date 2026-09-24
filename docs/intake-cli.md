@@ -35,6 +35,8 @@ researchctl nightly cloud-cancel multilingual-embedding-geometry-20260924 --conf
 
 ## 朝の登録（nightly enqueue）
 
+> 2026-09-24から、夜間の定期取得はSlack Dailyの「登録」で入れたTaskだけを実行する（[Slack Daily](slack-daily.md#dailyで登録したtaskだけを実行する)）。このCLIで登録したTaskは受付APIには入るが、定期取得では実行されない。
+
 2026-09-23追加。毎晩の運用では、朝にDailyを確認して次のTaskを決め、その場で今夜の枠へ登録する。夜間にTaskを自動選択する機能は設けない。登録しなかった夜は何も実行しない。
 
 1. Dailyと`changes.patch`を確認し、採用する変更を研究リポジトリへ取り込んでpushする。

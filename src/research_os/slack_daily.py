@@ -524,6 +524,20 @@ class Daily:
         return ts
 
 
+def registered_in_daily(store, spec):
+    """Slack Dailyの「登録」で今夜の枠に入れたTask参照と完全に一致するかを返す。
+
+    夜間ジョブはこれを満たすTaskだけを実行し、CLIなど別経路の登録では動かない。
+    """
+    with store.connection() as db:
+        row = db.execute(
+            "SELECT 1 FROM slack_proposals WHERE status='REGISTERED' AND job_id=? AND task_id=? "
+            "AND task_revision=? AND commit_sha=?",
+            (spec["job_id"], spec["task_id"], spec["task_revision"], spec["code_commit"]),
+        ).fetchone()
+    return row is not None
+
+
 def morning_text(day, job, notion_url=None):
     date = datetime.fromisoformat(day)
     lines = [f"☀️ *朝の報告（{date:%m/%d}）*"]

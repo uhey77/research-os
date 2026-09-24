@@ -26,6 +26,15 @@
 
 登録・取消は、決まった語句だけに反応する。文章の途中に「登録」が含まれていても登録しない。Codexが登録を判断することはない。
 
+### Dailyで登録したTaskだけを実行する
+
+2026-09-24追加。夜間の定期取得（`nightly cloud-poll`・launchd常駐）は、Slack Dailyの「登録」で今夜の枠に入れたTaskだけを実行する。受付APIの参照（job ID・Task ID・revision・commit）が、Daily側の登録記録（`slack_proposals`の`REGISTERED`）と完全に一致しない場合は取得しない。
+
+- Dailyで登録しなかった夜は何もしない（`service-status.json`は`IDLE`）。
+- `nightly enqueue`・`cloud-register`などCLIで登録・訂正したTaskは、受付APIに入っても実行しない。`skipped_not_registered_in_daily`に件数が出る。
+- Dailyで登録した後にCLIでrevisionを上げた場合も、Dailyで登録したrevisionと一致しないため実行しない。
+- 開始済みジョブの完了報告の再送・照合は従来どおり行う。job IDを指定する`nightly cloud-run`は本人の手動実行として制限しない。
+
 ### 登録で起きること
 
 1. `git fetch origin`して`origin/main`の先頭を基準にする。
