@@ -1,6 +1,6 @@
 # Research OSの現在地
 
-**2026-09-24：Slack上のDailyを追加**。朝08:00に昨夜の結果を#researchへ投稿し、そのスレッドで本人とCodex（読み取り専用）が壁打ちして今日のTaskを決め、「登録」で研究リポジトリのmainへcommit・pushして今夜の枠に登録する（[手順](slack-daily.md)）。Slackアプリの権限・Socket Modeは設定済み。トークン保存・常駐有効化・夜間の即時投稿停止は本人の操作待ち。
+**2026-09-24：Slack上のDailyを追加**。朝08:00に昨夜の結果を#researchへ投稿し、そのスレッドで本人とCodex（読み取り専用）が壁打ちして今日のTaskを決め、「登録」で研究リポジトリのmainへcommit・pushして今夜の枠に登録する（[手順](slack-daily.md)）。夜間の定期取得は、Dailyの「登録」で入れたTaskだけを実行し、登録がない夜・CLIなど別経路で登録されたTaskでは動かない。Slackアプリの権限・Socket Modeは設定済み。トークン保存・常駐有効化・夜間の即時投稿停止は本人の操作待ち。
 
 更新：2026-09-23。**実研究の夜間運用を開始**：Cloudflareで研究project `multilingual-embedding-geometry`（旧ID `dclg`から改名）を許可、本番launchdを常駐、実験予算を設定し、最初のTask task-001を2026-09-24 01:00〜06:00へ登録した。完了後のDailyはNotion保存・Slack通知まで自動公開する。朝に本人が次のTaskを`nightly enqueue`で登録する運用（[手順](intake-cli.md#朝の登録nightly-enqueue)）。研究範囲を再確認し、DCLDの個別検証と研究全体を区別した（[対象研究の範囲](research-scope.md)）。Cloudflareへ受付APIを初回配置し、検証用TaskでMacとの接続・完了報告を確認。Taskの受付登録・訂正・取消・照会CLIを追加。Task原本を各研究リポジトリでGitHub管理し、CloudflareにはGit参照だけを保存する構成へ変更。定期取得・launchd設定生成と実Macでの空受付の定期取得検証を追加。第1段階の実装に加え、本人の依頼で実Codexから実Dockerへの合成実験・結果収集・ローカルDailyまでの単発実行を確認した。
 

@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
-from . import cloud_bridge, task_refs
+from . import cloud_bridge, slack_daily, task_refs
 from .clock import JST, now
 from .nightly_jobs import ACTIVE, NightlyJobs, timestamp
 from .store import atomic_write
@@ -31,7 +31,10 @@ def poll(
     client=None,
     clock=None,
 ):
-    """At most one job per invocation; never accumulate yesterday's work."""
+    """At most one job per invocation; never accumulate yesterday's work.
+
+    Slack Dailyの「登録」で入れたTaskだけを実行する。別経路で登録されたTaskは取得しない。
+    """
     config = cloud_bridge.configuration(config_path)
     client = client or cloud_bridge.Client(
         config["base_url"], os.environ.get("RESEARCH_OS_MAC_TOKEN")
@@ -67,7 +70,7 @@ def poll(
         )
     current = clock() if clock else datetime.now().timestamp()
     today = datetime.fromtimestamp(current, JST).date().isoformat()
-    candidates, skipped = [], 0
+    candidates, skipped, unregistered = [], 0, 0
     if len(config["projects"]) > 16:
         raise ResearchError("定期取得の許可projectは16件以内です")
     for project in sorted(config["projects"]):
@@ -92,6 +95,9 @@ def poll(
                 if spec["scheduled_date"] != today or timestamp(spec["deadline"]) <= current:
                     skipped += 1
                     continue
+                if not slack_daily.registered_in_daily(store, spec):
+                    unregistered += 1
+                    continue
                 if timestamp(spec["not_before"]) <= current:
                     candidates.append(spec)
             if following is None:
@@ -103,7 +109,11 @@ def poll(
         else:
             raise ResearchError("一覧の上限を超えました。古いジョブの整理が必要です")
     if not candidates:
-        return {"status": "IDLE", "skipped_outside_today_or_expired": skipped}
+        return {
+            "status": "IDLE",
+            "skipped_outside_today_or_expired": skipped,
+            "skipped_not_registered_in_daily": unregistered,
+        }
     selected = min(candidates, key=lambda spec: (timestamp(spec["not_before"]), spec["job_id"]))
     handoff_time = clock() if clock else datetime.now().timestamp()
     if selected["scheduled_date"] != datetime.fromtimestamp(handoff_time, JST).date().isoformat():

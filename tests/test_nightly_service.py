@@ -24,6 +24,7 @@ class ServiceTests(unittest.TestCase):
         self.store, self.config = self.base.store, self.base.config
         self.task = self.base.client.spec.copy()
         self.rows = [{"spec": self.task, "status": "PENDING", "cancel_requested": False}]
+        self.register_in_daily(self.task)
         self.client = self.base.client
         self.original = self.client.request
         self.calls = []
@@ -37,6 +38,17 @@ class ServiceTests(unittest.TestCase):
         self.mock = patch.object(self.client, "request", request)
         self.mock.start()
         self.addCleanup(self.mock.stop)
+
+    def register_in_daily(self, spec):
+        """Slack Dailyの「登録」が完了した状態を記録する。"""
+        with self.store.connection() as db:
+            db.execute(
+                "INSERT INTO slack_proposals (thread_ts, body_json, status, task_id, task_revision,"
+                " commit_sha, job_id, created_at, updated_at)"
+                " VALUES ('1.1', '{}', 'REGISTERED', ?, ?, ?, ?, '', '')",
+                (spec["task_id"], spec["task_revision"], spec["code_commit"], spec["job_id"]),
+            )
+            db.commit()
 
     def poll(self):
         return nightly_service.poll(
@@ -67,6 +79,24 @@ class ServiceTests(unittest.TestCase):
 
     def test_idle_does_not_run_codex(self):
         self.rows = []
+        with patch.object(cloud_bridge, "run") as runner:
+            self.assertEqual(self.poll()["status"], "IDLE")
+            runner.assert_not_called()
+
+    def test_task_not_registered_in_daily_is_not_run(self):
+        with self.store.connection() as db:
+            db.execute("DELETE FROM slack_proposals")
+            db.commit()
+        with patch.object(cloud_bridge, "run") as runner:
+            result = self.poll()
+            runner.assert_not_called()
+        self.assertEqual(result["status"], "IDLE")
+        self.assertEqual(result["skipped_not_registered_in_daily"], 1)
+        self.assertNotIn("claim", self.client.calls)
+
+    def test_other_revision_than_daily_registration_is_not_run(self):
+        # Daily登録後にCLIなど別経路で訂正されたrevisionは実行しない。
+        self.task["task_revision"] += 1
         with patch.object(cloud_bridge, "run") as runner:
             self.assertEqual(self.poll()["status"], "IDLE")
             runner.assert_not_called()
