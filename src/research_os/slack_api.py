@@ -1,0 +1,173 @@
+"""Slack Web API（Bot・Appトークン）の最小クライアント。
+
+Incoming Webhook（slack.py）は送信専用で、返信を受け取れない。Slack上のDailyでは
+Socket Modeで本人の返信を受け、Bot名義でスレッドに投稿する。
+"""
+
+import http.client
+import json
+import os
+import re
+import stat
+import urllib.error
+import urllib.request
+
+from . import net
+from .validation import ResearchError
+
+API = "https://slack.com/api/"
+TOKEN_PATTERNS = {"bot": r"xoxb-[A-Za-z0-9-]{10,256}", "app": r"xapp-[A-Za-z0-9-]{10,256}"}
+
+
+class SlackError(ResearchError):
+    def __init__(self, message, *, code=None, retry_after=0):
+        super().__init__(message)
+        self.code = code
+        self.retry_after = retry_after
+
+
+def token_path(store, kind):
+    if kind not in TOKEN_PATTERNS:
+        raise ResearchError("Slackトークンの種類が不正です")
+    return store.root / "secrets" / f"slack-{kind}.token"
+
+
+def read_token(store, kind):
+    """本人所有・0600の通常ファイルだけを読む（symlinkは辿らない）。"""
+    path = token_path(store, kind)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        raise ResearchError(
+            f"Slackの{kind}トークンが未設定です。slack daily-configureを実行してください"
+        ) from None
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) & 0o077
+        ):
+            raise ResearchError("Slackトークンは本人所有・0600の通常ファイルにしてください")
+        token = stream.read(1024).decode("ascii", errors="replace").strip()
+    if not re.fullmatch(TOKEN_PATTERNS[kind], token):
+        raise ResearchError("Slackトークンの形式が不正です")
+    return token
+
+
+class Client:
+    def __init__(self, token, *, opener=None):
+        if not any(re.fullmatch(p, token or "") for p in TOKEN_PATTERNS.values()):
+            raise ResearchError("Slackトークンの形式が不正です")
+        self.token = token
+        self.opener = opener or net.opener()
+
+    def call(self, method, payload=None, *, timeout=30):
+        if not re.fullmatch(r"[a-z]+(\.[a-zA-Z]+)+", method):
+            raise ResearchError("Slack APIのメソッド名が不正です")
+        request = urllib.request.Request(
+            API + method,
+            data=json.dumps(payload or {}, ensure_ascii=False).encode(),
+            headers={
+                "Authorization": "Bearer " + self.token,
+                "Content-Type": "application/json; charset=utf-8",
+            },
+        )
+        try:
+            with self.opener.open(request, timeout=timeout) as response:
+                body = json.loads(response.read(2 * 1024 * 1024))
+        except urllib.error.HTTPError as exc:
+            delay = exc.headers.get("Retry-After", "") if exc.headers else ""
+            code = exc.code
+            exc.close()
+            # 応答本文・トークンはエラーに含めない。
+            raise SlackError(
+                f"Slack API {method}: HTTP {code}",
+                code=f"http_{code}",
+                retry_after=int(delay) if delay.isdecimal() else 0,
+            ) from None
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            raise SlackError(f"Slack API {method}: 通信に失敗しました") from exc
+        if not isinstance(body, dict):
+            raise SlackError(f"Slack API {method}: 応答が不正です")
+        if not body.get("ok"):
+            error = str(body.get("error", "unknown"))[:80]
+            raise SlackError(f"Slack API {method}: {error}", code=error)
+        return body
+
+    def post(self, channel, text, *, thread_ts=None, blocks=None):
+        payload = {
+            "channel": channel,
+            "text": text,
+            "unfurl_links": False,
+            "unfurl_media": False,
+        }
+        if thread_ts:
+            payload["thread_ts"] = thread_ts
+        if blocks:
+            payload["blocks"] = blocks
+        return self.call("chat.postMessage", payload)["ts"]
+
+    def update(self, channel, ts, text):
+        self.call("chat.update", {"channel": channel, "ts": ts, "text": text})
+
+    def set_status(self, channel, thread_ts, status, loading_messages=None):
+        """スレッドに「考え中」の表示を出す。返信を投稿すると自動で消える。"""
+        payload = {"channel_id": channel, "thread_ts": thread_ts, "status": status}
+        if loading_messages:
+            payload["loading_messages"] = loading_messages
+        self.call("assistant.threads.setStatus", payload)
+
+    def socket_url(self):
+        url = self.call("apps.connections.open")["url"]
+        if not isinstance(url, str) or not url.startswith("wss://"):
+            raise SlackError("Socket ModeのURLが不正です")
+        return url
+
+
+def configure_tokens(store, team_id, *, bot=None, app=None, opener=None):
+    """Bot・Appトークンを非表示入力で受け取り、疎通確認後に0600で保存する。"""
+    import getpass
+
+    from .store import atomic_write
+
+    bot = (
+        bot if bot is not None else getpass.getpass("Bot User OAuth Token（xoxb-、非表示）: ")
+    ).strip()
+    app = (
+        app if app is not None else getpass.getpass("App-Level Token（xapp-、非表示）: ")
+    ).strip()
+    for kind, value in (("bot", bot), ("app", app)):
+        if not re.fullmatch(TOKEN_PATTERNS[kind], value):
+            raise ResearchError(f"Slackの{kind}トークンの形式が不正です")
+    identity = Client(bot, opener=opener).call("auth.test")
+    if identity.get("team_id") != team_id:
+        raise ResearchError("Botトークンのワークスペースが設定と一致しません")
+    Client(app, opener=opener).socket_url()
+    for kind, value in (("bot", bot), ("app", app)):
+        path = token_path(store, kind)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        atomic_write(path, value.encode())
+        os.chmod(path, 0o600)
+    return {"configured": True, "team_id": team_id, "bot_user_id": identity.get("user_id")}
+
+
+def split_text(text, limit=3500):
+    """Slackの1メッセージに収まる長さへ、段落・行の区切りを優先して分割する。"""
+    chunks, current = [], ""
+    for line in text.split("\n"):
+        while len(line) > limit:
+            head, line = line[:limit], line[limit:]
+            if current:
+                chunks.append(current)
+                current = ""
+            chunks.append(head)
+        candidate = current + ("\n" if current else "") + line
+        if len(candidate) > limit:
+            chunks.append(current)
+            current = line
+        else:
+            current = candidate
+    if current or not chunks:
+        chunks.append(current)
+    return chunks

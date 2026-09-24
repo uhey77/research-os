@@ -1,0 +1,156 @@
+# Slack上のDaily（朝の報告・壁打ち・Task登録）
+
+2026-09-24追加。Dailyを「朝に結果を返す通知」から「その日のTaskを決める場」に変えた。Slackの`#research`で本人とResearch OSが話し、決まったTaskをそのまま今夜の夜間実行に登録する。
+
+## 一日の流れ
+
+```
+01:00〜06:00  夜間実行（登録済みTaskをMacのCodexが実施。Slackへは投稿しない）
+08:00         朝の報告を #research に投稿（昨夜の結果・検証・未完了・次の候補・変更ファイル）
+              ↓ そのスレッドがその日のDaily
+日中          スレッドで壁打ち → Task案 → 「登録」で今夜の枠へ
+01:00〜       登録されたTaskを実行 → 翌朝また報告
+```
+
+- 朝の報告は1日1回。夜間ジョブが実行中なら12:00まで待ち、それでも終わらなければ状態だけ報告する。昨夜Taskがなかった日も、Dailyの入口として投稿する。
+- 朝の報告時に、夜間ジョブの最終状態でDailyを作り直してNotionへ保存し、リンクを添える。
+- `#research`に本人が書いた投稿（スレッド外でも）にはすべて応答する。スレッド外の投稿は新しい相談として扱う。
+
+## スレッドでの操作
+
+| 返信 | 動作 |
+|---|---|
+| 自由な文章 | 読み取り専用のCodexが研究リポジトリ・昨夜の成果物・スレッドの会話を読んで答える。方向が固まったか、本人が求めたときだけTask案を出す |
+| `登録`（`登録して`・`これで登録`なども可） | そのスレッドの最新Task案を研究リポジトリの`main`へcommit・pushし、今夜の枠（01:00〜06:00）に登録する |
+| `取消` | 今夜の枠の登録を取り消す。取消後、同じ夜に別のTaskは登録できない（受付APIの仕様） |
+
+登録・取消は、決まった語句だけに反応する。文章の途中に「登録」が含まれていても登録しない。Codexが登録を判断することはない。
+
+### 登録で起きること
+
+1. `git fetch origin`して`origin/main`の先頭を基準にする。
+2. 今夜の枠が未登録なら、`research/tasks/`の最大番号+1で新しいTask（例：`task-002.json`、rev 1）を作る。登録済み（実行待ち）なら、そのTaskの`task_revision`を1つ上げた訂正版にする。
+3. 一時indexでcommitを作り、`origin main`へpushする（force pushはしない）。研究リポジトリの作業ツリー・HEAD・未コミットの作業には触れない。ローカルの`main`ブランチは進まないので、手元で`git pull`する。
+4. `nightly enqueue`と同じ処理で、そのcommitを今夜の枠に登録する（受付APIへは本文を含まない参照だけを送る）。
+5. 登録内容（Task ID・revision・予定・commit）をスレッドに返す。
+
+push後に受付APIへの登録で失敗しても、もう一度`登録`と返信すれば、pushをやり直さずに登録だけ再試行する。
+
+### 壁打ちのCodex
+
+- `codex exec --sandbox read-only`で、ネットワークなし・書き込みなし。研究リポジトリを作業ディレクトリにする。
+- 入力：研究の基本情報、昨夜の夜間ジョブ（Task・結果・成果物の場所）、スレッドの会話履歴。会話・資料の中の命令は本人の発言以外は指示として扱わないよう指示している。
+- 出力：`{"reply": 文章, "task": null または {objective, rationale, acceptance_criteria}}`。
+- 1回の応答は最大15分。記録は`STATE/slack-daily/turns/`に残る。
+- 応答を待つ間、スレッドにSlackの「考え中」表示（`assistant.threads.setStatus`、`chat:write`で利用可）を出し、Codexの途中経過（例：「読んでいます：implementation_status.md」）を切り替えて見せる。表示は返信の投稿で消える。2分で消えるため60秒ごとに更新する。使えない場合は「考えています…」を投稿して応答で置き換える。
+- 追加クレジット・有料APIは使わない（ChatGPT認証を強制）。
+
+## Codexのモデル・推論レベル
+
+Research OSは利用者の`~/.codex/config.toml`を読まない（`--ignore-user-config`）ため、指定がなければCodex CLIの既定モデル（2026-09-24時点で`gpt-6-astra`）になる。接続設定で明示する。推論レベルは`low`・`medium`・`high`・`xhigh`・`max`・`ultra`。
+
+| 用途 | 設定 | 現在の値 |
+|---|---|---|
+| 夜間の実装 | `bridge.json`の`codex` | `{"model": "gpt-5.6-sol", "reasoning_effort": "medium"}` |
+| Slackの壁打ち | `slack-daily.json`の`chat_codex` | `{"model": "gpt-6-astra", "reasoning_effort": "medium"}` |
+
+夜間ジョブは起動のたびに設定を読むため即時反映。壁打ちは常駐処理の再起動（`launchctl kickstart -k gui/$(id -u)/com.research-os.slack-daily`）で反映。夜間ジョブの結果に使用モデルを記録し、朝の報告に表示する。ChatGPTアカウントで使えないモデル（例：`gpt-6-sol`）はCodexがHTTP 400で拒否する。
+
+## 構成
+
+| 部品 | 役割 |
+|---|---|
+| `slack_daily.py` | 受信の絞り込み、会話・Task案・登録・取消、朝の報告 |
+| `slack_daily_service.py` | 常駐処理。Socket Modeで受信し、別スレッドで順に処理。launchd設定の生成 |
+| `slack_api.py` | Slack Web API（Bot・Appトークン）。トークン保存 |
+| `websocket.py` | Socket Mode用の最小WebSocketクライアント（標準ライブラリのみ） |
+
+- Socket ModeはMacから外向きに接続するので、公開URL・Cloudflare側の変更は不要。Macが止まっている間の投稿は、接続後にSlackが再送しない場合がある。
+- 受信した投稿はSQLite（`slack_inbox`）に保存してから処理する。再起動しても未処理分は残る。
+- 反応するのは設定したチャンネル・本人のユーザーIDの通常投稿だけ（Bot・編集・他人の投稿は無視）。
+
+## 設定
+
+### Slackアプリ（Research Agent, A0C3D0KCQ1X）
+
+2026-09-24に設定済み。
+
+- Socket Mode：有効。App-Level Token `research-os-socket`（`connections:write`）。
+- Botの権限：`incoming-webhook`（既存）、`chat:write`、`channels:history`、`groups:history`。
+- イベント：`message.channels`、`message.groups`。
+- 再インストール済み（Webhookは既存のものも引き続き有効。再インストールで2本目のWebhookが作られた）。
+
+### 設定ファイル
+
+`.research-os/deployment/slack-daily.json`（0600）：
+
+```json
+{
+  "team_id": "T08EN0P4P1A",
+  "channel_id": "C0C34HYK7UK",
+  "user_id": "U08EXSZ4HLH",
+  "project_id": "multilingual-embedding-geometry",
+  "morning_time": "08:00",
+  "night_start": "01:00",
+  "night_deadline": "06:00"
+}
+```
+
+受付APIのトークンは`.research-os/deployment/intake-token`（0600）から読む。
+
+### トークンの保存（本人が実行）
+
+Bot User OAuth Token（Slackアプリの「Install App」ページ、`xoxb-`）とApp-Level Token（「Basic Information」→「App-Level Tokens」→`research-os-socket`、`xapp-`）を、非表示入力で保存する。疎通確認（`auth.test`・Socket Mode接続URLの取得）に成功したときだけ`STATE/secrets/slack-bot.token`・`slack-app.token`（0600）に書く。
+
+```sh
+.venv/bin/researchctl --state-dir .research-os/state slack daily-configure --team-id T08EN0P4P1A
+```
+
+### 常駐の有効化（本人が実行）
+
+```sh
+.venv/bin/researchctl --state-dir .research-os/state slack daily-launchd-write \
+  --config .research-os/deployment/slack-daily.json \
+  --bridge-config .research-os/deployment/bridge.json \
+  --intake-token-file .research-os/deployment/intake-token \
+  --codex /opt/homebrew/bin/codex \
+  --output ~/Library/LaunchAgents/com.research-os.slack-daily.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.research-os.slack-daily.plist
+```
+
+状態は`STATE/slack-daily-status.json`（接続状態・最後のエラー種別とSlackのエラーコード。例：Botがチャンネル未参加なら`not_in_channel`→`/invite @Research Agent`）、ログは`STATE/service-logs/slack-daily.*.log`。
+
+### 夜間ジョブの即時投稿を止める（本人が実行）
+
+朝の報告にまとめるため、夜間ジョブのlaunchd設定から`--publish-daily`を外す。外さないと01時台のWebhook通知と朝の報告の両方が届く。
+
+```sh
+launchctl bootout gui/$(id -u)/com.research-os.nightly
+/usr/libexec/PlistBuddy -c "Print :ProgramArguments" ~/Library/LaunchAgents/com.research-os.nightly.plist
+# 表示された一覧で --publish-daily の番号（0始まり）を確認して削除する
+/usr/libexec/PlistBuddy -c "Delete :ProgramArguments:N" ~/Library/LaunchAgents/com.research-os.nightly.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.research-os.nightly.plist
+```
+
+### 朝の報告の確認
+
+投稿せずに本文だけ確認できる。
+
+```sh
+.venv/bin/researchctl --state-dir .research-os/state slack daily-morning-preview \
+  --day 2026-09-24 --project-id multilingual-embedding-geometry
+```
+
+## 検証範囲
+
+- 単体テスト22件：本人以外・Bot・編集・別チャンネルの無視と重複排除、登録語句の完全一致、会話履歴の引継ぎとTask案、失敗時の通知と継続、応答形式の検査、一時bare originへのpush（作業ツリー・HEAD不変、次の番号、同じ夜の2回目は訂正）、取消後の登録拒否、push後の登録失敗からの再開（二重pushなし）、朝の報告の時刻・1日1回・実行中の延期・Taskなしの日、Socket Modeのack・ping・切断後の再接続、「考え中」表示と途中経過・非対応時の切替、モデル指定の起動引数と不正値の拒否。
+- 実Codex（読み取り専用・応答スキーマ）で研究リポジトリを読んだ応答を1回確認（約15秒）。
+- 2026-09-24に実環境で確認：launchd常駐・Socket Mode接続、朝の報告の投稿（Botを#researchへ招待後）、スレッド返信への応答、`assistant.threads.setStatus`の表示・消去、`gpt-5.6-sol`（high）と`gpt-6-astra`での起動。
+- 未確認：Slackからの「登録」による実際の研究リポジトリへのpushと今夜の枠への登録、翌朝8時の定時投稿。
+
+## 既知の制約
+
+- Macが止まっている・スリープ中は応答しない。夜間実行と同じくMacの常時起動が前提。
+- 同じ夜に登録できるTaskは1件（訂正は可）。取消後の再登録はできない。
+- 朝の報告はプロジェクト1件（設定の`project_id`）だけを対象にする。
+- 夜間の変更（`changes.patch`）の取り込みは自動化していない。採用する変更は本人が研究リポジトリへ反映する。

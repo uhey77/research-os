@@ -18,6 +18,9 @@ from . import (
     daily,
     intake,
     nightly_service,
+    slack_api,
+    slack_daily,
+    slack_daily_service,
     studies,
     task_refs,
 )
@@ -267,6 +270,35 @@ def _add_delivery(commands):
     sender = slack_actions.add_parser("send", help="送信待ちを最大1件投稿（通信あり）")
     sender.add_argument("--destination", required=True)
     sender.set_defaults(handler=lambda store, args: send_one(store, args.destination))
+    tokens = slack_actions.add_parser(
+        "daily-configure", help="Slack Daily用のBot・Appトークンを非表示入力で保存（通信あり）"
+    )
+    tokens.add_argument("--team-id", required=True)
+    tokens.set_defaults(handler=lambda store, args: slack_api.configure_tokens(store, args.team_id))
+    preview = slack_actions.add_parser(
+        "daily-morning-preview", help="指定日の朝の報告の本文を表示（投稿しない）"
+    )
+    preview.add_argument("--day", required=True, help="YYYY-MM-DD（JST）")
+    preview.add_argument("--project-id", required=True)
+    preview.set_defaults(handler=morning_preview)
+    daily_launch = slack_actions.add_parser(
+        "daily-launchd-write", help="Slack Daily常駐のlaunchd設定を生成（登録はしない）"
+    )
+    daily_launch.add_argument("--config", type=Path, required=True)
+    daily_launch.add_argument("--bridge-config", type=Path, required=True)
+    daily_launch.add_argument("--intake-token-file", type=Path, required=True)
+    daily_launch.add_argument("--output", type=Path, required=True)
+    daily_launch.add_argument("--codex", default="codex")
+    daily_launch.set_defaults(
+        handler=lambda store, args: slack_daily_service.launchd_write(
+            store,
+            args.config,
+            args.bridge_config,
+            args.intake_token_file,
+            args.output,
+            codex=args.codex,
+        )
+    )
 
     sync = commands.add_parser("sync", help="Notion保存とSlack通知を連携")
     sync_actions = sync.add_subparsers(dest="sync_action", required=True)
@@ -574,6 +606,15 @@ def _add_nightly(commands):
         sub.add_argument("--publish-daily", action="store_true", help="完了受領後にDailyを公開")
     launch.add_argument("--token-file", type=Path, required=True)
     launch.add_argument("--output", type=Path, required=True)
+
+
+def morning_preview(store, args):
+    jobs = [
+        j
+        for j in NightlyJobs(store).list()
+        if j["project_id"] == args.project_id and j["scheduled_date"] == args.day
+    ]
+    return {"text": slack_daily.morning_text(args.day, jobs[-1] if jobs else None)}
 
 
 def task_reference(store, args):

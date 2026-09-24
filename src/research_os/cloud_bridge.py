@@ -21,8 +21,10 @@ from .validation import ResearchError, canonical, digest, identifier, parse_json
 
 def configuration(path):
     value = parse_json(Path(path).read_bytes())
-    if not isinstance(value, dict) or set(value) != {"base_url", "mac_id", "projects"}:
+    if not isinstance(value, dict) or set(value) - {"codex"} != {"base_url", "mac_id", "projects"}:
         raise ResearchError("接続設定はbase_url・mac_id・projectsを指定してください")
+    # 任意：夜間実装に使うCodexのモデル・推論レベル。
+    codex_runner.model_settings(value.get("codex"))
     base = value["base_url"]
     if not isinstance(base, str):
         raise ResearchError("base_urlが不正です")
@@ -424,6 +426,7 @@ def _run(
                 run_experiments=run_experiments,
                 claimed_token=local_job["attempt_token"],
                 cancelled=monitor.cancelled,
+                model=config.get("codex"),
             )
             if not monitor.cancelled() and result["status"] != "UNKNOWN":
                 result = codex_runner.report(store, job_id)

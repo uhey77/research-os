@@ -1,6 +1,7 @@
 """One bounded Codex subprocess per job, with a private clone and durable evidence."""
 
 import os
+import re
 import signal
 import subprocess
 import time
@@ -27,6 +28,37 @@ FINAL_SCHEMA = {
     "required": list(FINAL_FIELDS),
     "additionalProperties": False,
 }
+
+
+# Codex CLIが受け付ける推論レベル（~/.codex/models_cache.json の supported_reasoning_levels）。
+REASONING_EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
+
+
+def model_settings(value):
+    """接続設定で指定したモデル・推論レベルを検査する。未指定ならCodex CLIの既定値を使う。"""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != {"model", "reasoning_effort"}:
+        raise ResearchError("Codexの指定はmodelとreasoning_effortの2項目です")
+    if not isinstance(value["model"], str) or not re.fullmatch(
+        r"[a-z0-9][a-z0-9.-]{0,63}", value["model"]
+    ):
+        raise ResearchError("Codexのモデル名が不正です")
+    if value["reasoning_effort"] not in REASONING_EFFORTS:
+        raise ResearchError("reasoning_effortは" + "・".join(REASONING_EFFORTS) + "のいずれかです")
+    return {"model": value["model"], "reasoning_effort": value["reasoning_effort"]}
+
+
+def model_arguments(settings):
+    # 利用者のconfig.tomlは読まないため、使うモデルはここで明示する。
+    if not settings:
+        return []
+    return [
+        "-c",
+        f'model="{settings["model"]}"',
+        "-c",
+        f'model_reasoning_effort="{settings["reasoning_effort"]}"',
+    ]
 
 
 def git(repository, *args, timeout=30):
@@ -77,7 +109,7 @@ def prepare_workspace(spec, directory):
     return workspace
 
 
-def command(executable, workspace, directory):
+def command(executable, workspace, directory, model=None):
     return [
         str(executable),
         "exec",
@@ -105,6 +137,7 @@ def command(executable, workspace, directory):
         "sandbox_workspace_write.exclude_tmpdir_env_var=true",
         "-c",
         "sandbox_workspace_write.exclude_slash_tmp=true",
+        *model_arguments(model),
         "--cd",
         str(workspace),
         "--output-schema",
@@ -223,7 +256,9 @@ def run(
     run_experiments=False,
     claimed_token=None,
     cancelled=None,
+    model=None,
 ):
+    model = model_settings(model)
     if not subscription_only_confirmed:
         raise ResearchError(
             "追加クレジット・自動購入が無効なアカウントか確認して --subscription-only-confirmed を指定してください"
@@ -242,6 +277,7 @@ def run(
         "experiments": [],
         "credit_settings": "operator_confirmed",
         "usage_remaining": "unavailable",
+        "model": model or "codex-default",
     }
     process = None
     workspace = None
@@ -292,7 +328,7 @@ def run(
             (directory / "stderr.log").open("wb") as stderr,
         ):
             process = subprocess.Popen(
-                command(executable, workspace, directory),
+                command(executable, workspace, directory, model),
                 env=vcs.environment(),
                 cwd=workspace,
                 stdin=stdin,

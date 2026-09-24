@@ -108,6 +108,28 @@ CREATE TABLE IF NOT EXISTS cloud_bridge (
 );
 """
 
+# Slack上のDaily（slack_daily）：受信した本人の投稿、会話履歴、Task案、朝の報告
+SLACK_DAILY = """
+CREATE TABLE IF NOT EXISTS slack_inbox (
+ ts TEXT PRIMARY KEY, thread_ts TEXT NOT NULL, user_id TEXT NOT NULL, text TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('PENDING','DONE','FAILED')),
+ detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS slack_messages (
+ ts TEXT PRIMARY KEY, thread_ts TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('user','assistant')),
+ text TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS slack_proposals (
+ proposal_id INTEGER PRIMARY KEY AUTOINCREMENT, thread_ts TEXT NOT NULL, body_json TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('PROPOSED','SUPERSEDED','PUSHED','REGISTERED')),
+ task_id TEXT, task_revision INTEGER, commit_sha TEXT, job_id TEXT,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS slack_morning_reports (
+ day TEXT PRIMARY KEY, ts TEXT NOT NULL, job_id TEXT, created_at TEXT NOT NULL
+);
+"""
+
 ALL = (
     HISTORICAL_IMPORTS,
     DELIVERIES,
@@ -116,6 +138,7 @@ ALL = (
     RESERVATIONS,
     NIGHTLY_JOBS,
     CLOUD_BRIDGE,
+    SLACK_DAILY,
 )
 
 
