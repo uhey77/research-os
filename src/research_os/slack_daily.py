@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 from datetime import datetime
@@ -19,7 +20,7 @@ from pathlib import Path
 from . import cloud_bridge, codex_runner, intake, vcs
 from .clock import JST, now
 from .nightly_jobs import ACTIVE, NightlyJobs
-from .slack_api import split_text
+from .slack_api import SlackError, split_text
 from .store import atomic_write
 from .validation import ResearchError, canonical, identifier, parse_json
 
@@ -72,6 +73,10 @@ CHAT_TIMEOUT = 15 * 60
 # Slackの「考え中」表示は2分で消えるため、それより短い間隔で更新する。
 STATUS_REFRESH = 60
 THINKING = "が考えています…"
+# 「考え中」表示の途中経過は1件50文字まで（超えるとinvalid_argumentsで拒否される）。
+LOADING_LIMIT = 50
+# 一時的な失敗・内容の不備。表示自体は使えるので、その回だけ見送る。
+STATUS_TRANSIENT = {"invalid_arguments", "ratelimited", "internal_error", "fatal_error"}
 MORNING_GIVE_UP = clock_time(12, 0)
 
 
@@ -227,11 +232,20 @@ class Daily:
             return False
         try:
             self.slack.set_status(
-                self.config["channel_id"], thread, THINKING, [m[:80] for m in messages[-10:]]
+                self.config["channel_id"],
+                thread,
+                THINKING,
+                [shorten(m, LOADING_LIMIT) for m in messages[-10:]],
             )
             return True
-        except ResearchError:
-            # 権限・会話の種類で使えない場合は、以後は投稿での表示に切り替える。
+        except ResearchError as exc:
+            code = getattr(exc, "code", None)
+            print(f"「考え中」表示に失敗しました：{code or exc}", file=sys.stderr, flush=True)
+            # 権限・会話の種類で使えない場合だけ、以後は投稿での表示に切り替える。
+            if isinstance(exc, SlackError) and (
+                code is None or code in STATUS_TRANSIENT or code.startswith("http_")
+            ):
+                return False
             self.status_supported = False
             return False
 
@@ -621,7 +635,7 @@ def activity(line):
     if item.get("type") == "agent_message" and event.get("type") == "item.completed":
         text = " ".join(str(item.get("text", "")).split())
         # 最終回答（JSON）は途中経過として出さない。
-        return shorten(text, 80) if text and not text.startswith("{") else None
+        return shorten(text, LOADING_LIMIT) if text and not text.startswith("{") else None
     if item.get("type") == "command_execution" and event.get("type") == "item.started":
         command = str(item.get("command", ""))
         files = list(
@@ -633,7 +647,7 @@ def activity(line):
             )
         )
         if files:
-            return shorten("読んでいます：" + "、".join(files[:3]), 80)
+            return shorten("読んでいます：" + "、".join(files[:3]), LOADING_LIMIT)
         return "リポジトリを調べています…"
     return None
 

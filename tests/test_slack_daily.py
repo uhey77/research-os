@@ -17,7 +17,7 @@ from unittest.mock import patch
 from research_os import cloud_bridge, slack_daily, websocket
 from research_os.clock import JST
 from research_os.nightly_jobs import NightlyJobs
-from research_os.slack_api import split_text
+from research_os.slack_api import SlackError, split_text
 from research_os.slack_daily_service import Service
 from research_os.store import Store
 from research_os.validation import ResearchError, canonical
@@ -55,15 +55,20 @@ class FakeSlack:
 
 
 class StatusSlack(FakeSlack):
-    """「考え中」表示に対応したSlack。unsupportedなら権限エラーを返す。"""
+    """「考え中」表示に対応したSlack。errorを指定するとそのエラーコードで失敗する。"""
 
-    def __init__(self, unsupported=False):
+    def __init__(self, error=None):
         super().__init__()
-        self.statuses, self.unsupported = [], unsupported
+        self.statuses, self.error = [], error
 
     def set_status(self, channel, thread_ts, status, loading_messages=None):
-        if self.unsupported:
-            raise ResearchError("Slack API assistant.threads.setStatus: missing_scope")
+        if self.error:
+            raise SlackError(
+                f"Slack API assistant.threads.setStatus: {self.error}", code=self.error
+            )
+        # 実際のSlackは途中経過1件が50文字を超えるとinvalid_argumentsで拒否する。
+        if any(len(m) > 50 for m in loading_messages or []):
+            raise SlackError("setStatus: invalid_arguments", code="invalid_arguments")
         self.statuses.append((thread_ts, status, loading_messages))
 
 
@@ -241,7 +246,7 @@ class SlackDailyTests(unittest.TestCase):
         self.assertEqual(self.slack.updates, [])
 
     def test_unsupported_status_falls_back_to_placeholder_once(self):
-        self.daily.slack = self.slack = StatusSlack(unsupported=True)
+        self.daily.slack = self.slack = StatusSlack(error="missing_scope")
         self.replies = [{"reply": "一回目", "task": None}, {"reply": "二回目", "task": None}]
         for ts in ("1.1", "1.2"):
             self.daily.accept(self.message("質問", ts, thread="1.1"))
@@ -249,6 +254,16 @@ class SlackDailyTests(unittest.TestCase):
         self.assertFalse(self.daily.status_supported)
         self.assertEqual([u["text"] for u in self.slack.updates], ["一回目", "二回目"])
         self.assertEqual([p["text"] for p in self.slack.posts].count("考えています…"), 2)
+
+    def test_transient_status_error_keeps_status(self):
+        self.daily.slack = self.slack = StatusSlack(error="invalid_arguments")
+        self.assertFalse(self.daily.thinking("1.1", ["x"]))
+        self.assertTrue(self.daily.status_supported)
+
+    def test_long_progress_fits_status_limit(self):
+        self.daily.slack = self.slack = StatusSlack()
+        self.assertTrue(self.daily.thinking("1.1", ["読んでいます：" + "a" * 100]))
+        self.assertEqual(len(self.slack.statuses[0][2][0]), slack_daily.LOADING_LIMIT)
 
     def test_progress_is_shown_while_codex_runs(self):
         self.daily.slack = self.slack = StatusSlack()
