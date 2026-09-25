@@ -62,7 +62,7 @@ heartbeatのleaseは60秒。`recover`は期限切れの取得・実行を`UNKNOW
 
 ## 作業領域とCodex起動条件
 
-元リポジトリのcommitから、`STATE/nightly/JOB_ID/ATTEMPT_TOKEN/workspace`へ独立cloneを作る。元の未commit変更・untrackedファイルは引き継がず、元のGitメタデータ・ブランチ・remoteも変更しない。cloneはdetached HEADで、originを削除する。共有worktreeではない。
+元リポジトリのcommitから、`STATE/nightly/JOB_ID/ATTEMPT_TOKEN/workspace`へ独立cloneを作る。元の未commit変更・untrackedファイルは引き継がず、元のGitメタデータ・ブランチ・remoteも変更しない。cloneはdetached HEADで、originを削除する。共有worktreeではない。cloneはローカルブランチしか複製しないため、固定commitは元リポジトリから別途取得する。Slack Dailyが`origin/main`へpushし、ローカル`main`が古いままでも起動できる（2026-09-26修正）。
 
 Codexは引数配列と標準入力で起動する。Task本文をシェル文字列へ埋め込まない。起動設定は次のとおり。
 

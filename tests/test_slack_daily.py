@@ -656,17 +656,14 @@ class SlackDailyTests(unittest.TestCase):
         reports.mkdir(parents=True)
         (reports / "synthetic-20990101.html").write_text("<html></html>")
         self.add_job("COMPLETED", directory=str(directory))
-
-        def upload(*args, **kwargs):
-            raise SlackError("files.getUploadURLExternal: missing_scope", code="missing_scope")
-
-        self.slack.upload = upload
         self.daily.open_pr = lambda repository, job: {
             "branch": "b",
             "commit": "c" * 40,
             "url": "https://g/pull/1",
         }
-        ts = self.daily.morning()
+        error = SlackError("files.getUploadURLExternal: missing_scope", code="missing_scope")
+        with patch.object(self.slack, "upload", side_effect=error):
+            ts = self.daily.morning()
         self.assertEqual(self.slack.posts[-1]["thread_ts"], ts)
         self.assertIn("files:write", self.slack.posts[-1]["text"])
 
