@@ -10,11 +10,12 @@ import subprocess
 import tempfile
 import threading
 import unittest
+import urllib.parse
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from research_os import cloud_bridge, slack_daily, websocket
+from research_os import cloud_bridge, slack_api, slack_daily, websocket
 from research_os.clock import JST
 from research_os.nightly_jobs import NightlyJobs
 from research_os.slack_api import SlackError, split_text
@@ -52,6 +53,10 @@ class FakeSlack:
 
     def update(self, channel, ts, text):
         self.updates.append({"ts": ts, "text": text})
+
+    def upload(self, channel, path, *, thread_ts=None, title=None, comment=None):
+        self.uploads = getattr(self, "uploads", [])
+        self.uploads.append({"path": path, "thread_ts": thread_ts, "title": title})
 
 
 class StatusSlack(FakeSlack):
@@ -361,6 +366,67 @@ class SlackDailyTests(unittest.TestCase):
         self.assertIn("登録済み", self.slack.posts[-1]["text"])
         self.assertEqual(git(self.origin, "rev-parse", "main").strip(), remote)
 
+    def record_pull(self, state):
+        with self.store.connection() as db:
+            db.execute(
+                "INSERT INTO slack_pull_requests VALUES (?,?,?,?,?)",
+                ("synthetic-20990101", "research-os/x", "c" * 40, "https://g/pull/1", "t"),
+            )
+            db.commit()
+        self.states = {"https://g/pull/1": state}
+        self.merged = []
+        self.daily.pr_state = lambda repository, url: self.states[url]
+
+        def merge(repository, url):
+            self.merged.append(url)
+            self.states[url] = "MERGED"
+
+        self.daily.merge_pr = merge
+
+    def test_unmerged_pull_request_holds_registration(self):
+        self.record_pull("OPEN")
+        self.propose()
+        self.daily.accept(self.message("登録", "1.2", thread="1.1"))
+        self.run_inbox()
+        self.assertIn("まだマージされていません", self.slack.posts[-1]["text"])
+        self.assertEqual(git(self.origin, "rev-parse", "main").strip(), self.head)
+        self.assertEqual(self.intake.calls, [])
+        # 「マージ」してから「登録」すると、そのまま登録できる。
+        self.daily.accept(self.message("マージ", "1.3", thread="1.1"))
+        self.run_inbox()
+        self.assertEqual(self.merged, ["https://g/pull/1"])
+        self.assertIn("マージしました", self.slack.posts[-1]["text"])
+        self.daily.accept(self.message("登録", "1.4", thread="1.1"))
+        self.run_inbox()
+        self.assertIn("今夜の枠に登録しました", self.slack.posts[-1]["text"])
+        # マージ済みなら再度マージしない。
+        self.daily.accept(self.message("PRをマージして", "1.5", thread="1.1"))
+        self.run_inbox()
+        self.assertIn("マージ済み", self.slack.posts[-1]["text"])
+        self.assertEqual(self.merged, ["https://g/pull/1"])
+
+    def test_register_without_merging_on_request(self):
+        self.record_pull("OPEN")
+        self.propose()
+        self.daily.accept(self.message("このまま登録", "1.2", thread="1.1"))
+        self.run_inbox()
+        self.assertIn("今夜の枠に登録しました", self.slack.posts[-1]["text"])
+        self.assertEqual(self.merged, [])
+
+    def test_merge_without_pull_request(self):
+        self.daily.accept(self.message("マージ", "1.1"))
+        self.run_inbox()
+        self.assertIn("マージできるPRがありません", self.slack.posts[-1]["text"])
+
+    def test_chat_knows_last_night_pull_request(self):
+        self.add_job("COMPLETED")
+        self.record_pull("OPEN")
+        self.replies = [{"reply": "了解", "task": None}]
+        self.daily.accept(self.message("昨夜のはどう？", "1.1"))
+        self.run_inbox()
+        self.assertIn("https://g/pull/1", self.prompts[0])
+        self.assertIn('"state":"OPEN"', self.prompts[0])
+
     def test_second_registration_same_night_revises_task(self):
         self.propose()
         self.daily.accept(self.message("登録", "1.2", thread="1.1"))
@@ -407,7 +473,7 @@ class SlackDailyTests(unittest.TestCase):
 
     # ---- 朝の報告 -----------------------------------------------------------
 
-    def add_job(self, status):
+    def add_job(self, status, **extra):
         spec = {
             "schema_version": 1,
             "job_id": "synthetic-20990101",
@@ -431,6 +497,7 @@ class SlackDailyTests(unittest.TestCase):
             },
             "tests": ["112件成功"],
             "experiments": [],
+            **extra,
         }
         with self.store.connection() as db:
             db.execute(
@@ -474,6 +541,152 @@ class SlackDailyTests(unittest.TestCase):
         self.daily.accept(self.message("今日は何を？", "3.1", thread=ts))
         self.run_inbox()
         self.assertIn("実装した", self.prompts[0])
+
+    def workspace(self):
+        """夜間ジョブの専用cloneを再現する（originなし・登録commitで切り離し）。"""
+        directory = self.root / "state" / "nightly" / "job" / "token"
+        directory.mkdir(parents=True)
+        workspace = directory / "workspace"
+        git(self.root, "clone", "-q", "--no-local", str(self.repo), str(workspace))
+        git(workspace, "checkout", "-q", "--detach", self.head)
+        git(workspace, "remote", "remove", "origin")
+        return directory, workspace
+
+    def fake_gh(self, existing=""):
+        script = self.root / "gh"
+        log = self.root / "gh.log"
+        log.unlink(missing_ok=True)
+        script.write_text(
+            "#!/bin/sh\n"
+            f'echo "$@" >> "{log}"\n'
+            'if [ "$2" = view ]; then\n'
+            + (f'  echo "{existing}"; exit 0\n' if existing else "  exit 1\n")
+            + "fi\n"
+            f'cat > "{self.root}/pr-body.md"\n'
+            'echo "https://github.com/example/research/pull/7"\n'
+        )
+        script.chmod(0o755)
+        return script, log
+
+    def test_nightly_changes_become_pull_request(self):
+        directory, workspace = self.workspace()
+        (workspace / "src.py").write_text("print('夜間の実装')\n")
+        reports = workspace / "research" / "reports"
+        reports.mkdir(parents=True)
+        (reports / "synthetic-20990101.html").write_text("<html>実装レポート</html>")
+        self.add_job("COMPLETED", directory=str(directory))
+        job = NightlyJobs(self.store).get("synthetic-20990101")
+        git(self.repo, "config", "user.name", "本人")
+        gh, log = self.fake_gh()
+        pull = slack_daily.open_pull_request(self.repo, job, gh=gh)
+        self.assertEqual(pull["branch"], "research-os/synthetic-20990101")
+        self.assertEqual(pull["url"], "https://github.com/example/research/pull/7")
+        self.assertTrue(pull["html"].endswith("research/reports/synthetic-20990101.html"))
+        # mainには入れず、登録したTaskのcommitの上に1件積んだブランチをpushする。
+        self.assertEqual(git(self.origin, "rev-parse", "main").strip(), self.head)
+        branch = pull["branch"]
+        self.assertEqual(git(self.origin, "rev-parse", branch + "^").strip(), self.head)
+        files = git(self.origin, "diff", "--name-only", self.head, branch).split()
+        self.assertEqual(files, ["research/reports/synthetic-20990101.html", "src.py"])
+        self.assertEqual(git(self.origin, "log", "-1", "--format=%an", branch).strip(), "本人")
+        calls = log.read_text()
+        self.assertIn("pr create --base main --head research-os/synthetic-20990101", calls)
+        body = (self.root / "pr-body.md").read_text()
+        for fragment in ("task-001", "実装した", "112件成功", "research/reports/"):
+            self.assertIn(fragment, body)
+        # 作り直しても同じブランチ・既存PRを使う。
+        gh, log = self.fake_gh(existing="https://github.com/example/research/pull/7")
+        again = slack_daily.open_pull_request(self.repo, job, gh=gh)
+        self.assertEqual(again["commit"], pull["commit"])
+        self.assertNotIn("pr create", log.read_text())
+
+    def test_no_changes_means_no_pull_request(self):
+        directory, _ = self.workspace()
+        self.add_job("COMPLETED", directory=str(directory))
+        job = NightlyJobs(self.store).get("synthetic-20990101")
+        gh, log = self.fake_gh()
+        self.assertIsNone(slack_daily.open_pull_request(self.repo, job, gh=gh))
+        self.assertFalse(log.exists())
+
+    def test_rewritten_history_is_not_pushed(self):
+        directory, workspace = self.workspace()
+        git(workspace, "checkout", "-q", "--orphan", "other")
+        (workspace / "src.py").write_text("x\n")
+        git(workspace, "add", "--all")
+        git(workspace, "commit", "-qm", "rewrite")
+        self.add_job("COMPLETED", directory=str(directory))
+        job = NightlyJobs(self.store).get("synthetic-20990101")
+        gh, _ = self.fake_gh()
+        with self.assertRaises(ResearchError):
+            slack_daily.open_pull_request(self.repo, job, gh=gh)
+        self.assertNotIn("research-os/", git(self.origin, "branch", "--list"))
+
+    def test_morning_links_pull_request_and_attaches_report(self):
+        directory, workspace = self.workspace()
+        (workspace / "src.py").write_text("x\n")
+        reports = workspace / "research" / "reports"
+        reports.mkdir(parents=True)
+        (reports / "synthetic-20990101.html").write_text("<html></html>")
+        git(workspace, "add", "--all")
+        (directory / "changes.patch").write_bytes(
+            git(workspace, "diff", "--cached", "--binary", self.head).encode()
+        )
+        self.add_job("COMPLETED", directory=str(directory))
+        opened = []
+
+        def open_pr(repository, job):
+            opened.append(job["job_id"])
+            return {"branch": "research-os/x", "commit": "c" * 40, "url": "https://g/pull/1"}
+
+        self.daily.open_pr = open_pr
+        ts = self.daily.morning()
+        text = self.slack.posts[0]["text"]
+        self.assertIn("*PR*：https://g/pull/1", text)
+        self.assertIn("「マージ」と返信", text)
+        self.assertNotIn("未コミット", text)
+        self.assertEqual(self.slack.uploads[0]["thread_ts"], ts)
+        self.assertTrue(self.slack.uploads[0]["path"].endswith("synthetic-20990101.html"))
+        # 2回目以降は記録したPRを使い、作り直さない。
+        self.daily.pull_request(NightlyJobs(self.store).get("synthetic-20990101"))
+        self.assertEqual(opened, ["synthetic-20990101"])
+
+    def test_missing_file_scope_is_explained_in_thread(self):
+        directory, workspace = self.workspace()
+        reports = workspace / "research" / "reports"
+        reports.mkdir(parents=True)
+        (reports / "synthetic-20990101.html").write_text("<html></html>")
+        self.add_job("COMPLETED", directory=str(directory))
+
+        def upload(*args, **kwargs):
+            raise SlackError("files.getUploadURLExternal: missing_scope", code="missing_scope")
+
+        self.slack.upload = upload
+        self.daily.open_pr = lambda repository, job: {
+            "branch": "b",
+            "commit": "c" * 40,
+            "url": "https://g/pull/1",
+        }
+        ts = self.daily.morning()
+        self.assertEqual(self.slack.posts[-1]["thread_ts"], ts)
+        self.assertIn("files:write", self.slack.posts[-1]["text"])
+
+    def test_pull_request_failure_keeps_local_diff_in_report(self):
+        directory, workspace = self.workspace()
+        (workspace / "src.py").write_text("x\n")
+        git(workspace, "add", "--all")
+        (directory / "changes.patch").write_bytes(
+            git(workspace, "diff", "--cached", "--binary", self.head).encode()
+        )
+        self.add_job("COMPLETED", directory=str(directory))
+
+        def broken(repository, job):
+            raise ResearchError("pushに失敗しました")
+
+        self.daily.open_pr = broken
+        self.daily.morning()
+        text = self.slack.posts[0]["text"]
+        self.assertIn("変更ファイル（未コミット）", text)
+        self.assertIn("PR*：作成できませんでした（pushに失敗しました）", text)
 
     def test_morning_defers_running_job_until_noon(self):
         self.add_job("RUNNING")
@@ -642,3 +855,45 @@ class ModelSettingsTests(unittest.TestCase):
             path.write_text(json.dumps({**base, "codex": {"model": "gpt-5.6-sol"}}))
             with self.assertRaises(ResearchError):
                 cloud_bridge.configuration(path)
+
+
+class UploadTests(unittest.TestCase):
+    def test_upload_uses_external_upload_flow(self):
+        requests = []
+
+        class Response:
+            def __init__(self, body):
+                self.body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, limit=None):
+                return self.body
+
+        class Opener:
+            def open(self, request, timeout=None):
+                requests.append(request)
+                if request.full_url.endswith("getUploadURLExternal"):
+                    return Response(
+                        b'{"ok":true,"upload_url":"https://files.slack.com/upload/v1/x",'
+                        b'"file_id":"F1"}'
+                    )
+                return Response(b'{"ok":true}' if "slack.com/api" in request.full_url else b"")
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "report.html"
+            path.write_text("<html>レポート</html>")
+            client = slack_api.Client("xoxb-0000000000-test", opener=Opener())
+            client.upload(CHANNEL, path, thread_ts="1.1", title="実装レポート")
+        start, send, complete = requests
+        self.assertIn(b"filename=report.html", start.data)
+        self.assertEqual(send.data, "<html>レポート</html>".encode())
+        self.assertNotIn("Authorization", send.headers)
+        fields = dict(urllib.parse.parse_qsl(complete.data.decode()))
+        self.assertEqual(fields["channel_id"], CHANNEL)
+        self.assertEqual(fields["thread_ts"], "1.1")
+        self.assertEqual(json.loads(fields["files"]), [{"id": "F1", "title": "実装レポート"}])

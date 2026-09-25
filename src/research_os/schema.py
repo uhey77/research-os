@@ -128,6 +128,10 @@ CREATE TABLE IF NOT EXISTS slack_proposals (
 CREATE TABLE IF NOT EXISTS slack_morning_reports (
  day TEXT PRIMARY KEY, ts TEXT NOT NULL, job_id TEXT, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS slack_pull_requests (
+ job_id TEXT PRIMARY KEY, branch TEXT NOT NULL, commit_sha TEXT NOT NULL, url TEXT NOT NULL,
+ created_at TEXT NOT NULL
+);
 """
 
 ALL = (

@@ -10,7 +10,9 @@ import os
 import re
 import stat
 import urllib.error
+import urllib.parse
 import urllib.request
+from pathlib import Path
 
 from . import net
 from .validation import ResearchError
@@ -62,16 +64,20 @@ class Client:
         self.token = token
         self.opener = opener or net.opener()
 
-    def call(self, method, payload=None, *, timeout=30):
+    def call(self, method, payload=None, *, timeout=30, form=False):
         if not re.fullmatch(r"[a-z]+(\.[a-zA-Z]+)+", method):
             raise ResearchError("Slack APIのメソッド名が不正です")
+        if form:
+            # files.getUploadURLExternalなど、JSON本文を受け付けないメソッド用。
+            data = urllib.parse.urlencode(payload or {}).encode()
+            content_type = "application/x-www-form-urlencoded"
+        else:
+            data = json.dumps(payload or {}, ensure_ascii=False).encode()
+            content_type = "application/json; charset=utf-8"
         request = urllib.request.Request(
             API + method,
-            data=json.dumps(payload or {}, ensure_ascii=False).encode(),
-            headers={
-                "Authorization": "Bearer " + self.token,
-                "Content-Type": "application/json; charset=utf-8",
-            },
+            data=data,
+            headers={"Authorization": "Bearer " + self.token, "Content-Type": content_type},
         )
         try:
             with self.opener.open(request, timeout=timeout) as response:
@@ -107,6 +113,35 @@ class Client:
         if blocks:
             payload["blocks"] = blocks
         return self.call("chat.postMessage", payload)["ts"]
+
+    def upload(self, channel, path, *, thread_ts=None, title=None, comment=None):
+        """ファイルをスレッドに添付する（files:writeが必要）。
+
+        files.uploadは廃止予定のため、アップロード先URLを取得→送信→完了通知の3段階で行う。
+        """
+        content = Path(path).read_bytes()
+        name = Path(path).name
+        target = self.call(
+            "files.getUploadURLExternal", {"filename": name, "length": len(content)}, form=True
+        )
+        url = target.get("upload_url", "")
+        if not url.startswith("https://files.slack.com/"):
+            raise SlackError("Slack API files.getUploadURLExternal: 応答が不正です")
+        request = urllib.request.Request(url, data=content, method="POST")
+        try:
+            with self.opener.open(request, timeout=120) as response:
+                response.read(4096)
+        except (OSError, http.client.HTTPException) as exc:
+            raise SlackError("Slackへのファイル送信に失敗しました") from exc
+        payload = {
+            "files": json.dumps([{"id": target["file_id"], "title": title or name}]),
+            "channel_id": channel,
+        }
+        if thread_ts:
+            payload["thread_ts"] = thread_ts
+        if comment:
+            payload["initial_comment"] = comment
+        self.call("files.completeUploadExternal", payload, form=True)
 
     def update(self, channel, ts, text):
         self.call("chat.update", {"channel": channel, "ts": ts, "text": text})
