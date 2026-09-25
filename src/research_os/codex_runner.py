@@ -117,6 +117,9 @@ def prepare_workspace(spec, directory):
         str(repository),
         str(workspace),
     )
+    # cloneはローカルブランチしか複製しない。Slack Dailyはorigin/mainへpushするため、
+    # 元リポジトリのremote-tracking refにしか無いcommitもここで取得する。
+    bounded_git(workspace, "fetch", "--quiet", "--no-tags", "origin", commit)
     bounded_git(workspace, "checkout", "--detach", commit)
     bounded_git(workspace, "remote", "remove", "origin")
     if (workspace / ".codex").exists() or (workspace / ".gitmodules").exists():

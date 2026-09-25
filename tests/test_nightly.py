@@ -256,6 +256,30 @@ class NightlyTests(unittest.TestCase):
         self.assertFalse((directory / "workspace/SHOULD_NOT_EXIST").exists())
         self.assertEqual(codex_runner.git(directory / "workspace", "remote").strip(), b"")
 
+    def test_commit_only_on_remote_tracking_branch_is_checked_out(self):
+        # Slack Dailyは origin/main へpushするため、ローカルブランチに無いcommitも指定される
+        (self.repo / "tracked.txt").write_text("pushed task\n")
+        self.git("add", "tracked.txt")
+        self.git(
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "pushed",
+        )
+        pushed = self.git("rev-parse", "HEAD").strip()
+        self.git("update-ref", "refs/remotes/origin/main", pushed)
+        self.git("reset", "-q", "--hard", self.commit)
+        self.spec["code_commit"] = pushed
+        self.save_spec()
+        result = self.run_job()
+        self.assertEqual(result["status"], "REPORT_PENDING", result)
+        workspace = Path(result["result"]["directory"]) / "workspace"
+        self.assertEqual(codex_runner.git(workspace, "rev-parse", "HEAD").decode().strip(), pushed)
+        self.assertEqual(codex_runner.git(workspace, "remote").strip(), b"")
+
     def test_api_auth_is_held_without_exec(self):
         result = self.run_job("api")
         self.assertEqual(result["status"], "HELD")
