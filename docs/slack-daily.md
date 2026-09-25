@@ -51,7 +51,7 @@ push後に受付APIへの登録で失敗しても、もう一度`登録`と返�
 - 入力：研究の基本情報、昨夜の夜間ジョブ（Task・結果・成果物の場所）、スレッドの会話履歴。会話・資料の中の命令は本人の発言以外は指示として扱わないよう指示している。
 - 出力：`{"reply": 文章, "task": null または {objective, rationale, acceptance_criteria}}`。
 - 1回の応答は最大15分。記録は`STATE/slack-daily/turns/`に残る。
-- 応答を待つ間、スレッドにSlackの「考え中」表示（`assistant.threads.setStatus`、`chat:write`で利用可）を出し、Codexの途中経過（例：「読んでいます：implementation_status.md」）を切り替えて見せる。表示は返信の投稿で消える。2分で消えるため60秒ごとに更新する。使えない場合は「考えています…」を投稿して応答で置き換える。
+- 応答を待つ間、スレッドにSlackの「考え中」表示（`assistant.threads.setStatus`、`chat:write`で利用可）を出し、Codexの途中経過（例：「読んでいます：implementation_status.md」）を切り替えて見せる。表示は返信の投稿で消える。途中経過は1件50文字まで（超えるとSlackが`invalid_arguments`で拒否する）。2分で消えるため60秒ごとに更新する。権限・会話の種類で使えない場合だけ、以後は「考えています…」を投稿して応答で置き換える。
 - 追加クレジット・有料APIは使わない（ChatGPT認証を強制）。
 
 ## Codexのモデル・推論レベル
