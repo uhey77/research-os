@@ -628,7 +628,7 @@ class Daily:
                 (day, ts, job["job_id"] if job else None, now()),
             )
             db.commit()
-        if pull and pull.get("html"):
+        if job and pull and pull.get("html"):
             self.attach_report(ts, pull["html"], job["job_id"])
         return ts
 
