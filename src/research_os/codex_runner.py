@@ -61,6 +61,24 @@ def model_arguments(settings):
     ]
 
 
+MAX_REPORT_BYTES = 20 * 1024 * 1024
+
+
+def report_path(job_id):
+    """夜間Codexが作る実装レポートHTMLの、workspace内の相対パス。"""
+    return f"research/reports/{job_id}.html"
+
+
+def report_html(workspace, job_id):
+    """workspace内の実装レポートHTMLを返す。無い・範囲外・大きすぎる場合はNone。"""
+    path = Path(workspace) / report_path(job_id)
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_REPORT_BYTES:
+        return None
+    if not path.resolve().is_relative_to(Path(workspace).resolve()):
+        return None
+    return path
+
+
 def git(repository, *args, timeout=30):
     return vcs.git(repository, *args, timeout=timeout, error="専用作業領域のGit操作に失敗しました")
 
@@ -314,6 +332,12 @@ def run(
             "repositoryはこのworkspace、code_commitは現在のHEADを指定。入力manifestと入力もworkspace配下に置き、"
             "commit・入力ハッシュ・依存ロックを固定してください。未commitの変更を使用する実験は次回の候補として記録してください。\n"
             "実験はランナーが設定済みの範囲・予算内でのみ実行します。experiment_specsは不要なら空配列。\n"
+            f"最後に、今夜の実装内容をまとめた日本語の単一HTMLを {report_path(spec['job_id'])} に作成してください。"
+            "リポジトリのAGENTS.mdや.agents/skills（experiment-html-report等）にHTMLレポートの流儀があれば、"
+            "その構成・見た目に従ってください（出力先だけはこのパスにします）。"
+            "目的、変更点と変更ファイル、検証結果、未完了・注意点、次の候補を含め、CSSは内蔵、"
+            "画像はdata URIかインラインSVGにし、外部の読み込みは使わないでください。"
+            "このHTMLはランナーが変更と一緒にPRへcommitし、Slackにも添付します。\n"
             f"\n実験出力先の書式は {store.root}/results/PROJECT/EXPERIMENT/rev-N です。"
             "実行仕様の形式はTask側の参照文書で確認し、不明なら実験候補を保留してください。\n"
             + canonical(spec)
