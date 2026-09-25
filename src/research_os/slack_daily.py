@@ -181,10 +181,16 @@ class Daily:
             )
             db.commit()
 
-    def _say(self, thread, text):
+    def _mention(self, text):
+        """本人へのメンションを先頭に付ける。会話履歴（Codexへの入力）には付けずに残す。"""
+        return f"<@{self.config['user_id']}> {text}"
+
+    def _say(self, thread, text, *, mention=True):
+        """スレッドに投稿する。分割しても通知が重ならないよう、メンションは最初の1件だけ。"""
         last = None
-        for chunk in split_text(text):
-            last = self.slack.post(self.config["channel_id"], chunk, thread_ts=thread)
+        for i, chunk in enumerate(split_text(text)):
+            body = self._mention(chunk) if mention and i == 0 else chunk
+            last = self.slack.post(self.config["channel_id"], body, thread_ts=thread)
             self._remember(last, thread, "assistant", chunk)
         return last
 
@@ -257,16 +263,19 @@ class Daily:
         answer = self.chat(self.prompt(thread), thread)
         chunks = split_text(answer["reply"])
         if placeholder:
-            self.slack.update(channel, placeholder, chunks[0])
+            # 編集ではSlackは通知しない（「考え中」表示が使えない場合だけの経路）。
+            self.slack.update(channel, placeholder, self._mention(chunks[0]))
             self._remember(placeholder, thread, "assistant", chunks[0])
             chunks = chunks[1:]
-        for chunk in chunks:
-            ts = self.slack.post(channel, chunk, thread_ts=thread)
+        for i, chunk in enumerate(chunks):
+            body = self._mention(chunk) if i == 0 and not placeholder else chunk
+            ts = self.slack.post(channel, body, thread_ts=thread)
             self._remember(ts, thread, "assistant", chunk)
         if answer["task"]:
-            self.propose(thread, answer["task"])
+            # 直前の応答でメンション済みなので、Task案では通知を重ねない。
+            self.propose(thread, answer["task"], mention=False)
 
-    def propose(self, thread, task):
+    def propose(self, thread, task, *, mention=True):
         with self.store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
@@ -289,6 +298,7 @@ class Daily:
             f"*完了条件*\n{task['acceptance_criteria']}\n\n"
             f"この内容で今夜（{start:%m/%d %H:%M}開始）に実行するなら「登録」と返信してください。"
             "直したい点があれば、そのまま返信してください。",
+            mention=mention,
         )
 
     def window(self):
@@ -527,7 +537,7 @@ class Daily:
             except Exception:
                 notion_url = None
         text = morning_text(day, job, notion_url)
-        ts = self.slack.post(self.config["channel_id"], text)
+        ts = self.slack.post(self.config["channel_id"], self._mention(text))
         self._remember(ts, ts, "assistant", text)
         with self.store.connection() as db:
             db.execute(

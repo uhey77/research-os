@@ -217,7 +217,7 @@ class SlackDailyTests(unittest.TestCase):
         # 2回目の問い合わせには、1回目の本人発言とBotの応答が含まれる。
         self.assertIn("次は何をやるべき？", self.prompts[1])
         self.assertIn("論点は2つです", self.prompts[1])
-        self.assertEqual(self.slack.updates[0]["text"], "論点は2つです")
+        self.assertEqual(self.slack.updates[0]["text"], f"<@{USER}> 論点は2つです")
         self.assertIn("「登録」と返信", self.slack.posts[-1]["text"])
         self.assertTrue(all(p["thread_ts"] == "1.1" for p in self.slack.posts))
 
@@ -234,7 +234,7 @@ class SlackDailyTests(unittest.TestCase):
         self.daily.chat = self.chat
         self.daily.accept(self.message("もう一度", "1.2", thread="1.1"))
         self.run_inbox()
-        self.assertEqual(self.slack.updates[-1]["text"], "ok")
+        self.assertEqual(self.slack.updates[-1]["text"], f"<@{USER}> ok")
 
     def test_thinking_status_replaces_placeholder(self):
         self.daily.slack = self.slack = StatusSlack()
@@ -242,8 +242,25 @@ class SlackDailyTests(unittest.TestCase):
         self.daily.accept(self.message("質問", "1.1"))
         self.run_inbox()
         self.assertEqual(self.slack.statuses[0][:2], ("1.1", slack_daily.THINKING))
-        self.assertEqual([p["text"] for p in self.slack.posts], ["答えです"])
+        self.assertEqual([p["text"] for p in self.slack.posts], [f"<@{USER}> 答えです"])
         self.assertEqual(self.slack.updates, [])
+
+    def test_mentions_owner_once_per_response(self):
+        self.daily.slack = self.slack = StatusSlack()
+        self.replies = [{"reply": "a" * 3500 + "\n" + "b", "task": TASK}]
+        self.daily.accept(self.message("案にして", "1.1"))
+        self.run_inbox()
+        texts = [p["text"] for p in self.slack.posts]
+        # 分割された応答とTask案を合わせても、メンションは最初の1件だけ。
+        self.assertEqual(len(texts), 3)
+        self.assertTrue(texts[0].startswith(f"<@{USER}> "))
+        self.assertEqual(sum(f"<@{USER}>" in t for t in texts), 1)
+        # 会話履歴（次のCodexへの入力）にはメンションを残さない。
+        history = self.daily.history("1.1")
+        self.assertFalse(any("<@" in m["text"] for m in history))
+        self.daily.accept(self.message("取消", "1.2", thread="1.1"))
+        self.run_inbox()
+        self.assertTrue(self.slack.posts[-1]["text"].startswith(f"<@{USER}> "))
 
     def test_unsupported_status_falls_back_to_placeholder_once(self):
         self.daily.slack = self.slack = StatusSlack(error="missing_scope")
@@ -252,7 +269,9 @@ class SlackDailyTests(unittest.TestCase):
             self.daily.accept(self.message("質問", ts, thread="1.1"))
             self.run_inbox()
         self.assertFalse(self.daily.status_supported)
-        self.assertEqual([u["text"] for u in self.slack.updates], ["一回目", "二回目"])
+        self.assertEqual(
+            [u["text"] for u in self.slack.updates], [f"<@{USER}> 一回目", f"<@{USER}> 二回目"]
+        )
         self.assertEqual([p["text"] for p in self.slack.posts].count("考えています…"), 2)
 
     def test_transient_status_error_keeps_status(self):
@@ -441,6 +460,7 @@ class SlackDailyTests(unittest.TestCase):
         self.assertIsNotNone(ts)
         self.assertIsNone(self.daily.morning())
         text = self.slack.posts[0]["text"]
+        self.assertTrue(text.startswith(f"<@{USER}> "))
         self.assertIsNone(self.slack.posts[0]["thread_ts"])
         for fragment in (
             "task-001 rev 1（完了）",
