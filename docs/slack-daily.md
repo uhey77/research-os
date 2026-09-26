@@ -95,10 +95,10 @@ Research OSは利用者の`~/.codex/config.toml`を読まない（`--ignore-user
 
 | 用途 | 設定 | 現在の値 |
 |---|---|---|
-| 夜間の実装 | `bridge.json`の`codex` | `{"model": "gpt-5.6-sol", "reasoning_effort": "medium"}` |
+| 夜間の実装 | `bridge.json`の`codex` | `{"model": "gpt-6-sol", "reasoning_effort": "medium"}` |
 | Slackの壁打ち | `slack-daily.json`の`chat_codex` | `{"model": "gpt-6-astra", "reasoning_effort": "medium"}` |
 
-夜間ジョブは起動のたびに設定を読むため即時反映。壁打ちは常駐処理の再起動（`launchctl kickstart -k gui/$(id -u)/com.research-os.slack-daily`）で反映。夜間ジョブの結果に使用モデルを記録する（朝の報告には表示しない）。ChatGPTアカウントで使えないモデル（例：`gpt-6-sol`）はCodexがHTTP 400で拒否する。
+夜間ジョブは起動のたびに設定を読むため即時反映。壁打ちは常駐処理の再起動（`launchctl kickstart -k gui/$(id -u)/com.research-os.slack-daily`）で反映。夜間ジョブの結果に使用モデルを記録する（朝の報告には表示しない）。ChatGPTアカウントで使えないモデルはCodexがHTTP 400で拒否する（`gpt-6-sol`は2026-09-24時点で拒否されたが、2026-09-27に利用可能を確認）。
 
 ## 構成
 
@@ -191,6 +191,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.research-os.nightly.
 - 単体テスト22件：本人以外・Bot・編集・別チャンネルの無視と重複排除、登録語句の完全一致、会話履歴の引継ぎとTask案、失敗時の通知と継続、応答形式の検査、一時bare originへのpush（作業ツリー・HEAD不変、次の番号、同じ夜の2回目は訂正）、取消後の登録拒否、push後の登録失敗からの再開（二重pushなし）、朝の報告の時刻・1日1回・実行中の延期・Taskなしの日、Socket Modeのack・ping・切断後の再接続、「考え中」表示と途中経過・非対応時の切替、モデル指定の起動引数と不正値の拒否。
 - 実Codex（読み取り専用・応答スキーマ）で研究リポジトリを読んだ応答を1回確認（約15秒）。
 - 2026-09-24に実環境で確認：launchd常駐・Socket Mode接続、朝の報告の投稿（Botを#researchへ招待後）、スレッド返信への応答、`assistant.threads.setStatus`の表示・消去、`gpt-5.6-sol`（high）と`gpt-6-astra`での起動。
+- 2026-09-27に実環境で確認：夜間の実装と同じ認証条件（ChatGPT認証の強制・利用者設定を読まない）で`gpt-6-sol`（low）が応答すること。夜間の実装を`gpt-5.6-sol`から`gpt-6-sol`（medium）へ切替。
 - 2026-09-25追加の単体テスト：専用cloneの変更を一時bare originの`research-os/<job_id>`へpush（`main`不変、登録commitの直後に1件、本人名義、`.gitignore`外のHTMLを含む）、既存PRの再利用、変更なしならPRなし、履歴を書き換えたcloneの拒否、朝の報告のPRリンクとHTML添付・PRの記録の再利用、`files:write`不足の案内、PR作成失敗時のローカル差分の案内、Slackの3段階アップロード、未マージPRでの登録の保留と「マージ」→「登録」・「このまま登録」、PRがないときの「マージ」、壁打ちへのPR状態の受け渡し。
 - 未確認：実際の`gh pr create`・Slackへのファイル添付（初回は次に完了した夜間ジョブの朝の報告）。
 - 未確認：Slackからの「登録」による実際の研究リポジトリへのpushと今夜の枠への登録、翌朝8時の定時投稿。
