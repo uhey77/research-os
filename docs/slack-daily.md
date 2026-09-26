@@ -51,11 +51,27 @@
 
 1. `git fetch origin`して`origin/main`の先頭を基準にする。
 2. 今夜の枠が未登録なら、`research/tasks/`の最大番号+1で新しいTask（例：`task-002.json`、rev 1）を作る。登録済み（実行待ち）なら、そのTaskの`task_revision`を1つ上げた訂正版にする。
-3. 一時indexでcommitを作り、`origin main`へpushする（force pushはしない）。研究リポジトリの作業ツリー・HEAD・未コミットの作業には触れない。ローカルの`main`ブランチは進まないので、手元で`git pull`する。
+3. 一時indexでcommitを作り、`origin main`へpushする（force pushはしない）。push自体は研究リポジトリの作業ツリー・HEAD・未コミットの作業に触れない。push後に手元の`main`を早送りする（下記「手元のmainの自動更新」）。
 4. `nightly enqueue`と同じ処理で、そのcommitを今夜の枠に登録する（受付APIへは本文を含まない参照だけを送る）。
 5. 登録内容（Task ID・revision・予定・commit）をスレッドに返す。
 
 push後に受付APIへの登録で失敗しても、もう一度`登録`と返信すれば、pushをやり直さずに登録だけ再試行する。
+
+### 手元のmainの自動更新
+
+2026-09-27追加。GitHub上でPRをマージしても手元の`main`が古いままで、手元での実験や壁打ちの回答が古い状態に基づくことがあったため、`git pull`を不要にした。
+
+- いつ：壁打ちでCodexを起動する前、「マージ」の後、「登録」の後、常駐処理で10分ごと（GitHubの画面でマージした場合もここで取り込む）。
+- 何を：`git fetch origin`のあと、手元の`main`を`origin/main`へ早送り（fast-forward）する。
+  - `main`がどの作業ツリーにもcheckoutされていなければ、作業ツリーに触れずにrefだけ進める（`update-ref`。旧値の一致を確かめる）。
+  - `main`をcheckoutしている作業ツリー（`git worktree`で追加したものを含む）があれば、そこで`git merge --ff-only`する。
+- 次の場合は何もせず、Slackの返信に理由と「`git pull`してください」を添える（定期実行ではログにだけ出す）。
+  - 手元の`main`に`origin/main`にないcommitがある。
+  - `main`の作業ツリーにtrackedファイルの未commitの変更がある（untrackedの`artifacts/`などは対象外）。
+  - 早送りでuntrackedファイルが上書きされる（gitが拒否する）。
+- 取得・更新に失敗しても、壁打ち・マージ・登録は止めない。
+- 壁打ちのCodexには、fetch直後の`origin/main`・手元の`main`・作業ツリーのブランチ・同期結果を渡し、マージの反映は`origin/main`で判断するよう指示している。
+- 注意：`main`で実験を実行中にマージすると、その作業ツリーのコードが途中で新しくなる。長い実験は別ブランチか専用cloneで行う。
 
 ### 夜間の実装はPRにする
 

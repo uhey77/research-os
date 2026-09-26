@@ -8,6 +8,8 @@
   Codexが作った実装レポートHTMLはPRに含め、朝の報告のスレッドにも添付する。
 - 本人が「マージ」と返信したらPRをマージする。未マージのまま「登録」すると、今夜の実装が
   昨夜の変更を含まないため確認を返す（「このまま登録」で昨夜の変更なしに登録する）。
+- 手元の研究リポジトリの `main` は、壁打ちの前・マージ後・登録後と定期的に `origin/main` へ
+  早送りする。本人のcommit・未commitの変更がある場合は触らない。
 """
 
 import json
@@ -87,6 +89,8 @@ LOADING_LIMIT = 50
 # 一時的な失敗・内容の不備。表示自体は使えるので、その回だけ見送る。
 STATUS_TRANSIENT = {"invalid_arguments", "ratelimited", "internal_error", "fatal_error"}
 MORNING_GIVE_UP = clock_time(12, 0)
+# GitHub上でマージした変更を、手元のmainへ取り込む間隔。
+SYNC_INTERVAL = 10 * 60
 
 
 def configuration(path):
@@ -144,6 +148,7 @@ class Daily:
         self.merge_pr = merge_pr or merge_pull_request
         self.clock = clock or (lambda: datetime.now(JST))
         self.status_supported = True
+        self.synced_at: float | None = None
 
     # ---- 受信 -------------------------------------------------------------
 
@@ -278,7 +283,8 @@ class Daily:
         placeholder = None
         if not self.thinking(thread, ["研究リポジトリと昨夜の結果を読んでいます…"]):
             placeholder = self.slack.post(channel, "考えています…", thread_ts=thread)
-        answer = self.chat(self.prompt(thread), thread)
+        git_state = self.refresh_local(force=True)
+        answer = self.chat(self.prompt(thread, git_state), thread)
         chunks = split_text(answer["reply"])
         if placeholder:
             # 編集ではSlackは通知しない（「考え中」表示が使えない場合だけの経路）。
@@ -324,7 +330,7 @@ class Daily:
             self.config["night_start"], self.config["night_deadline"], self.clock()
         )
 
-    def prompt(self, thread):
+    def prompt(self, thread, git_state=None):
         project = self.config["project_id"]
         repository = self.repository()
         jobs = [j for j in NightlyJobs(self.store).list() if j["project_id"] == project]
@@ -372,6 +378,10 @@ class Daily:
             "stateがOPENのままだと、今夜の実装は昨夜の変更を含まないmainから始まります。"
             "続きのTaskを決めるときは、PRを確認して「マージ」するよう本人に伝えてください。\n"
             f"{night}\n"
+            "\n## 研究リポジトリのGitの状態（直前にgit fetch origin済み）\n"
+            "マージされたかどうかは origin/main で判断してください。作業ツリーがmainでない・"
+            "mainが古い場合は、`git show origin/main:<パス>` で最新の内容を読めます。\n"
+            f"{canonical(git_state) if git_state else '不明'}\n"
             "\n## スレッドの会話（古い順。最後が本人の最新の発言）\n"
             "<<<会話\n" + history + "\n会話>>>\n"
         )
@@ -382,6 +392,24 @@ class Daily:
         if not local:
             raise ResearchError("接続設定に対象projectがありません")
         return local["repository"]
+
+    def refresh_local(self, *, force=False):
+        """手元の研究リポジトリのmainをorigin/mainへ早送りする。失敗しても処理は止めない。
+
+        force=Falseなら前回からSYNC_INTERVAL以上経ったときだけ行う（常駐処理の定期実行用）。
+        """
+        if not force and self.synced_at and time.monotonic() - self.synced_at < SYNC_INTERVAL:
+            return None
+        self.synced_at = time.monotonic()
+        try:
+            result = sync_local_main(self.repository())
+        except ResearchError as exc:
+            result = {"state": "failed", "detail": str(exc)}
+        if result["state"] in {"skipped", "failed"}:
+            print(
+                f"手元のmainを更新しませんでした：{result['detail']}", file=sys.stderr, flush=True
+            )
+        return result
 
     def _codex_chat(self, prompt, thread):
         directory = self.store.root / "slack-daily" / "turns" / (thread + "-" + str(time.time_ns()))
@@ -493,8 +521,8 @@ class Daily:
         self.merge_pr(repository, pull["url"])
         return (
             f"✅ 昨夜のPRをmainへマージしました：{pull['url']}\n"
-            "今夜のTaskを「登録」すると、この変更を含むmainの上で実装します。"
-            "手元の研究リポジトリは `git pull` で更新してください。"
+            "今夜のTaskを「登録」すると、この変更を含むmainの上で実装します。\n"
+            + local_note(self.refresh_local(force=True))
         )
 
     def register(self, thread, *, force=False):
@@ -571,7 +599,8 @@ class Daily:
             f"• Task：{proposal['task_id']} rev {proposal['task_revision']}\n"
             f"• 予定：{start:%m/%d %H:%M}〜{end:%H:%M}\n"
             f"• 研究リポジトリ main：{proposal['commit_sha'][:10]}\n"
-            "やめる場合は「取消」と返信してください（取消後、同じ夜に別のTaskは登録できません）。"
+            + local_note(self.refresh_local(force=True))
+            + "\nやめる場合は「取消」と返信してください（取消後、同じ夜に別のTaskは登録できません）。"
         )
 
     def cancel(self):
@@ -845,6 +874,91 @@ def read_reply(path):
     ):
         raise ResearchError("CodexのTask案の形式が不正です")
     return value
+
+
+def local_note(result):
+    """手元のmainの同期結果を、Slackで本人に伝える1行にする。"""
+    if result is None:
+        return ""
+    if result["state"] == "updated":
+        return f"手元の研究リポジトリのmainも {result['local'][:10]} へ更新しました。"
+    if result["state"] == "current":
+        return "手元の研究リポジトリのmainは最新です。"
+    return (
+        f"⚠️ 手元のmainは更新していません（{result['detail']}）。必要なら `git pull` してください。"
+    )
+
+
+# ---- 手元のmainをorigin/mainへ早送りする --------------------------------------------
+
+
+def _checked_out(repository, branch):
+    """branchをcheckoutしている作業ツリー（linked worktreeを含む）のパスを返す。なければNone。"""
+    listing = _user_git(repository, "worktree", "list", "--porcelain")
+    path = None
+    for line in listing.splitlines():
+        if line.startswith("worktree "):
+            path = line.removeprefix("worktree ")
+        elif line == f"branch refs/heads/{branch}":
+            return path
+    return None
+
+
+def sync_local_main(repository, *, branch="main"):
+    """origin/<branch>を取得し、手元の<branch>を早送りできるときだけ進める。
+
+    本人の作業を失わないよう、次の場合は何もしない（state=skipped）。
+    - 手元の<branch>にorigin/<branch>へ含まれないcommitがある
+    - <branch>をcheckoutしている作業ツリーに、trackedファイルの未commitの変更がある
+    - 早送りでuntrackedファイルが上書きされる（git merge --ff-onlyが拒否する）
+    <branch>がどこにもcheckoutされていなければ、作業ツリーに触れずにrefだけ進める。
+    """
+    remote_ref, local_ref = f"refs/remotes/origin/{branch}", f"refs/heads/{branch}"
+    _user_git(repository, "fetch", "--quiet", "origin", error="git fetch originに失敗しました")
+    remote = _user_git(repository, "rev-parse", "--verify", remote_ref + "^{commit}")
+    try:
+        local = _user_git(repository, "rev-parse", "--verify", "--quiet", local_ref + "^{commit}")
+    except ResearchError:
+        return {
+            "state": "skipped",
+            "detail": f"手元に{branch}ブランチがありません",
+            "remote": remote,
+        }
+    # 壁打ちのCodexが読む作業ツリーのブランチ（detached HEADなら"HEAD"）。
+    head = _user_git(repository, "rev-parse", "--abbrev-ref", "HEAD")
+    state = {"local": local, "remote": remote, "repository_head": head}
+    if local == remote:
+        return {"state": "current", **state}
+    try:
+        _user_git(repository, "merge-base", "--is-ancestor", local, remote)
+    except ResearchError:
+        return {
+            "state": "skipped",
+            "detail": f"手元の{branch}にorigin/{branch}にないcommitがあります",
+            **state,
+        }
+    worktree = _checked_out(repository, branch)
+    if worktree is None:
+        # checkoutされていないので、作業ツリーを変えずにrefだけ進める（旧値が変わっていれば失敗）。
+        _user_git(
+            repository, "update-ref", "-m", "research-os: fast-forward", local_ref, remote, local
+        )
+        return {"state": "updated", **state, "local": remote}
+    if _user_git(worktree, "status", "--porcelain", "--untracked-files=no"):
+        return {
+            "state": "skipped",
+            "detail": f"{branch}の作業ツリーに未commitの変更があります",
+            **state,
+        }
+    try:
+        _user_git(worktree, "merge", "--ff-only", "--quiet", remote_ref)
+    except ResearchError:
+        return {
+            "state": "skipped",
+            "detail": f"{branch}を早送りできませんでした（untrackedファイルと衝突する可能性があります）",
+            **state,
+        }
+    return {"state": "updated", **state, "local": remote}
 
 
 # ---- 研究リポジトリへのTaskのcommit・push ------------------------------------------

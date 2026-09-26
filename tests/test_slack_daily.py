@@ -9,6 +9,7 @@ import struct
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 from datetime import datetime
@@ -348,14 +349,17 @@ class SlackDailyTests(unittest.TestCase):
         self.daily.accept(self.message("登録", "1.2", thread="1.1"))
         self.run_inbox()
         self.assertIn("今夜の枠に登録しました", self.slack.posts[-1]["text"])
-        # originのmainにtask-002が1commitで追加され、本人の作業ツリーとHEADは変わらない。
+        # originのmainにtask-002が1commitで追加され、手元のmainもそこへ早送りされる。
+        # untrackedの本人の作業はそのまま残る。
         remote = git(self.origin, "rev-parse", "main").strip()
         self.assertEqual(git(self.origin, "rev-parse", "main~1").strip(), self.head)
         body = json.loads(git(self.origin, "show", "main:research/tasks/task-002.json"))
         self.assertEqual((body["task_id"], body["task_revision"]), ("task-002", 1))
         self.assertEqual(body["objective"], TASK["objective"])
-        self.assertEqual(git(self.repo, "rev-parse", "HEAD").strip(), self.head)
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD").strip(), remote)
+        self.assertTrue((self.repo / "research/tasks/task-002.json").exists())
         self.assertEqual((self.repo / "dirty.txt").read_text(), "未保存の作業\n")
+        self.assertIn("手元の研究リポジトリのmainも", self.slack.posts[-1]["text"])
         self.assertEqual(self.intake.remote["task_id"], "task-002")
         self.assertEqual(self.intake.remote["code_commit"], remote)
         self.assertEqual(self.intake.remote["not_before"], "2099-01-02T01:00:00.000+09:00")
@@ -426,6 +430,118 @@ class SlackDailyTests(unittest.TestCase):
         self.run_inbox()
         self.assertIn("https://g/pull/1", self.prompts[0])
         self.assertIn('"state":"OPEN"', self.prompts[0])
+
+    # ---- 手元のmainの同期 -------------------------------------------------------
+
+    def merge_on_github(self, name="merged.txt"):
+        """別のcloneからoriginのmainへpushし、GitHub上でのマージを再現する。"""
+        other = self.root / ("other-" + name)
+        if not other.exists():
+            subprocess.check_call(
+                ["git", "clone", "-q", str(self.origin), str(other)], stderr=subprocess.DEVNULL
+            )
+        git(other, "pull", "-q", "origin", "main")
+        (other / name).write_text("マージされた変更\n")
+        git(other, "add", name)
+        git(other, "commit", "-qm", "merge " + name)
+        git(other, "push", "-q", "origin", "HEAD:main")
+        return git(other, "rev-parse", "HEAD").strip()
+
+    def test_chat_sees_github_merge_and_updates_local_main(self):
+        merged = self.merge_on_github()
+        self.replies = [{"reply": "反映されています", "task": None}]
+        self.daily.accept(self.message("マージしたよ", "1.1"))
+        self.run_inbox()
+        # 壁打ちの前に手元のmainを早送りし、その状態をCodexへ渡す。
+        self.assertEqual(git(self.repo, "rev-parse", "main").strip(), merged)
+        self.assertTrue((self.repo / "merged.txt").exists())
+        self.assertIn('"state":"updated"', self.prompts[0])
+        self.assertIn(merged, self.prompts[0])
+        self.assertIn('"repository_head":"main"', self.prompts[0])
+
+    def test_merge_reports_local_main(self):
+        self.record_pull("OPEN")
+
+        def merge(repository, url):
+            self.merge_on_github()
+            self.states[url] = "MERGED"
+
+        self.daily.merge_pr = merge
+        self.daily.accept(self.message("マージ", "1.1"))
+        self.run_inbox()
+        text = self.slack.posts[-1]["text"]
+        self.assertIn("マージしました", text)
+        self.assertIn("手元の研究リポジトリのmainも", text)
+        self.assertTrue((self.repo / "merged.txt").exists())
+
+    def test_sync_moves_only_the_ref_when_main_is_not_checked_out(self):
+        git(self.repo, "switch", "-q", "-c", "feature")
+        merged = self.merge_on_github()
+        result = slack_daily.sync_local_main(self.repo)
+        self.assertEqual(result["state"], "updated")
+        self.assertEqual(result["repository_head"], "feature")
+        self.assertEqual(git(self.repo, "rev-parse", "main").strip(), merged)
+        # 作業ツリー（featureブランチ）には触れない。
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD").strip(), self.head)
+        self.assertFalse((self.repo / "merged.txt").exists())
+
+    def test_sync_updates_main_checked_out_in_linked_worktree(self):
+        git(self.repo, "switch", "-q", "-c", "feature")
+        linked = self.root / "linked"
+        git(self.repo, "worktree", "add", "-q", str(linked), "main")
+        merged = self.merge_on_github()
+        self.assertEqual(slack_daily.sync_local_main(self.repo)["state"], "updated")
+        self.assertEqual(git(linked, "rev-parse", "HEAD").strip(), merged)
+        self.assertTrue((linked / "merged.txt").exists())
+        self.assertEqual(git(linked, "status", "--porcelain"), "")
+
+    def test_sync_keeps_uncommitted_tracked_changes(self):
+        path = self.repo / "research/tasks/task-001.json"
+        path.write_text("編集中\n")
+        self.merge_on_github()
+        result = slack_daily.sync_local_main(self.repo)
+        self.assertEqual(result["state"], "skipped")
+        self.assertIn("未commitの変更", result["detail"])
+        self.assertEqual(git(self.repo, "rev-parse", "main").strip(), self.head)
+        self.assertEqual(path.read_text(), "編集中\n")
+        self.assertIn("git pull", slack_daily.local_note(result))
+
+    def test_sync_keeps_local_commits(self):
+        (self.repo / "local.txt").write_text("手元だけ\n")
+        git(self.repo, "add", "local.txt")
+        git(self.repo, "commit", "-qm", "local")
+        local = git(self.repo, "rev-parse", "HEAD").strip()
+        self.merge_on_github()
+        result = slack_daily.sync_local_main(self.repo)
+        self.assertEqual(result["state"], "skipped")
+        self.assertIn("にないcommit", result["detail"])
+        self.assertEqual(git(self.repo, "rev-parse", "main").strip(), local)
+
+    def test_sync_refuses_to_overwrite_untracked_file(self):
+        (self.repo / "merged.txt").write_text("本人のuntracked\n")
+        self.merge_on_github()
+        result = slack_daily.sync_local_main(self.repo)
+        self.assertEqual(result["state"], "skipped")
+        self.assertEqual((self.repo / "merged.txt").read_text(), "本人のuntracked\n")
+        self.assertEqual(git(self.repo, "rev-parse", "main").strip(), self.head)
+
+    def test_periodic_refresh_waits_for_interval(self):
+        self.assertEqual(self.daily.refresh_local()["state"], "current")
+        merged = self.merge_on_github()
+        # 間隔内は取得しない。
+        self.assertIsNone(self.daily.refresh_local())
+        self.assertEqual(git(self.repo, "rev-parse", "main").strip(), self.head)
+        self.daily.synced_at = time.monotonic() - slack_daily.SYNC_INTERVAL - 1
+        self.assertEqual(self.daily.refresh_local()["state"], "updated")
+        self.assertEqual(git(self.repo, "rev-parse", "main").strip(), merged)
+
+    def test_sync_failure_does_not_stop_chat(self):
+        git(self.repo, "remote", "set-url", "origin", str(self.root / "missing.git"))
+        self.replies = [{"reply": "了解", "task": None}]
+        self.daily.accept(self.message("どう？", "1.1"))
+        self.run_inbox()
+        self.assertEqual(self.slack.updates[-1]["text"], f"<@{USER}> 了解")
+        self.assertIn('"state":"failed"', self.prompts[0])
 
     def test_second_registration_same_night_revises_task(self):
         self.propose()
