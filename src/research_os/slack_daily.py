@@ -707,16 +707,6 @@ def morning_text(day, job, notion_url=None, *, pull=None, pr_error=None):
         lines.append(f"*目的*：{shorten(spec.get('objective', ''), 240)}")
         if job["status"] != "COMPLETED":
             lines.append(f"*状態*：{job['detail']}")
-        if result.get("model"):
-            model = result["model"]
-            lines.append(
-                "*モデル*："
-                + (
-                    f"{model['model']}（推論 {model['reasoning_effort']}）"
-                    if isinstance(model, dict)
-                    else "Codexの既定値"
-                )
-            )
         sections = (
             ("やったこと", brief.get("findings")),
             ("検証", result.get("tests")),

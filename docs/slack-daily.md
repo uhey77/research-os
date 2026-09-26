@@ -98,7 +98,7 @@ Research OSは利用者の`~/.codex/config.toml`を読まない（`--ignore-user
 | 夜間の実装 | `bridge.json`の`codex` | `{"model": "gpt-5.6-sol", "reasoning_effort": "medium"}` |
 | Slackの壁打ち | `slack-daily.json`の`chat_codex` | `{"model": "gpt-6-astra", "reasoning_effort": "medium"}` |
 
-夜間ジョブは起動のたびに設定を読むため即時反映。壁打ちは常駐処理の再起動（`launchctl kickstart -k gui/$(id -u)/com.research-os.slack-daily`）で反映。夜間ジョブの結果に使用モデルを記録し、朝の報告に表示する。ChatGPTアカウントで使えないモデル（例：`gpt-6-sol`）はCodexがHTTP 400で拒否する。
+夜間ジョブは起動のたびに設定を読むため即時反映。壁打ちは常駐処理の再起動（`launchctl kickstart -k gui/$(id -u)/com.research-os.slack-daily`）で反映。夜間ジョブの結果に使用モデルを記録する（朝の報告には表示しない）。ChatGPTアカウントで使えないモデル（例：`gpt-6-sol`）はCodexがHTTP 400で拒否する。
 
 ## 構成
 
