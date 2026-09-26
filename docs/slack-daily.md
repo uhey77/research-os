@@ -89,6 +89,16 @@ push後に受付APIへの登録で失敗しても、もう一度`登録`と返�
 - 応答を待つ間、スレッドにSlackの「考え中」表示（`assistant.threads.setStatus`、`chat:write`で利用可）を出し、Codexの途中経過（例：「読んでいます：implementation_status.md」）を切り替えて見せる。表示は返信の投稿で消える。途中経過は1件50文字まで（超えるとSlackが`invalid_arguments`で拒否する）。2分で消えるため60秒ごとに更新する。権限・会話の種類で使えない場合だけ、以後は「考えています…」を投稿して応答で置き換える。
 - 追加クレジット・有料APIは使わない（ChatGPT認証を強制）。
 
+### 壁打ちをClaudeで行う場合
+
+`slack-daily.json`に`chat_claude`を書くと、壁打ちはCodexではなくClaude Code（`claude -p`）で行う。消すとCodexに戻る。
+
+- Claudeのサブスクリプション（claude.aiログイン）の利用枠で動かす。APIキー・API課金は使わない。起動前に`claude auth status`でclaude.aiログインを確かめ、起動後も`apiKeySource`が`none`でなければ応答を破棄する。API資格情報・プロバイダURLの環境変数は渡さない。
+- 利用枠は本人のClaude Code・claude.aiと共有する（2026-09-27時点、Proプラン）。
+- 使えるツールは`Read`・`Grep`・`Glob`だけ（書き込み・シェル・外部通信のツールを渡さない）。`--restricted`で利用者・研究リポジトリの設定ファイル（hookなど）を読まず、読み取りは研究リポジトリと`STATE/nightly/`（昨夜の成果物）に限る。Codexと違いOSのサンドボックスではなく、Claude Codeのツール制限で守る。
+- シェルを使えないため、`git show`などGitの履歴は読めない（作業ツリーのファイルだけを読む）。
+- 出力は`--json-schema`でCodexと同じ形に固定し、同じ検査（`read_reply`）を通す。途中経過は`Read`したファイル名を「読んでいます：…」として表示する。
+
 ## Codexのモデル・推論レベル
 
 Research OSは利用者の`~/.codex/config.toml`を読まない（`--ignore-user-config`）ため、指定がなければCodex CLIの既定モデル（2026-09-24時点で`gpt-6-astra`）になる。接続設定で明示する。推論レベルは`low`・`medium`・`high`・`xhigh`・`max`・`ultra`。
@@ -97,6 +107,9 @@ Research OSは利用者の`~/.codex/config.toml`を読まない（`--ignore-user
 |---|---|---|
 | 夜間の実装 | `bridge.json`の`codex` | `{"model": "gpt-6-sol", "reasoning_effort": "medium"}` |
 | Slackの壁打ち | `slack-daily.json`の`chat_codex` | `{"model": "gpt-6-astra", "reasoning_effort": "medium"}` |
+| Slackの壁打ち（Claude） | `slack-daily.json`の`chat_claude` | `{"model": "opus", "reasoning_effort": "high"}`（書いた場合は`chat_codex`より優先） |
+
+Claudeの推論レベルは`low`・`medium`・`high`・`xhigh`・`max`。`model`は`opus`などの別名か正式名（例：`claude-opus-5-5`）。
 
 夜間ジョブは起動のたびに設定を読むため即時反映。壁打ちは常駐処理の再起動（`launchctl kickstart -k gui/$(id -u)/com.research-os.slack-daily`）で反映。夜間ジョブの結果に使用モデルを記録する（朝の報告には表示しない）。ChatGPTアカウントで使えないモデルはCodexがHTTP 400で拒否する（`gpt-6-sol`は2026-09-24時点で拒否されたが、2026-09-27に利用可能を確認）。
 
@@ -141,6 +154,8 @@ Research OSは利用者の`~/.codex/config.toml`を読まない（`--ignore-user
 }
 ```
 
+任意で`chat_codex`（壁打ちのCodexのモデル）・`chat_claude`（壁打ちをClaudeで行う）を追加できる。
+
 受付APIのトークンは`.research-os/deployment/intake-token`（0600）から読む。
 
 ### トークンの保存（本人が実行）
@@ -159,6 +174,7 @@ Bot User OAuth Token（Slackアプリの「Install App」ページ、`xoxb-`）�
   --bridge-config .research-os/deployment/bridge.json \
   --intake-token-file .research-os/deployment/intake-token \
   --codex /opt/homebrew/bin/codex \
+  --claude ~/.local/bin/claude \
   --output ~/Library/LaunchAgents/com.research-os.slack-daily.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.research-os.slack-daily.plist
 ```
@@ -192,6 +208,8 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.research-os.nightly.
 - 実Codex（読み取り専用・応答スキーマ）で研究リポジトリを読んだ応答を1回確認（約15秒）。
 - 2026-09-24に実環境で確認：launchd常駐・Socket Mode接続、朝の報告の投稿（Botを#researchへ招待後）、スレッド返信への応答、`assistant.threads.setStatus`の表示・消去、`gpt-5.6-sol`（high）と`gpt-6-astra`での起動。
 - 2026-09-27に実環境で確認：夜間の実装と同じ認証条件（ChatGPT認証の強制・利用者設定を読まない）で`gpt-6-sol`（low）が応答すること。夜間の実装を`gpt-5.6-sol`から`gpt-6-sol`（medium）へ切替。
+- 2026-09-27追加の単体テスト（`tests/test_slack_daily_claude.py`）：`chat_claude`でClaudeを選ぶこと、起動引数（`--restricted`・ツールは`Read,Grep,Glob`だけ・モデルと推論レベル・成果物ディレクトリ）、API資格情報の環境変数を渡さないこと、claude.aiログイン以外なら起動しないこと、`apiKeySource`が`none`以外の応答の破棄、応答形式の検査、途中経過の表示。
+- 2026-09-27に実環境で確認：Proプランのclaude.aiログインで、`claude -p --restricted`が`Read`・`Grep`・`Glob`だけを持ち、書き込み・シェル・外部通信ができず、許可外のディレクトリ（`~/.zshrc`など）の読み取りを拒否すること。`_claude_chat`経由でOpus（high、`claude-opus-5-5`）が研究リポジトリの`implementation_status.md`を読んで応答すること（約8秒、`apiKeySource: none`）。
 - 2026-09-25追加の単体テスト：専用cloneの変更を一時bare originの`research-os/<job_id>`へpush（`main`不変、登録commitの直後に1件、本人名義、`.gitignore`外のHTMLを含む）、既存PRの再利用、変更なしならPRなし、履歴を書き換えたcloneの拒否、朝の報告のPRリンクとHTML添付・PRの記録の再利用、`files:write`不足の案内、PR作成失敗時のローカル差分の案内、Slackの3段階アップロード、未マージPRでの登録の保留と「マージ」→「登録」・「このまま登録」、PRがないときの「マージ」、壁打ちへのPR状態の受け渡し。
 - 未確認：実際の`gh pr create`・Slackへのファイル添付（初回は次に完了した夜間ジョブの朝の報告）。
 - 未確認：Slackからの「登録」による実際の研究リポジトリへのpushと今夜の枠への登録、翌朝8時の定時投稿。

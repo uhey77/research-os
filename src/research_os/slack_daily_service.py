@@ -143,17 +143,20 @@ def build(args):
         args.bridge_config,
         bot,
         codex=args.codex,
+        claude=args.claude,
         intake_client=intake_client,
     )
     return Service(store, daily, app, status_path=store.root / "slack-daily-status.json")
 
 
-def launchd_write(store, config_path, bridge_path, intake_token_path, output, *, codex="codex"):
+def launchd_write(
+    store, config_path, bridge_path, intake_token_path, output, *, codex="codex", claude="claude"
+):
     config_path, bridge_path, intake_token_path, output = (
         Path(p).expanduser().absolute()
         for p in (config_path, bridge_path, intake_token_path, output)
     )
-    configuration(config_path)
+    config = configuration(config_path)
     cloud_bridge.configuration(bridge_path)
     token_file(intake_token_path)
     slack_api.read_token(store, "bot")
@@ -161,6 +164,10 @@ def launchd_write(store, config_path, bridge_path, intake_token_path, output, *,
     executable = shutil.which(str(codex))
     if not executable:
         raise ResearchError("信頼するCodex実行ファイルを--codexで指定してください")
+    # 壁打ちをClaudeで行う設定のときだけ、claude実行ファイルを絶対パスで渡す。
+    chat_claude = shutil.which(str(claude)) if config.get("chat_claude") else None
+    if config.get("chat_claude") and not chat_claude:
+        raise ResearchError("信頼するclaude実行ファイルを--claudeで指定してください")
     if output.exists():
         raise ResearchError("既存plistは上書きしません。別の出力先を指定してください")
     python = str(Path(sys.executable).absolute())
@@ -182,6 +189,7 @@ def launchd_write(store, config_path, bridge_path, intake_token_path, output, *,
             str(intake_token_path),
             "--codex",
             executable,
+            *(["--claude", chat_claude] if chat_claude else []),
         ],
         "WorkingDirectory": str(store.root),
         "RunAtLoad": True,
@@ -196,6 +204,7 @@ def launchd_write(store, config_path, bridge_path, intake_token_path, output, *,
                 dict.fromkeys(
                     [
                         str(Path(executable).parent),
+                        *([str(Path(chat_claude).parent)] if chat_claude else []),
                         str(Path(python).parent),
                         "/opt/homebrew/bin",
                         "/usr/local/bin",
@@ -223,6 +232,7 @@ def main(argv=None):
     parser.add_argument("--bridge-config", type=Path, required=True)
     parser.add_argument("--intake-token-file", type=Path, required=True)
     parser.add_argument("--codex", default="codex")
+    parser.add_argument("--claude", default="claude")
     args = parser.parse_args(argv)
     service = build(args)
 
