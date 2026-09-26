@@ -69,6 +69,7 @@ class Service:
     def worker(self):
         while not self.stopping.is_set():
             try:
+                self.daily.refresh_local()
                 self.daily.morning(publish_notion=lambda job_id: notion_daily(self.store, job_id))
                 for row in self.daily.pending():
                     if self.stopping.is_set():
