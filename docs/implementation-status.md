@@ -150,7 +150,7 @@ Phase 1の「実際の過去結果がNotionに表示されSlackに通知され�
 
 本人の依頼で、research-os-selftest / SYNTHETIC-SYNC-20260921を独立した検証用stateに登録し、実Notionでrev1作成、検証用本人メモとReview Status設定後にrev2の登録直後同期を実行。レポート本文・数値表・プロパティ読み戻し、本人メモと確認済み状態の保持に成功。同じrev2を再同期してDONE、Slack送信試行は1回のみ。Slackチャンネルを読み戻し、イベントIDとNotionリンクを確認。
 検証ページ: https://www.notion.so/3e2f46eb69cd81cdb701ead5194346e3
-ページ名は【接続テスト・架空データ】で識別。実研究のDCLG rev1と本番取り込み台帳は変更していない。検証台帳・記録は .research-os/live-sync-check、再現スクリプトは scripts/check_live_sync.py。全75テスト・lint・型検査成功。
+ページ名は【接続テスト・架空データ】で識別。実研究のDCLG rev1と本番取り込み台帳は変更していない。検証台帳・記録は .research-os/live-sync-check、再現スクリプトは scripts/check_live_sync.py（2026-09-27に削除。旧DBの項目を前提とし動作しなくなったため。git履歴 ac23875 を参照）。全75テスト・lint・型検査成功。
 
 ## Phase 2：固定実行仕様の準備（2026-09-21）
 
