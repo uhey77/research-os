@@ -13,21 +13,21 @@
 """
 
 import json
-import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 from datetime import datetime
 from datetime import time as clock_time
 from pathlib import Path
 
-from . import cloud_bridge, codex_runner, intake, vcs
+from . import cloud_bridge, codex_runner, intake, research_repo, studies, vcs
 from .clock import JST, now
-from .nightly_jobs import ACTIVE, NightlyJobs
+from .nightly_jobs import ACTIVE, STATUS_LABELS, NightlyJobs
+from .research_repo import TASK_FIELDS
 from .slack_api import SlackError, split_text
 from .store import atomic_write
+from .text import shorten
 from .validation import ResearchError, canonical, identifier, parse_json
 
 CONFIG_FIELDS = {
@@ -46,7 +46,6 @@ FORCE_REGISTER = re.compile(
     r"(このまま登録|マージせずに登録|マージしないで登録)(して)?(ください)?[。!！]?"
 )
 MERGE = re.compile(r"(PRを)?(マージ|マージして|マージする)(ください|お願いします)?[。!！]?")
-TASK_FIELDS = ("objective", "rationale", "acceptance_criteria")
 REPLY_SCHEMA = {
     "type": "object",
     "properties": {
@@ -68,17 +67,6 @@ REPLY_SCHEMA = {
     },
     "required": ["reply", "task"],
     "additionalProperties": False,
-}
-STATUS_LABELS = {
-    "COMPLETED": "完了",
-    "FAILED": "失敗",
-    "HELD": "保留（認証・利用枠など）",
-    "CANCELLED": "取消",
-    "UNKNOWN": "要確認",
-    "PENDING": "実行待ち",
-    "CLAIMED": "取得済み",
-    "RUNNING": "実行中",
-    "REPORT_PENDING": "報告待ち",
 }
 CHAT_TIMEOUT = 15 * 60
 # Slackの「考え中」表示は2分で消えるため、それより短い間隔で更新する。
@@ -149,10 +137,10 @@ class Daily:
         self.codex = codex
         self.intake_client = intake_client
         self.chat = chat or self._codex_chat
-        self.push = push or push_task
-        self.open_pr = open_pr or open_pull_request
-        self.pr_state = pr_state or pull_request_state
-        self.merge_pr = merge_pr or merge_pull_request
+        self.push = push or research_repo.push_task
+        self.open_pr = open_pr or research_repo.open_pull_request
+        self.pr_state = pr_state or research_repo.pull_request_state
+        self.merge_pr = merge_pr or research_repo.merge_pull_request
         self.clock = clock or (lambda: datetime.now(JST))
         self.status_supported = True
         self.synced_at: float | None = None
@@ -378,8 +366,7 @@ class Daily:
             "- Task案を出したら、replyでは要点だけ述べてください（全文は別途表示されます）。\n"
             "\n## 研究\n"
             f"project_id: {project}\nリポジトリ: {repository}\n"
-            "主な資料: implementation_status.md, resarch_plan.md, research/tasks/README.md, "
-            "research/tasks/*.json, experiments/logbook/\n"
+            f"主な資料: {', '.join(studies.daily_references(project))}\n"
             "\n## 昨夜の夜間ジョブ（成果物ディレクトリに final.json・changes.patch があります）\n"
             "pull_requestがあれば、昨夜の変更はそのPR（html_reportは実装レポート）にあります。"
             "stateがOPENのままだと、今夜の実装は昨夜の変更を含まないmainから始まります。"
@@ -409,7 +396,7 @@ class Daily:
             return None
         self.synced_at = time.monotonic()
         try:
-            result = sync_local_main(self.repository())
+            result = research_repo.sync_local_main(self.repository())
         except ResearchError as exc:
             result = {"state": "failed", "detail": str(exc)}
         if result["state"] in {"skipped", "failed"}:
@@ -773,11 +760,6 @@ def morning_text(day, job, notion_url=None, *, pull=None, pr_error=None):
     return "\n".join(lines)
 
 
-def shorten(text, limit):
-    text = " ".join(str(text).split())
-    return text if len(text) <= limit else text[: limit - 1] + "…"
-
-
 def changed_files(directory):
     if not directory:
         return []
@@ -884,290 +866,3 @@ def local_note(result):
     return (
         f"⚠️ 手元のmainは更新していません（{result['detail']}）。必要なら `git pull` してください。"
     )
-
-
-# ---- 手元のmainをorigin/mainへ早送りする --------------------------------------------
-
-
-def _checked_out(repository, branch):
-    """branchをcheckoutしている作業ツリー（linked worktreeを含む）のパスを返す。なければNone。"""
-    listing = _user_git(repository, "worktree", "list", "--porcelain")
-    path = None
-    for line in listing.splitlines():
-        if line.startswith("worktree "):
-            path = line.removeprefix("worktree ")
-        elif line == f"branch refs/heads/{branch}":
-            return path
-    return None
-
-
-def sync_local_main(repository, *, branch="main"):
-    """origin/<branch>を取得し、手元の<branch>を早送りできるときだけ進める。
-
-    本人の作業を失わないよう、次の場合は何もしない（state=skipped）。
-    - 手元の<branch>にorigin/<branch>へ含まれないcommitがある
-    - <branch>をcheckoutしている作業ツリーに、trackedファイルの未commitの変更がある
-    - 早送りでuntrackedファイルが上書きされる（git merge --ff-onlyが拒否する）
-    <branch>がどこにもcheckoutされていなければ、作業ツリーに触れずにrefだけ進める。
-    """
-    remote_ref, local_ref = f"refs/remotes/origin/{branch}", f"refs/heads/{branch}"
-    _user_git(repository, "fetch", "--quiet", "origin", error="git fetch originに失敗しました")
-    remote = _user_git(repository, "rev-parse", "--verify", remote_ref + "^{commit}")
-    try:
-        local = _user_git(repository, "rev-parse", "--verify", "--quiet", local_ref + "^{commit}")
-    except ResearchError:
-        return {
-            "state": "skipped",
-            "detail": f"手元に{branch}ブランチがありません",
-            "remote": remote,
-        }
-    # 壁打ちのCodexが読む作業ツリーのブランチ（detached HEADなら"HEAD"）。
-    head = _user_git(repository, "rev-parse", "--abbrev-ref", "HEAD")
-    state = {"local": local, "remote": remote, "repository_head": head}
-    if local == remote:
-        return {"state": "current", **state}
-    try:
-        _user_git(repository, "merge-base", "--is-ancestor", local, remote)
-    except ResearchError:
-        return {
-            "state": "skipped",
-            "detail": f"手元の{branch}にorigin/{branch}にないcommitがあります",
-            **state,
-        }
-    worktree = _checked_out(repository, branch)
-    if worktree is None:
-        # checkoutされていないので、作業ツリーを変えずにrefだけ進める（旧値が変わっていれば失敗）。
-        _user_git(
-            repository, "update-ref", "-m", "research-os: fast-forward", local_ref, remote, local
-        )
-        return {"state": "updated", **state, "local": remote}
-    if _user_git(worktree, "status", "--porcelain", "--untracked-files=no"):
-        return {
-            "state": "skipped",
-            "detail": f"{branch}の作業ツリーに未commitの変更があります",
-            **state,
-        }
-    try:
-        _user_git(worktree, "merge", "--ff-only", "--quiet", remote_ref)
-    except ResearchError:
-        return {
-            "state": "skipped",
-            "detail": f"{branch}を早送りできませんでした（untrackedファイルと衝突する可能性があります）",
-            **state,
-        }
-    return {"state": "updated", **state, "local": remote}
-
-
-# ---- 研究リポジトリへのTaskのcommit・push ------------------------------------------
-
-
-def _user_git(repository, *args, env=None, data=None, timeout=60, error="Git操作に失敗しました"):
-    """本人の環境（SSH鍵・署名設定など）で実行する。hookは無効にする。"""
-    command = ["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(repository), *args]
-    try:
-        result = subprocess.run(
-            command,
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})},
-            input=data,
-            capture_output=True,
-            timeout=timeout,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ResearchError(error) from exc
-    if result.returncode:
-        raise ResearchError(error)
-    return result.stdout.decode().strip()
-
-
-def next_task_id(repository, base):
-    listing = _user_git(repository, "ls-tree", "--name-only", base, "research/tasks/")
-    numbers = [
-        int(m.group(1))
-        for name in listing.splitlines()
-        if (m := re.fullmatch(r"research/tasks/task-(\d{3,})\.json", name))
-    ]
-    return f"task-{max(numbers, default=0) + 1:03d}"
-
-
-def push_task(repository, project_id, task_id, revision, body, *, branch="main"):
-    """作業ツリー・HEADに触れずにorigin/mainの先頭へTaskを1件commitしてpushする。"""
-    _user_git(repository, "fetch", "--quiet", "origin", error="git fetch originに失敗しました")
-    base = _user_git(
-        repository, "rev-parse", "--verify", f"refs/remotes/origin/{branch}^{{commit}}"
-    )
-    task_id = task_id or next_task_id(repository, base)
-    identifier(task_id, "task_id")
-    content = {
-        "schema_version": 1,
-        "project_id": project_id,
-        "task_id": task_id,
-        "task_revision": revision,
-        **{k: body[k] for k in TASK_FIELDS},
-    }
-    data = (json.dumps(content, ensure_ascii=False, indent=2) + "\n").encode()
-    blob = _user_git(repository, "hash-object", "-w", "--stdin", data=data)
-    path = f"research/tasks/{task_id}.json"
-    with tempfile.TemporaryDirectory() as temporary:
-        index = {"GIT_INDEX_FILE": str(Path(temporary) / "index")}
-        _user_git(repository, "read-tree", base, env=index)
-        _user_git(
-            repository, "update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", env=index
-        )
-        tree = _user_git(repository, "write-tree", env=index)
-    verb = "追加" if revision == 1 else f"rev {revision}に訂正"
-    commit = _user_git(
-        repository,
-        "commit-tree",
-        tree,
-        "-p",
-        base,
-        "-m",
-        f"task: {task_id}を{verb}（Slack Daily）",
-    )
-    _user_git(
-        repository,
-        "push",
-        "--quiet",
-        "origin",
-        f"{commit}:refs/heads/{branch}",
-        error="研究リポジトリへのpushに失敗しました（mainが先に進んだ可能性があります）",
-    )
-    _user_git(repository, "fetch", "--quiet", "origin", error="push後のfetchに失敗しました")
-    return task_id, commit
-
-
-# ---- 夜間用ブランチをpushしてPRを作る ---------------------------------------------
-
-
-def pr_body(job, html_path):
-    spec, result = job["spec"], job["result"]
-    brief = result.get("brief") or {}
-    lines = [
-        f"Research OSの夜間ジョブ `{job['job_id']}` でCodexが実装した変更です。"
-        "内容を確認してからマージしてください。",
-        "",
-        f"- Task：`{spec['task_id']}` rev {spec['task_revision']}"
-        f"（`research/tasks/{spec['task_id']}.json`）",
-        f"- 状態：{STATUS_LABELS.get(job['status'], job['status'])}",
-        f"- 起点commit：{spec['code_commit']}",
-    ]
-    if html_path:
-        lines.append(f"- 実装レポート：`{html_path}`")
-    lines += ["", "## 目的", "", shorten(spec.get("objective", ""), 2000)]
-    sections = (
-        ("やったこと", brief.get("findings")),
-        ("検証", result.get("tests")),
-        ("未完了・注意点", brief.get("limitations")),
-        ("次の候補", brief.get("next_actions")),
-    )
-    for title, items in sections:
-        if items:
-            lines += ["", f"## {title}", ""]
-            lines += [f"- {shorten(item, 1500)}" for item in items[:10]]
-    return "\n".join(lines) + "\n"
-
-
-def open_pull_request(repository, job, *, base="main", gh="gh"):
-    """夜間ジョブが研究リポジトリにcommitした夜間用ブランチをpushしてPRを作る。
-
-    変更がなければNoneを返す。push・PR作成は本人の環境（認証情報）で行う。
-    """
-    spec = job["spec"]
-    branch = job["result"].get("branch")
-    if not branch:
-        return None
-    if branch != codex_runner.branch_name(job["job_id"]):
-        raise ResearchError("夜間用ブランチの名前がジョブと一致しません")
-    try:
-        head = _user_git(repository, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
-    except ResearchError:
-        # 変更がなかった夜はランナーがブランチを消している。
-        return None
-    if head == spec["code_commit"]:
-        return None
-    html = codex_runner.saved_report(job["result"].get("directory"))
-    # Codexが履歴を書き換えていないこと（登録したTaskのcommitから続いていること）を確かめる。
-    _user_git(
-        repository,
-        "merge-base",
-        "--is-ancestor",
-        spec["code_commit"],
-        head,
-        error="夜間の変更が登録したTaskのcommitから続いていません",
-    )
-    _user_git(
-        repository,
-        "push",
-        "--quiet",
-        "origin",
-        f"{head}:refs/heads/{branch}",
-        error=f"{branch}へのpushに失敗しました",
-    )
-    relative = codex_runner.report_path(job["job_id"]) if html else None
-    url = _gh(repository, gh, "pr", "view", branch, "--json", "url", "--jq", ".url", check=False)
-    if not url:
-        url = _gh(
-            repository,
-            gh,
-            "pr",
-            "create",
-            "--base",
-            base,
-            "--head",
-            branch,
-            "--title",
-            shorten(
-                f"[Research OS] {spec['task_id']} rev {spec['task_revision']}: "
-                + spec.get("objective", ""),
-                120,
-            ),
-            "--body-file",
-            "-",
-            data=pr_body(job, relative).encode(),
-        ).splitlines()[-1]
-    if not re.fullmatch(r"https://\S+/pull/\d+", url):
-        raise ResearchError("PRのURLを確認できません")
-    return {"branch": branch, "commit": head, "url": url, "html": str(html) if html else None}
-
-
-def pull_request_state(repository, url, *, gh="gh"):
-    """PRの状態（OPEN・MERGED・CLOSED）を返す。確認できなければNone。"""
-    state = _gh(repository, gh, "pr", "view", url, "--json", "state", "--jq", ".state", check=False)
-    return state if state in {"OPEN", "MERGED", "CLOSED"} else None
-
-
-def merge_pull_request(repository, url, *, gh="gh"):
-    """本人の「マージ」の返信でだけ呼ぶ。ブランチ保護・競合で失敗したらそのまま伝える。"""
-    _gh(
-        repository,
-        gh,
-        "pr",
-        "merge",
-        url,
-        "--merge",
-        error="PRをマージできませんでした（競合・ブランチ保護・必須チェックをGitHubで確認してください）",
-    )
-
-
-def _gh(repository, executable, *args, data=None, check=True, error=None):
-    """GitHub CLIを本人の環境で実行する。check=Falseなら失敗時に空文字を返す。"""
-    try:
-        result = subprocess.run(
-            [str(executable), *args],
-            cwd=repository,
-            env={**os.environ, "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"},
-            input=data,
-            capture_output=True,
-            timeout=120,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        if not check:
-            return ""
-        raise ResearchError("GitHub CLI（gh）を実行できませんでした") from exc
-    if result.returncode:
-        if not check:
-            return ""
-        raise ResearchError(error or "PRの作成に失敗しました（ghの認証・権限を確認してください）")
-    return result.stdout.decode().strip()

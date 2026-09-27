@@ -55,13 +55,17 @@ Workerのテストはリポジトリ直下の `.venv` のPythonを使うため�
 project IDはCloudflareの受付API（`ALLOWED_PROJECTS`）・Macの接続設定（`projects`）・Git内Taskと共通です。
 現在は `studies/multilingual_embedding_geometry/`（project ID `multilingual-embedding-geometry`）があります。
 
-- `PROJECT_ID`・`TITLE`：CLIの `researchctl study <PROJECT_ID> ...` とヘルプに使います。
-- `KINDS`：`summary.kind` の値と記録種別（`kinds.RecordKind` の派生）の対応。レポート本文・研究の現在地・Notion項目・同期対象かどうかを定義します。
-- `COMMANDS`：`studies.base.StudyCommand` の並び。`researchctl study <PROJECT_ID> <コマンド>` で呼び出します。`imports_result=True` の場合、保存・登録直後の同期・終了コードは `import-results` と同じ処理を使います。
-- `studies/__init__.py` の `STUDIES` に追加します。
+研究ごとに `STUDY = studies.base.Study(...)` を1つ定義し、`studies/__init__.py` の `_STUDIES` に加えます。
+
+- `project_id`・`title`：CLIの `researchctl study <project_id> ...` とヘルプに使います。
+- `kinds`：`summary.kind` の値と記録種別（`kinds.RecordKind` の派生）の対応。レポート本文・研究の現在地・Notion項目・同期対象かどうかを定義します。project ID・記録種別の重複は読み込み時に拒否します。
+- `commands`：`studies.base.StudyCommand` の並び。`researchctl study <project_id> <コマンド>` で呼び出します。`imports_result=True` の場合、保存・登録直後の同期・終了コードは `import-results` と同じ処理を使います。
+- `daily_references`：Slack Dailyの壁打ちでCodexに最初に示す、研究リポジトリ内の資料（相対パス・glob）。省略時は `AGENTS.md`・`README.md`・`research/tasks/` です。
+
+研究の進め方・レポートの流儀など、研究固有の指示は研究リポジトリの `AGENTS.md` に置きます。夜間のCodexはそれに従います。
 
 正規化した取り込み形式（`import-results`）で表せる結果は、研究固有のコードを追加せずに取り込めます。
-テーブル定義は `schema.py`、Git操作は `vcs.git`、外部HTTPのリダイレクト禁止は `net.opener` に集約しています。
+テーブル定義は `schema.py`、Git操作は `vcs.git`（本人の認証情報を使う操作は `vcs.user_git`）、研究リポジトリへのTaskのpush・PR作成は `research_repo`、認証情報ファイルの読み込みは `credentials.read_secret`、LaunchAgentの生成は `launchd`、外部HTTPのリダイレクト禁止は `net.opener` に集約しています。
 
 ## 合成データでの確認
 

@@ -122,10 +122,10 @@ def _add_records(commands):
 def _add_studies(commands):
     study = commands.add_parser("study", help="研究固有の結果の探索・取り込み")
     projects = study.add_subparsers(dest="project_id", required=True, metavar="PROJECT_ID")
-    for project_id, module in studies.STUDIES.items():
-        project = projects.add_parser(project_id, help=module.TITLE)
+    for project_id, definition in studies.STUDIES.items():
+        project = projects.add_parser(project_id, help=definition.title)
         actions = project.add_subparsers(dest="study_action", required=True)
-        for command in module.COMMANDS:
+        for command in definition.commands:
             action = actions.add_parser(command.name, help=command.help)
             command.add_arguments(action)
             if command.imports_result:

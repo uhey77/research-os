@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
 
-from . import net
+from . import credentials, net
 from .notion_export import export_notion, notion_report_text
 from .outbox import Outbox
 from .store import atomic_write
@@ -105,16 +105,17 @@ class Client:
 
 
 def secret_path(store):
-    return store.root / "secrets" / "notion.token"
+    return credentials.secret_path(store, "notion.token")
 
 
 def client_for(store):
-    path = secret_path(store)
-    if not path.exists():
-        raise ResearchError("Notion認証が未設定です。notion configureを実行してください")
-    if path.stat().st_mode & 0o077:
-        raise ResearchError("Notion認証ファイルには0600の権限が必要です")
-    return Client(path.read_text().strip())
+    return Client(
+        credentials.read_secret(
+            secret_path(store),
+            label="Notion認証ファイル",
+            missing="Notion認証が未設定です。notion configureを実行してください",
+        )
+    )
 
 
 def configure(store, data_source_id, token=None):

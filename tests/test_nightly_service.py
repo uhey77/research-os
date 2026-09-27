@@ -216,7 +216,7 @@ class ServiceTests(unittest.TestCase):
         token.chmod(0o600)
         link = self.fixture.root / "token-link"
         link.symlink_to(token)
-        with self.assertRaises(OSError):
+        with self.assertRaises(ResearchError):
             nightly_service.token_file(link)
         self.assertTrue(nightly_service.token_file(token))
 

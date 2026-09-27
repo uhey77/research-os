@@ -7,7 +7,7 @@ import re
 import urllib.error
 import urllib.request
 
-from . import net
+from . import credentials, net
 from .outbox import Outbox
 from .store import atomic_write
 from .validation import ResearchError, canonical, digest
@@ -16,7 +16,7 @@ from .validation import ResearchError, canonical, digest
 def _secret_path(store, destination):
     if not re.fullmatch(r"slack:[A-Za-z0-9_-]{1,64}", destination):
         raise ResearchError("Slackの送信先名が不正です")
-    return store.root / "secrets" / (destination.replace(":", "-") + ".webhook")
+    return credentials.secret_path(store, destination.replace(":", "-") + ".webhook")
 
 
 def _validate(url, team_id):
@@ -96,11 +96,11 @@ def message(event):
 
 
 def send_one(store, destination, *, event_id=None, notion_url=None):
-    path = _secret_path(store, destination)
-    if not path.exists():
-        raise ResearchError("Webhook未設定です。slack configureを実行してください")
-    if path.stat().st_mode & 0o077:
-        raise ResearchError("Webhookファイルは所有者のみ読み書き可能にしてください（0600）")
+    url = credentials.read_secret(
+        _secret_path(store, destination),
+        label="Webhookファイル",
+        missing="Webhook未設定です。slack configureを実行してください",
+    )
     with store.connection() as db:
         row = db.execute(
             "SELECT config_json FROM destination_bindings WHERE destination=?", (destination,)
@@ -108,7 +108,6 @@ def send_one(store, destination, *, event_id=None, notion_url=None):
     if not row:
         raise ResearchError("送信先の登録がありません")
     config = json.loads(row[0])
-    url = path.read_text().strip()
     _validate(url, config["team_id"])
     ledger = Outbox(store)
     event = ledger.claim(destination, event_id=event_id)

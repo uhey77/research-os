@@ -16,7 +16,15 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from research_os import cloud_bridge, codex_runner, slack_api, slack_daily, websocket
+from research_os import (
+    cloud_bridge,
+    codex_runner,
+    research_repo,
+    slack_api,
+    slack_daily,
+    studies,
+    websocket,
+)
 from research_os.clock import JST
 from research_os.nightly_jobs import NightlyJobs
 from research_os.slack_api import SlackError, split_text
@@ -183,6 +191,12 @@ class SlackDailyTests(unittest.TestCase):
     def run_inbox(self):
         for row in self.daily.pending():
             self.daily.process(row)
+
+    def test_prompt_lists_the_study_references(self):
+        # 研究固有の定義がないprojectは既定の資料を示す。
+        prompt = self.daily.prompt("1.1")
+        self.assertIn("主な資料: " + ", ".join(studies.DEFAULT_DAILY_REFERENCES), prompt)
+        self.assertNotIn("resarch_plan.md", prompt)
 
     # ---- 受信 ---------------------------------------------------------------
 
@@ -486,7 +500,7 @@ class SlackDailyTests(unittest.TestCase):
     def test_sync_moves_only_the_ref_when_main_is_not_checked_out(self):
         git(self.repo, "switch", "-q", "-c", "feature")
         merged = self.merge_on_github()
-        result = slack_daily.sync_local_main(self.repo)
+        result = research_repo.sync_local_main(self.repo)
         self.assertEqual(result["state"], "updated")
         self.assertEqual(result["repository_head"], "feature")
         self.assertEqual(git(self.repo, "rev-parse", "main").strip(), merged)
@@ -499,7 +513,7 @@ class SlackDailyTests(unittest.TestCase):
         linked = self.root / "linked"
         git(self.repo, "worktree", "add", "-q", str(linked), "main")
         merged = self.merge_on_github()
-        self.assertEqual(slack_daily.sync_local_main(self.repo)["state"], "updated")
+        self.assertEqual(research_repo.sync_local_main(self.repo)["state"], "updated")
         self.assertEqual(git(linked, "rev-parse", "HEAD").strip(), merged)
         self.assertTrue((linked / "merged.txt").exists())
         self.assertEqual(git(linked, "status", "--porcelain"), "")
@@ -508,7 +522,7 @@ class SlackDailyTests(unittest.TestCase):
         path = self.repo / "research/tasks/task-001.json"
         path.write_text("編集中\n")
         self.merge_on_github()
-        result = slack_daily.sync_local_main(self.repo)
+        result = research_repo.sync_local_main(self.repo)
         self.assertEqual(result["state"], "skipped")
         self.assertIn("未commitの変更", result["detail"])
         self.assertEqual(git(self.repo, "rev-parse", "main").strip(), self.head)
@@ -521,7 +535,7 @@ class SlackDailyTests(unittest.TestCase):
         git(self.repo, "commit", "-qm", "local")
         local = git(self.repo, "rev-parse", "HEAD").strip()
         self.merge_on_github()
-        result = slack_daily.sync_local_main(self.repo)
+        result = research_repo.sync_local_main(self.repo)
         self.assertEqual(result["state"], "skipped")
         self.assertIn("にないcommit", result["detail"])
         self.assertEqual(git(self.repo, "rev-parse", "main").strip(), local)
@@ -529,7 +543,7 @@ class SlackDailyTests(unittest.TestCase):
     def test_sync_refuses_to_overwrite_untracked_file(self):
         (self.repo / "merged.txt").write_text("本人のuntracked\n")
         self.merge_on_github()
-        result = slack_daily.sync_local_main(self.repo)
+        result = research_repo.sync_local_main(self.repo)
         self.assertEqual(result["state"], "skipped")
         self.assertEqual((self.repo / "merged.txt").read_text(), "本人のuntracked\n")
         self.assertEqual(git(self.repo, "rev-parse", "main").strip(), self.head)
@@ -714,7 +728,7 @@ class SlackDailyTests(unittest.TestCase):
         self.add_job("COMPLETED", directory=str(directory), branch=branch)
         job = NightlyJobs(self.store).get("synthetic-20990101")
         gh, log = self.fake_gh()
-        pull = slack_daily.open_pull_request(self.repo, job, gh=gh)
+        pull = research_repo.open_pull_request(self.repo, job, gh=gh)
         self.assertEqual(pull["branch"], "research-os/synthetic-20990101")
         self.assertEqual(pull["url"], "https://github.com/example/research/pull/7")
         self.assertEqual(pull["html"], str(directory / codex_runner.REPORT_COPY))
@@ -731,7 +745,7 @@ class SlackDailyTests(unittest.TestCase):
             self.assertIn(fragment, body)
         # 作り直しても同じブランチ・既存PRを使う。
         gh, log = self.fake_gh(existing="https://github.com/example/research/pull/7")
-        again = slack_daily.open_pull_request(self.repo, job, gh=gh)
+        again = research_repo.open_pull_request(self.repo, job, gh=gh)
         self.assertEqual(again["commit"], pull["commit"])
         self.assertNotIn("pr create", log.read_text())
 
@@ -742,9 +756,9 @@ class SlackDailyTests(unittest.TestCase):
         self.add_job("COMPLETED", directory=str(directory), branch="research-os/synthetic-20990101")
         job = NightlyJobs(self.store).get("synthetic-20990101")
         gh, log = self.fake_gh()
-        self.assertIsNone(slack_daily.open_pull_request(self.repo, job, gh=gh))
+        self.assertIsNone(research_repo.open_pull_request(self.repo, job, gh=gh))
         git(self.repo, "branch", "research-os/synthetic-20990101", self.head)
-        self.assertIsNone(slack_daily.open_pull_request(self.repo, job, gh=gh))
+        self.assertIsNone(research_repo.open_pull_request(self.repo, job, gh=gh))
         self.assertFalse(log.exists())
 
     def test_branch_not_matching_job_is_not_pushed(self):
@@ -753,7 +767,7 @@ class SlackDailyTests(unittest.TestCase):
         job = NightlyJobs(self.store).get("synthetic-20990101")
         gh, _ = self.fake_gh()
         with self.assertRaises(ResearchError):
-            slack_daily.open_pull_request(self.repo, job, gh=gh)
+            research_repo.open_pull_request(self.repo, job, gh=gh)
 
     def test_rewritten_history_is_not_pushed(self):
         branch = codex_runner.branch_name("synthetic-20990101")
@@ -766,7 +780,7 @@ class SlackDailyTests(unittest.TestCase):
         job = NightlyJobs(self.store).get("synthetic-20990101")
         gh, _ = self.fake_gh()
         with self.assertRaises(ResearchError):
-            slack_daily.open_pull_request(self.repo, job, gh=gh)
+            research_repo.open_pull_request(self.repo, job, gh=gh)
         self.assertNotIn("research-os/", git(self.origin, "branch", "--list"))
 
     def test_morning_links_pull_request_and_attaches_report(self):
