@@ -21,7 +21,7 @@ Docker内での実行、日次の時間予算、重複抑止、数値検査、Ma
 
 ## 起動
 
-Python 3.14系に固定しています（`.python-version` と `requires-python`）。処理本体は標準ライブラリのみで動きます。
+Python 3.14系に固定しています（`.python-version` と `requires-python`）。実行時の依存はPydanticだけです（設定ファイルのparse。バージョンはpyproject.tomlとuv.lockで固定）。
 
 ```bash
 uv sync --locked
@@ -65,7 +65,7 @@ project IDはCloudflareの受付API（`ALLOWED_PROJECTS`）・Macの接続設定
 研究の進め方・レポートの流儀など、研究固有の指示は研究リポジトリの `AGENTS.md` に置きます。夜間のCodexはそれに従います。
 
 正規化した取り込み形式（`import-results`）で表せる結果は、研究固有のコードを追加せずに取り込めます。
-テーブル定義は `schema.py`、Git操作は `vcs.git`（本人の認証情報を使う操作は `vcs.user_git`）、研究リポジトリへのTaskのpush・PR作成は `research_repo`、認証情報ファイルの読み込みは `credentials.read_secret`、LaunchAgentの生成は `launchd`、外部HTTPのリダイレクト禁止は `net.opener` に集約しています。
+テーブル定義は `schema.py`、Git操作は `vcs.git`（本人の認証情報を使う操作は `vcs.user_git`）、設定ファイルの型とparseは `settings`（Pydantic。strict・不変・未知項目の拒否・エラーに入力値を出さない）、研究リポジトリへのTaskのpush・PR作成は `research_repo`、認証情報ファイルの読み込みは `credentials.read_secret`、LaunchAgentの生成は `launchd`、外部HTTPのリダイレクト禁止は `net.opener` に集約しています。
 
 ## 合成データでの確認
 

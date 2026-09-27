@@ -14,12 +14,14 @@ import unittest
 import urllib.parse
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from research_os import (
     cloud_bridge,
     codex_runner,
     research_repo,
+    settings,
     slack_api,
     slack_daily,
     studies,
@@ -170,7 +172,7 @@ class SlackDailyTests(unittest.TestCase):
         self.prompts = []
         self.daily = slack_daily.Daily(
             self.store,
-            self.config,
+            settings.DailySettings.model_validate(self.config),
             self.bridge,
             self.slack,
             intake_client=self.intake,
@@ -846,7 +848,7 @@ class SlackDailyTests(unittest.TestCase):
     def test_configuration_rejects_unknown_fields(self):
         path = self.root / "slack-daily.json"
         path.write_text(json.dumps(self.config))
-        self.assertEqual(slack_daily.configuration(path)["user_id"], USER)
+        self.assertEqual(slack_daily.configuration(path).user_id, USER)
         path.write_text(json.dumps({**self.config, "extra": 1}))
         with self.assertRaises(ResearchError):
             slack_daily.configuration(path)
@@ -854,7 +856,9 @@ class SlackDailyTests(unittest.TestCase):
     # ---- 複数の研究（チャンネルごとの振り分け） --------------------------------
 
     def second_study(self):
-        config = {**self.config, "channel_id": "C0SECOND", "project_id": "second"}
+        config = settings.DailySettings.model_validate(
+            {**self.config, "channel_id": "C0SECOND", "project_id": "second"}
+        )
         return slack_daily.Daily(
             self.store, config, self.bridge, self.slack, chat=self.chat, clock=lambda: self.now
         )
@@ -862,17 +866,18 @@ class SlackDailyTests(unittest.TestCase):
     def test_configuration_accepts_studies_and_legacy_form(self):
         path = self.root / "slack-daily.json"
         shared = {"team_id": "T0TEST", "user_id": USER}
-        first = {k: self.config[k] for k in slack_daily.STUDY_FIELDS}
+        first = {k: self.config[k] for k in settings.StudyChannel.model_fields}
         second = {**first, "channel_id": "C0SECOND", "project_id": "second"}
         path.write_text(json.dumps({**shared, "studies": [first, second]}))
         config = slack_daily.configuration(path)
-        self.assertEqual(
-            [c["project_id"] for c in slack_daily.study_configs(config)], ["synthetic", "second"]
-        )
-        self.assertEqual(slack_daily.study_configs(config)[1]["user_id"], USER)
+        self.assertEqual([c.project_id for c in config.dailies()], ["synthetic", "second"])
+        self.assertEqual(config.dailies()[1].user_id, USER)
         # 旧形式（1研究）は studies 1件として読む。
         path.write_text(json.dumps(self.config))
-        self.assertEqual(slack_daily.configuration(path)["studies"], [first])
+        self.assertEqual(
+            slack_daily.configuration(path).studies,
+            [settings.StudyChannel.model_validate(first)],
+        )
         for invalid in (
             [],
             [first, {**second, "channel_id": CHANNEL}],
@@ -943,11 +948,13 @@ class SlackDailyTests(unittest.TestCase):
                 "INSERT INTO slack_morning_reports VALUES ('', '2099-01-01', '1.0', NULL, '')"
             )
             db.commit()
-        config = {
-            "team_id": "T0TEST",
-            "user_id": USER,
-            "studies": [{k: self.config[k] for k in slack_daily.STUDY_FIELDS}],
-        }
+        config = settings.SlackDailyConfig.model_validate(
+            {
+                "team_id": "T0TEST",
+                "user_id": USER,
+                "studies": [{k: self.config[k] for k in settings.StudyChannel.model_fields}],
+            }
+        )
         slack_daily.adopt_legacy(self.store, config)
         self.assertEqual([r["text"] for r in self.daily.pending()], ["旧"])
         self.assertIsNone(self.daily.morning())
@@ -1021,7 +1028,7 @@ class SocketModeTests(unittest.TestCase):
         accepted = []
 
         class Daily:
-            config = {"channel_id": CHANNEL}
+            config = SimpleNamespace(channel_id=CHANNEL)
 
             def accept(self, event):
                 accepted.append(event)
@@ -1098,7 +1105,8 @@ class ModelSettingsTests(unittest.TestCase):
             path.write_text(
                 json.dumps({**base, "codex": {"model": "gpt-5.6-sol", "reasoning_effort": "xhigh"}})
             )
-            self.assertEqual(cloud_bridge.configuration(path)["codex"]["reasoning_effort"], "xhigh")
+            codex = cloud_bridge.configuration(path).codex
+            self.assertEqual(codex and codex.reasoning_effort, "xhigh")
             path.write_text(json.dumps({**base, "codex": {"model": "gpt-5.6-sol"}}))
             with self.assertRaises(ResearchError):
                 cloud_bridge.configuration(path)

@@ -21,19 +21,15 @@ from datetime import datetime
 from datetime import time as clock_time
 from pathlib import Path
 
-from . import cloud_bridge, codex_runner, intake, research_repo, studies, vcs
+from . import cloud_bridge, codex_runner, intake, research_repo, settings, studies, vcs
 from .clock import JST, now
 from .nightly_jobs import ACTIVE, STATUS_LABELS, NightlyJobs
 from .research_repo import TASK_FIELDS
 from .slack_api import SlackError, split_text
 from .store import atomic_write
 from .text import shorten
-from .validation import ResearchError, canonical, identifier, parse_json
+from .validation import ResearchError, canonical, parse_json
 
-# 全研究で共通の項目と、研究（チャンネル）ごとの項目。
-CONFIG_FIELDS = {"team_id", "user_id", "studies"}
-STUDY_FIELDS = {"channel_id", "project_id", "morning_time", "night_start", "night_deadline"}
-MAX_STUDIES = 16
 REGISTER = re.compile(r"(登録|登録して|登録する|これで登録|登録お願いします)(ください)?[。!！]?")
 CANCEL = re.compile(r"(取消|取り消し|取り消して|今夜は取消)(ください)?[。!！]?")
 # 昨夜のPRが未マージでも、昨夜の変更を含めずに今夜のTaskを登録する。
@@ -83,68 +79,20 @@ MORNING_GIVE_UP = clock_time(12, 0)
 SYNC_INTERVAL = 10 * 60
 
 
-def configuration(path):
-    """Slack Dailyの設定を読み、`studies`（研究ごとの設定）の形にそろえて返す。
-
-    1研究だけの旧形式（channel_id・project_id等を直下に書く）もそのまま読める。
-    """
-    value = parse_json(Path(path).read_bytes())
-    if not isinstance(value, dict):
-        raise ResearchError("Slack Daily設定の項目が不正です")
-    if "studies" not in value and STUDY_FIELDS <= set(value):
-        value = {
-            **{k: v for k, v in value.items() if k not in STUDY_FIELDS},
-            "studies": [{k: value[k] for k in STUDY_FIELDS}],
-        }
-    if set(value) - {"chat_codex"} != CONFIG_FIELDS:
-        raise ResearchError("Slack Daily設定の項目が不正です")
-    # 任意：壁打ちに使うCodexのモデル・推論レベル。
-    codex_runner.model_settings(value.get("chat_codex"))
-    if not _slack_id(r"T[A-Z0-9]+", value["team_id"]):
-        raise ResearchError("SlackのワークスペースIDが不正です")
-    if not _slack_id(r"[UW][A-Z0-9]+", value["user_id"]):
-        raise ResearchError("SlackのユーザーIDが不正です")
-    studies = value["studies"]
-    if not isinstance(studies, list) or not 1 <= len(studies) <= MAX_STUDIES:
-        raise ResearchError(f"studiesには1〜{MAX_STUDIES}件の研究を指定してください")
-    for study in studies:
-        if not isinstance(study, dict) or set(study) != STUDY_FIELDS:
-            raise ResearchError("studiesの項目が不正です")
-        if not _slack_id(r"[CG][A-Z0-9]+", study["channel_id"]):
-            raise ResearchError("SlackのチャンネルIDが不正です")
-        identifier(study["project_id"], "project_id")
-        for key in ("morning_time", "night_start", "night_deadline"):
-            try:
-                clock_time.fromisoformat(study[key])
-            except (TypeError, ValueError) as exc:
-                raise ResearchError(f"{key}はHH:MM形式で指定してください") from exc
-    for key in ("channel_id", "project_id"):
-        if len({study[key] for study in studies}) != len(studies):
-            raise ResearchError(f"研究ごとに別の{key}を指定してください")
-    return value
+def configuration(path) -> settings.SlackDailyConfig:
+    """Slack Dailyの設定を読む。1研究だけの旧形式もそのまま読める。"""
+    return settings.load(settings.SlackDailyConfig, path, "Slack Daily設定")
 
 
-def _slack_id(pattern, value):
-    return isinstance(value, str) and re.fullmatch(pattern, value) is not None
-
-
-def study_configs(config):
-    """研究ごとの `Daily` に渡す設定。共通の項目に、その研究の項目を重ねる。"""
-    shared = {k: v for k, v in config.items() if k != "studies"}
-    return [{**shared, **study} for study in config["studies"]]
-
-
-def adopt_legacy(store, config):
+def adopt_legacy(store, config: settings.SlackDailyConfig):
     """1研究だった頃の受信箱・朝の報告（チャンネル・projectが空）を先頭の研究に引き継ぐ。"""
-    first = config["studies"][0]
+    first = config.studies[0]
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute(
-            "UPDATE slack_inbox SET channel_id=? WHERE channel_id=''", (first["channel_id"],)
-        )
+        db.execute("UPDATE slack_inbox SET channel_id=? WHERE channel_id=''", (first.channel_id,))
         db.execute(
             "UPDATE OR IGNORE slack_morning_reports SET project_id=? WHERE project_id=''",
-            (first["project_id"],),
+            (first.project_id,),
         )
         db.execute("DELETE FROM slack_morning_reports WHERE project_id=''")
         db.commit()
@@ -158,7 +106,7 @@ class Daily:
     def __init__(
         self,
         store,
-        config,
+        config: settings.DailySettings,
         bridge_path,
         slack,
         *,
@@ -194,9 +142,9 @@ class Daily:
             return False
         if event.get("subtype") or event.get("bot_id") or event.get("hidden"):
             return False
-        if event.get("channel") != self.config["channel_id"]:
+        if event.get("channel") != self.config.channel_id:
             return False
-        if event.get("user") != self.config["user_id"]:
+        if event.get("user") != self.config.user_id:
             return False
         text, ts = event.get("text"), event.get("ts")
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
@@ -210,7 +158,7 @@ class Daily:
             changed = db.execute(
                 "INSERT OR IGNORE INTO slack_inbox (ts, thread_ts, user_id, text, status,"
                 " created_at, updated_at, channel_id) VALUES (?,?,?,?,'PENDING',?,?,?)",
-                (ts, thread, event["user"], text, now(), now(), self.config["channel_id"]),
+                (ts, thread, event["user"], text, now(), now(), self.config.channel_id),
             ).rowcount
             db.commit()
         return changed == 1
@@ -221,7 +169,7 @@ class Daily:
                 dict(r)
                 for r in db.execute(
                     "SELECT * FROM slack_inbox WHERE status='PENDING' AND channel_id=? ORDER BY ts",
-                    (self.config["channel_id"],),
+                    (self.config.channel_id,),
                 )
             ]
 
@@ -243,14 +191,14 @@ class Daily:
 
     def _mention(self, text):
         """本人へのメンションを先頭に付ける。会話履歴（Codexへの入力）には付けずに残す。"""
-        return f"<@{self.config['user_id']}> {text}"
+        return f"<@{self.config.user_id}> {text}"
 
     def _say(self, thread, text, *, mention=True):
         """スレッドに投稿する。分割しても通知が重ならないよう、メンションは最初の1件だけ。"""
         last = None
         for i, chunk in enumerate(split_text(text)):
             body = self._mention(chunk) if mention and i == 0 else chunk
-            last = self.slack.post(self.config["channel_id"], body, thread_ts=thread)
+            last = self.slack.post(self.config.channel_id, body, thread_ts=thread)
             self._remember(last, thread, "assistant", chunk)
         return last
 
@@ -301,7 +249,7 @@ class Daily:
             return False
         try:
             self.slack.set_status(
-                self.config["channel_id"],
+                self.config.channel_id,
                 thread,
                 THINKING,
                 [shorten(m, LOADING_LIMIT) for m in messages[-10:]],
@@ -319,7 +267,7 @@ class Daily:
             return False
 
     def converse(self, thread):
-        channel = self.config["channel_id"]
+        channel = self.config.channel_id
         placeholder = None
         if not self.thinking(thread, ["研究リポジトリと昨夜の結果を読んでいます…"]):
             placeholder = self.slack.post(channel, "考えています…", thread_ts=thread)
@@ -367,11 +315,11 @@ class Daily:
 
     def window(self):
         return intake.night_window(
-            self.config["night_start"], self.config["night_deadline"], self.clock()
+            self.config.night_start, self.config.night_deadline, self.clock()
         )
 
     def prompt(self, thread, git_state=None):
-        project = self.config["project_id"]
+        project = self.config.project_id
         repository = self.repository()
         jobs = [j for j in NightlyJobs(self.store).list() if j["project_id"] == project]
         latest = jobs[-1] if jobs else None
@@ -427,10 +375,10 @@ class Daily:
 
     def repository(self):
         config = cloud_bridge.configuration(self.bridge_path)
-        local = config["projects"].get(self.config["project_id"])
+        local = config.projects.get(self.config.project_id)
         if not local:
             raise ResearchError("接続設定に対象projectがありません")
-        return local["repository"]
+        return local.repository
 
     def refresh_local(self, *, force=False):
         """手元の研究リポジトリのmainをorigin/mainへ早送りする。失敗しても処理は止めない。
@@ -461,9 +409,7 @@ class Daily:
             (directory / "stderr.log").open("wb") as stderr,
         ):
             process = subprocess.Popen(
-                chat_command(
-                    self.codex, self.repository(), directory, self.config.get("chat_codex")
-                ),
+                chat_command(self.codex, self.repository(), directory, self.config.chat_codex),
                 env=vcs.environment(),
                 cwd=self.repository(),
                 stdin=stdin,
@@ -508,7 +454,7 @@ class Daily:
     def tonight(self):
         """今夜の枠のjob IDと、受付APIに登録済みならその状態を返す。"""
         start, _ = self.window()
-        job_id = f"{self.config['project_id']}-{start:%Y%m%d}"
+        job_id = f"{self.config.project_id}-{start:%Y%m%d}"
         config = cloud_bridge.configuration(self.bridge_path)
         try:
             response = self._intake().request("jobs/" + job_id)
@@ -574,7 +520,7 @@ class Daily:
                 f"このTask案は登録済みです（{proposal['task_id']} rev {proposal['task_revision']}、"
                 f"{proposal['job_id']}）。"
             )
-        project = self.config["project_id"]
+        project = self.config.project_id
         repository = self.repository()
         if proposal["status"] == "PROPOSED" and not force:
             pull = self.latest_pull()
@@ -612,8 +558,8 @@ class Daily:
             project,
             proposal["task_id"],
             commit=proposal["commit_sha"],
-            start=self.config["night_start"],
-            deadline=self.config["night_deadline"],
+            start=self.config.night_start,
+            deadline=self.config.night_deadline,
             fetch=False,
             current=self.clock(),
             client=self._intake(),
@@ -655,18 +601,18 @@ class Daily:
         """朝の時刻を過ぎたら、その日の報告を1回だけ投稿する。"""
         current = self.clock().astimezone(JST)
         day = current.date().isoformat()
-        if current.time() < clock_time.fromisoformat(self.config["morning_time"]):
+        if current.time() < self.config.morning_time:
             return None
         with self.store.connection() as db:
             if db.execute(
                 "SELECT 1 FROM slack_morning_reports WHERE project_id=? AND day=?",
-                (self.config["project_id"], day),
+                (self.config.project_id, day),
             ).fetchone():
                 return None
         jobs = [
             j
             for j in NightlyJobs(self.store).list()
-            if j["project_id"] == self.config["project_id"] and j["scheduled_date"] == day
+            if j["project_id"] == self.config.project_id and j["scheduled_date"] == day
         ]
         job = jobs[-1] if jobs else None
         if job and (job["status"] in ACTIVE or job["status"] == "PENDING"):
@@ -686,12 +632,12 @@ class Daily:
             except ResearchError as exc:
                 pr_error = str(exc)
         text = morning_text(day, job, notion_url, pull=pull, pr_error=pr_error)
-        ts = self.slack.post(self.config["channel_id"], self._mention(text))
+        ts = self.slack.post(self.config.channel_id, self._mention(text))
         self._remember(ts, ts, "assistant", text)
         with self.store.connection() as db:
             db.execute(
                 "INSERT OR IGNORE INTO slack_morning_reports VALUES (?,?,?,?,?)",
-                (self.config["project_id"], day, ts, job["job_id"] if job else None, now()),
+                (self.config.project_id, day, ts, job["job_id"] if job else None, now()),
             )
             db.commit()
         if job and pull and pull.get("html"):
@@ -724,7 +670,7 @@ class Daily:
         """実装レポートのHTMLを朝の報告のスレッドに添付する。失敗しても報告は止めない。"""
         try:
             self.slack.upload(
-                self.config["channel_id"],
+                self.config.channel_id,
                 path,
                 thread_ts=thread,
                 title=f"実装レポート（{job_id}）",

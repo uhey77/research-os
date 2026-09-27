@@ -293,7 +293,11 @@ class BridgeTests(unittest.TestCase):
     def test_sleep_wall_clock_expiry_stops_without_waiting_for_heartbeat(self):
         self.client.state = "RUNNING"
         monitor = cloud_bridge.Monitor(
-            self.client, self.job_id, "a" * 64, self.fixture.spec, {"mac_id": "test-mac"}
+            self.client,
+            self.job_id,
+            "a" * 64,
+            self.fixture.spec,
+            cloud_bridge.configuration(self.config),
         )
         monitor.beat()
         self.assertFalse(monitor.cancelled())

@@ -1,14 +1,14 @@
 """One bounded Codex subprocess per job, on a nightly branch of the research repository, with durable evidence."""
 
 import os
-import re
 import signal
 import subprocess
 import time
 from pathlib import Path
 
-from . import autonomy, daily, vcs
+from . import autonomy, daily, settings, vcs
 from .nightly_jobs import NightlyJobs, timestamp
+from .settings import CodexSettings
 from .store import atomic_write
 from .validation import ResearchError, canonical, digest, parse_json
 
@@ -30,34 +30,22 @@ FINAL_SCHEMA = {
 }
 
 
-# Codex CLIが受け付ける推論レベル（~/.codex/models_cache.json の supported_reasoning_levels）。
-REASONING_EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
-
-
 def model_settings(value):
-    """接続設定で指定したモデル・推論レベルを検査する。未指定ならCodex CLIの既定値を使う。"""
-    if value is None:
-        return None
-    if not isinstance(value, dict) or set(value) != {"model", "reasoning_effort"}:
-        raise ResearchError("Codexの指定はmodelとreasoning_effortの2項目です")
-    if not isinstance(value["model"], str) or not re.fullmatch(
-        r"[a-z0-9][a-z0-9.-]{0,63}", value["model"]
-    ):
-        raise ResearchError("Codexのモデル名が不正です")
-    if value["reasoning_effort"] not in REASONING_EFFORTS:
-        raise ResearchError("reasoning_effortは" + "・".join(REASONING_EFFORTS) + "のいずれかです")
-    return {"model": value["model"], "reasoning_effort": value["reasoning_effort"]}
+    """Codexのモデル・推論レベルを型へ変換する。未指定ならNone（Codex CLIの既定値を使う）。"""
+    if value is None or isinstance(value, CodexSettings):
+        return value
+    return settings.parse(CodexSettings, value, "Codexの指定")
 
 
-def model_arguments(settings):
+def model_arguments(model):
     # 利用者のconfig.tomlは読まないため、使うモデルはここで明示する。
-    if not settings:
+    if not model:
         return []
     return [
         "-c",
-        f'model="{settings["model"]}"',
+        f'model="{model.model}"',
         "-c",
-        f'model_reasoning_effort="{settings["reasoning_effort"]}"',
+        f'model_reasoning_effort="{model.reasoning_effort}"',
     ]
 
 
@@ -270,7 +258,7 @@ def command(executable, workspace, directory, model=None):
         "sandbox_workspace_write.exclude_tmpdir_env_var=true",
         "-c",
         "sandbox_workspace_write.exclude_slash_tmp=true",
-        *model_arguments(model),
+        *model_arguments(model_settings(model)),
         "--cd",
         str(workspace),
         "--output-schema",
@@ -411,7 +399,7 @@ def run(
         "experiments": [],
         "credit_settings": "operator_confirmed",
         "usage_remaining": "unavailable",
-        "model": model or "codex-default",
+        "model": model.model_dump() if model else "codex-default",
     }
     process = None
     workspace = None

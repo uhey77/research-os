@@ -32,9 +32,7 @@ def poll(
     Slack Dailyの「登録」で入れたTaskだけを実行する。別経路で登録されたTaskは取得しない。
     """
     config = cloud_bridge.configuration(config_path)
-    client = client or cloud_bridge.Client(
-        config["base_url"], os.environ.get("RESEARCH_OS_MAC_TOKEN")
-    )
+    client = client or cloud_bridge.Client(config.base_url, os.environ.get("RESEARCH_OS_MAC_TOKEN"))
     if not subscription_only_confirmed:
         raise ResearchError("--subscription-only-confirmedが必要です")
     jobs = NightlyJobs(store)
@@ -67,9 +65,9 @@ def poll(
     current = clock() if clock else datetime.now().timestamp()
     today = datetime.fromtimestamp(current, JST).date().isoformat()
     candidates, skipped, unregistered = [], 0, 0
-    if len(config["projects"]) > 16:
+    if len(config.projects) > 16:
         raise ResearchError("定期取得の許可projectは16件以内です")
-    for project in sorted(config["projects"]):
+    for project in sorted(config.projects):
         cursor = ""
         for _ in range(MAX_PAGES):
             response = client.request("jobs?" + urlencode({"project_id": project, "after": cursor}))
@@ -199,7 +197,7 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, terminate)
     try:
         config = cloud_bridge.configuration(args.config)
-        client = cloud_bridge.Client(config["base_url"], token_file(args.token_file))
+        client = cloud_bridge.Client(config.base_url, token_file(args.token_file))
         result = poll(
             Store(args.state_dir),
             args.config,

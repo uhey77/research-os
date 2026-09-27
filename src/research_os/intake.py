@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import cloud_bridge, task_refs
 from .clock import JST
+from .settings import BridgeConfig
 from .store import atomic_write
 from .validation import ResearchError, canonical, identifier, parse_json
 
@@ -25,12 +26,12 @@ STATES = {
 }
 
 
-def checked_job(response, config, job_id):
+def checked_job(response, config: BridgeConfig, job_id):
     job = response.get("job") if isinstance(response, dict) else None
     if not isinstance(job, dict):
         raise ResearchError("受付APIのjob応答が不正です")
     ref = task_refs.validate_reference(job.get("spec"))
-    if ref["job_id"] != job_id or ref["project_id"] not in config["projects"]:
+    if ref["job_id"] != job_id or ref["project_id"] not in config.projects:
         raise ResearchError("受付APIのjob・許可projectが一致しません")
     if (
         not isinstance(job.get("status"), str)
@@ -62,7 +63,7 @@ def manage(action, config_path, *, reference_path=None, job_id=None, client=None
         job_id = ref["job_id"]
     job_id = identifier(job_id, "job_id")
     client = client or cloud_bridge.Client(
-        config["base_url"],
+        config.base_url,
         os.environ.get("RESEARCH_OS_INTAKE_TOKEN", ""),
         token_name="RESEARCH_OS_INTAKE_TOKEN",
     )
@@ -103,7 +104,9 @@ def manage(action, config_path, *, reference_path=None, job_id=None, client=None
 def night_window(start, deadline, current=None):
     """次に来る開始時刻（JST）と、その後の最初の期限を返す。"""
     try:
-        begin, end = (time.fromisoformat(v) for v in (start, deadline))
+        begin, end = (
+            v if isinstance(v, time) else time.fromisoformat(v) for v in (start, deadline)
+        )
     except (TypeError, ValueError) as exc:
         raise ResearchError("開始・期限はHH:MM形式で指定してください") from exc
     current = (current or datetime.now(JST)).astimezone(JST)
@@ -158,20 +161,17 @@ def enqueue(
     config = cloud_bridge.configuration(config_path)
     if project_id is None:
         # 研究名はコードに持たず、デプロイ済みの接続設定（受付APIの許可projectと共通）に従う。
-        if len(config["projects"]) != 1:
+        if len(config.projects) != 1:
             raise ResearchError("接続設定に複数のprojectがあります。--project-idを指定してください")
-        project_id = next(iter(config["projects"]))
+        project_id = next(iter(config.projects))
     identifier(project_id, "project_id")
-    local = config["projects"].get(project_id)
+    local = config.projects.get(project_id)
     if not local:
         raise ResearchError("許可projectではありません")
-    commit = commit or resolve_commit(local["repository"], ref, fetch=fetch)
+    commit = commit or resolve_commit(local.repository, ref, fetch=fetch)
     not_before, limit = night_window(start, deadline, current)
     job_id = f"{project_id}-{not_before:%Y%m%d}"
-    trial = {
-        **config,
-        "projects": {**config["projects"], project_id: {**local, "code_commit": commit}},
-    }
+    trial = config.with_commit(project_id, commit)
     # 設定を書き換える前に、Git内Taskと参照の妥当性を確認する。
     spec = task_refs.build(
         trial,
@@ -193,7 +193,7 @@ def enqueue(
     if dry_run:
         return {"status": "DRY_RUN", **plan}
     client = client or cloud_bridge.Client(
-        config["base_url"],
+        config.base_url,
         os.environ.get("RESEARCH_OS_INTAKE_TOKEN", ""),
         token_name="RESEARCH_OS_INTAKE_TOKEN",
     )
@@ -222,13 +222,9 @@ def enqueue(
     sent = store.root / "intake" / job_id / f"r{spec['task_revision']}-{commit[:12]}.json"
     if not sent.exists():
         atomic_write(sent, json.dumps(spec, ensure_ascii=False, indent=2).encode())
-    if local["code_commit"] != commit:
+    if local.code_commit != commit:
         atomic_write(
-            config_path,
-            (
-                json.dumps(trial | {"base_url": config["base_url"]}, ensure_ascii=False, indent=2)
-                + "\n"
-            ).encode(),
+            config_path, (trial.model_dump_json(indent=2, exclude_none=True) + "\n").encode()
         )
     result = manage(action, config_path, reference_path=sent, client=client)
     return {**result, **plan, "reference": str(sent)}
