@@ -11,6 +11,19 @@ from .validation import ResearchError, canonical, identifier, parse_json
 
 ACTIVE = {"CLAIMED", "RUNNING", "REPORT_PENDING", "UNKNOWN"}
 
+# 夜間ジョブの状態の表示名（朝の報告・PR本文）。
+STATUS_LABELS = {
+    "COMPLETED": "完了",
+    "FAILED": "失敗",
+    "HELD": "保留（認証・利用枠など）",
+    "CANCELLED": "取消",
+    "UNKNOWN": "要確認",
+    "PENDING": "実行待ち",
+    "CLAIMED": "取得済み",
+    "RUNNING": "実行中",
+    "REPORT_PENDING": "報告待ち",
+}
+
 
 def timestamp(value):
     try:

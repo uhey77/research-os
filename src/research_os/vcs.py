@@ -64,3 +64,22 @@ def user_config(repository, key):
     except OSError, subprocess.TimeoutExpired:
         return ""
     return result.stdout.decode(errors="replace").strip() if result.returncode == 0 else ""
+
+
+def user_git(repository, *args, env=None, data=None, timeout=60, error="Git操作に失敗しました"):
+    """本人の環境（SSH鍵・署名設定など）で実行する。hookは無効にする。"""
+    command = ["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(repository), *args]
+    try:
+        result = subprocess.run(
+            command,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})},
+            input=data,
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ResearchError(error) from exc
+    if result.returncode:
+        raise ResearchError(error)
+    return result.stdout.decode().strip()
