@@ -1,15 +1,12 @@
 """Bounded polling and LaunchAgent generation. Installation remains explicit."""
 
 import os
-import plistlib
-import shutil
 import signal
-import sys
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
-from . import cloud_bridge, credentials, slack_daily, task_refs
+from . import cloud_bridge, credentials, launchd, slack_daily, task_refs
 from .clock import JST, now
 from .nightly_jobs import ACTIVE, NightlyJobs, timestamp
 from .store import atomic_write
@@ -151,23 +148,11 @@ def launchd_write(
 ):
     if not subscription_only_confirmed:
         raise ResearchError("--subscription-only-confirmedが必要です")
-    config_path, token_path, output = (
-        Path(p).expanduser().absolute() for p in (config_path, token_path, output)
-    )
+    config_path, token_path, output = launchd.absolute(config_path, token_path, output)
     cloud_bridge.configuration(config_path)
     token_file(token_path)
-    codex = shutil.which(str(executable))
-    if not codex:
-        raise ResearchError("信頼するCodex実行ファイルを--codexで指定してください")
-    if output.exists():
-        raise ResearchError("既存plistは上書きしません。別の出力先を指定してください")
-    python = str(Path(sys.executable).absolute())  # Preserve the virtualenv symlink.
+    codex = launchd.trusted_codex(executable)
     arguments = [
-        python,
-        "-m",
-        "research_os.nightly_service",
-        "--state-dir",
-        str(store.root),
         "--config",
         str(config_path),
         "--token-file",
@@ -180,39 +165,16 @@ def launchd_write(
         arguments.append("--run-experiments")
     if publish:
         arguments.append("--publish-daily")
-    logs = store.root / "service-logs"
-    logs.mkdir(parents=True, exist_ok=True, mode=0o700)
-    plist = {
-        "Label": LABEL,
-        "ProgramArguments": arguments,
-        "WorkingDirectory": str(store.root),
-        "RunAtLoad": True,
-        "StartInterval": 60,
-        "ProcessType": "Background",
-        "ExitTimeOut": 30,
-        "Umask": 0o077,
-        "EnvironmentVariables": {
-            "HOME": str(Path.home()),
-            "PATH": os.pathsep.join(
-                dict.fromkeys(
-                    [
-                        str(Path(codex).parent),
-                        str(Path(python).parent),
-                        "/opt/homebrew/bin",
-                        "/usr/local/bin",
-                        "/usr/bin",
-                        "/bin",
-                        "/usr/sbin",
-                        "/sbin",
-                    ]
-                )
-            ),
-        },
-        "StandardOutPath": str(logs / "launchd.out.log"),
-        "StandardErrorPath": str(logs / "launchd.err.log"),
-    }
-    atomic_write(output, plistlib.dumps(plist))
-    return {"status": "GENERATED", "plist": str(output), "label": LABEL, "installed": False}
+    return launchd.write_plist(
+        store,
+        output,
+        label=LABEL,
+        module="research_os.nightly_service",
+        arguments=arguments,
+        codex=codex,
+        log_name="launchd",
+        schedule={"StartInterval": 60},
+    )
 
 
 def main(argv=None):

@@ -6,17 +6,13 @@ Slackには受信直後に応答（ack）し、処理の完了を待たない。
 """
 
 import json
-import os
-import plistlib
-import shutil
 import signal
-import sys
 import threading
 import time
 from pathlib import Path
 from uuid import UUID
 
-from . import cloud_bridge, codex_runner, slack_api
+from . import cloud_bridge, codex_runner, launchd, slack_api
 from .clock import now
 from .daily import DAILY_PROJECT
 from .nightly_service import token_file
@@ -153,31 +149,21 @@ def build(args):
 
 
 def launchd_write(store, config_path, bridge_path, intake_token_path, output, *, codex="codex"):
-    config_path, bridge_path, intake_token_path, output = (
-        Path(p).expanduser().absolute()
-        for p in (config_path, bridge_path, intake_token_path, output)
+    config_path, bridge_path, intake_token_path, output = launchd.absolute(
+        config_path, bridge_path, intake_token_path, output
     )
     configuration(config_path)
     cloud_bridge.configuration(bridge_path)
     token_file(intake_token_path)
     slack_api.read_token(store, "bot")
     slack_api.read_token(store, "app")
-    executable = shutil.which(str(codex))
-    if not executable:
-        raise ResearchError("信頼するCodex実行ファイルを--codexで指定してください")
-    if output.exists():
-        raise ResearchError("既存plistは上書きしません。別の出力先を指定してください")
-    python = str(Path(sys.executable).absolute())
-    logs = store.root / "service-logs"
-    logs.mkdir(parents=True, exist_ok=True, mode=0o700)
-    plist = {
-        "Label": LABEL,
-        "ProgramArguments": [
-            python,
-            "-m",
-            "research_os.slack_daily_service",
-            "--state-dir",
-            str(store.root),
+    executable = launchd.trusted_codex(codex)
+    return launchd.write_plist(
+        store,
+        output,
+        label=LABEL,
+        module="research_os.slack_daily_service",
+        arguments=[
             "--config",
             str(config_path),
             "--bridge-config",
@@ -187,35 +173,10 @@ def launchd_write(store, config_path, bridge_path, intake_token_path, output, *,
             "--codex",
             executable,
         ],
-        "WorkingDirectory": str(store.root),
-        "RunAtLoad": True,
-        "KeepAlive": True,
-        "ThrottleInterval": 30,
-        "ProcessType": "Background",
-        "ExitTimeOut": 30,
-        "Umask": 0o077,
-        "EnvironmentVariables": {
-            "HOME": str(Path.home()),
-            "PATH": os.pathsep.join(
-                dict.fromkeys(
-                    [
-                        str(Path(executable).parent),
-                        str(Path(python).parent),
-                        "/opt/homebrew/bin",
-                        "/usr/local/bin",
-                        "/usr/bin",
-                        "/bin",
-                        "/usr/sbin",
-                        "/sbin",
-                    ]
-                )
-            ),
-        },
-        "StandardOutPath": str(logs / "slack-daily.out.log"),
-        "StandardErrorPath": str(logs / "slack-daily.err.log"),
-    }
-    atomic_write(output, plistlib.dumps(plist))
-    return {"status": "GENERATED", "plist": str(output), "label": LABEL, "installed": False}
+        codex=executable,
+        log_name="slack-daily",
+        schedule={"KeepAlive": True, "ThrottleInterval": 30},
+    )
 
 
 def main(argv=None):
