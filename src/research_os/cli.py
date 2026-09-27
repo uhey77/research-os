@@ -245,9 +245,15 @@ def _add_delivery(commands):
     exporter.add_argument("experiment_id")
     exporter.add_argument("--destination", required=True)
     exporter.add_argument("--data-source-id", required=True)
+    exporter.add_argument("--research-page-id", required=True, help="関連づける研究ページのID")
     exporter.set_defaults(
         handler=lambda store, args: export_notion(
-            store, args.project_id, args.experiment_id, args.destination, args.data_source_id
+            store,
+            args.project_id,
+            args.experiment_id,
+            args.destination,
+            args.data_source_id,
+            args.research_page_id,
         )
     )
     credentials = notion_actions.add_parser("configure", help="Notion認証を非表示入力で保存")
@@ -305,10 +311,15 @@ def _add_delivery(commands):
     plan = sync_actions.add_parser("prepare", help="未同期結果を準備（通信なし）")
     plan.add_argument("--notion-destination", required=True)
     plan.add_argument("--data-source-id", required=True)
+    plan.add_argument("--research-page-id", required=True)
     plan.add_argument("--slack-destination", required=True)
     plan.set_defaults(
         handler=lambda store, args: prepare(
-            store, args.notion_destination, args.data_source_id, args.slack_destination
+            store,
+            args.notion_destination,
+            args.data_source_id,
+            args.research_page_id,
+            args.slack_destination,
         )
     )
     notification = sync_actions.add_parser("notify", help="Notion保存確認済みの結果を通知")
@@ -320,10 +331,15 @@ def _add_delivery(commands):
     immediate = sync_actions.add_parser("enable-immediate", help="対応形式の登録直後同期を有効化")
     immediate.add_argument("--notion-destination", required=True)
     immediate.add_argument("--data-source-id", required=True)
+    immediate.add_argument("--research-page-id", required=True)
     immediate.add_argument("--slack-destination", required=True)
     immediate.set_defaults(
         handler=lambda store, args: configure_immediate(
-            store, args.notion_destination, args.data_source_id, args.slack_destination
+            store,
+            args.notion_destination,
+            args.data_source_id,
+            args.research_page_id,
+            args.slack_destination,
         )
     )
     retry_sync = sync_actions.add_parser("run", help="既存結果の同期を再開（UNKNOWNは再送しない）")

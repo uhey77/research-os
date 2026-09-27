@@ -1,6 +1,39 @@
 # Notionの保存先
 
-## 現在の構成（2026-09-23確認）
+## 現在の保存先（2026-09-27切替）
+
+実験結果とDailyの保存先を、個人ワークスペースの「Research Knowledge」DBに切り替えた。
+研究ページ内のビュー（[Research Knowledgeのビュー](https://app.notion.com/p/3e803e58e4948019bc48c9a3eeddeeeb)）で、
+「Research＝研究ページ」かつ「Explanation＝実験」の行を表示する。大学ワークスペースの旧「実験結果」DBへの保存は停止した（旧ページは残す）。
+
+| 項目 | 値 |
+|---|---|
+| 配送先の別名 | `notion:research-knowledge` |
+| Research Knowledge（data source ID） | `1e703e58-e494-80ff-911e-000b2b90ad56` |
+| 研究ページ（Research関連の先） | [Domain-Conditioned Language Geometry in Frozen Multilingual LLM Embeddings](https://app.notion.com/p/3e803e58e4948070b1b3f38f79a8b0ed)（`3e803e58-e494-8070-b1b3-f38f79a8b0ed`） |
+| 接続 | 個人ワークスペースのResearch Agent（アクセストークン方式）。接続ID `3e803e58-e494-81e6-8b1c-00278fae554d` |
+
+接続の機能はコンテンツの読み取り・更新・挿入のみ。コメント・エージェント機能は無効、ユーザー情報なし。
+アクセスはResearch Knowledge DB・Research DB（研究テーマ一覧）・研究ページの3つだけ。Research DBへのアクセスがないと、APIから`Research`関連が見えない。
+トークンは`notion configure`の非表示入力で保存した（大学ワークスペースのトークンは上書き済み）。値は文書に記録しない。
+
+### ページの形
+
+- プロパティ：`Title`、`Explanation`（実験結果・Dailyとも「実験」）、`Research`（研究ページ）、`日付`（実験は取り込み日、Dailyは対象日。JST）。
+- 本文：折りたたみ「自動レポート（自動更新。編集は本人メモ欄へ）」の中に、定型レポート・数値表・元データのハッシュ。その下に「本人メモ」欄。
+- 夜間Codexの実装レポートHTMLがあれば、Dailyの自動レポート内にファイルとして添付する（無料ワークスペースの上限5 MiB）。添付に失敗しても本文は保存し、その旨を1行書く。
+- 旧DBにあったProject ID・Experiment ID・Revision・Event ID等のプロパティは持たない。同じ実験のページは配送台帳の外部ID（ページID）で特定する。
+- 再登録（新revision）では自動レポート欄の中身だけを最新版に置き換える。本人メモ欄と、初回作成後に本人が変えたTitle・Explanation・Researchには触れない。更新するのは日付だけ。
+
+### 切替時の記録（2026-09-27）
+
+- 既存のDCLD尺度比較1件を新DBに保存し、プロパティ・本文を読み戻して照合。[新ページ](https://app.notion.com/p/3e803e58e49481899d64da0704cb32bd)。
+- Slackは同じ結果を通知済みのため再送していない。
+- Slack Daily常駐サービスを再起動し、新しい同期処理を読み込ませた。
+
+以下は旧保存先（大学ワークスペース）の記録。
+
+## 旧構成（2026-09-23確認）
 
 Research Homeは研究全体（RQ1〜RQ3・実装・再現性・記録・論文）の入口。`dclg`は研究リポジトリの既存識別子で、DCLDだけを対象にする意味ではない。
 

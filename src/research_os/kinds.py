@@ -4,7 +4,11 @@
 メソッドだけを呼ぶ。研究固有の種別は `studies/` 配下に置く。
 """
 
+import re
+from datetime import datetime
 from typing import TypedDict
+
+from .clock import JST
 
 
 def line(value):
@@ -33,6 +37,10 @@ class RecordKind:
 
     def notion_title(self, record) -> str:
         raise NotImplementedError
+
+    def notion_date(self, record) -> str:
+        """Notionの「日付」に入れる日（JST）。既定は取り込み日。"""
+        return datetime.fromisoformat(record["imported_at"]).astimezone(JST).date().isoformat()
 
     def context_value(self, record) -> str:
         """研究の現在地（context）に1行で示す値。"""
@@ -134,6 +142,11 @@ class DailyKind(RecordKind):
 
     def notion_title(self, record):
         return "Daily：" + record["spec"]["experiment_id"]
+
+    def notion_date(self, record):
+        # 夜間の結果を翌朝に保存するため、取り込み日ではなく対象日を使う。
+        match = re.fullmatch(r"DAILY-(\d{4}-\d{2}-\d{2})", record["spec"]["experiment_id"])
+        return match[1] if match else super().notion_date(record)
 
     def context_value(self, record):
         return "Daily（数値集計なし）"

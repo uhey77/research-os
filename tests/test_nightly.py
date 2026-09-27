@@ -569,9 +569,10 @@ class NightlyTests(unittest.TestCase):
             record["spec"]["experiment_id"],
             "notion:test",
             "11111111-2222-4333-8444-555555555555",
+            "66666666-2222-4333-8444-555555555555",
         )
         page = exported["request"]["pages"][0]
-        self.assertEqual(page["properties"]["Analysis Status"], "未実施")
+        self.assertEqual(page["properties"]["Explanation"], "実験")
         self.assertIn("実験前のCodexの判断", page["content"])
         self.assertIn("実験後のAI考察", page["content"])
 

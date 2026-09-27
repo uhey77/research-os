@@ -187,16 +187,20 @@ Notionは同一実験の既存ページIDを維持し、Slackはrevisionごと�
 
 ## Notionへの初回登録と送信データの再生成
 
-大学アカウントの[Research Home](https://app.notion.com/p/3e2f46eb69cd817ebbefdd6d7f7d0d64)に、
+当初は大学アカウントの[Research Home](https://app.notion.com/p/3e2f46eb69cd817ebbefdd6d7f7d0d64)に、
 [DCLD尺度比較の既存結果1件・4条件](https://app.notion.com/p/3e2f46eb69cd81b589a1d75fc7da2c0b)を登録済みです。
 数値・評価条件・検査結果・定型レポートを送信し、元CSV・研究コードは添付していません。
 Notionから読み戻した本文・プロパティを照合し、ページIDと照合記録をoutboxに保存しました。
 
+2026-09-27に保存先を個人ワークスペースの「Research Knowledge」DBへ切り替えました。
+プロパティはTitle・Explanation・Research・日付だけで、照合用の値は本文に書きます。現在の値と切替記録は[Notionの保存先](docs/notion-destination.md)を参照してください。
+
 ```bash
 uv run researchctl --state-dir .research-os/state notion export \
   dclg DCLG-2026-09-20-UNIT-COMPARISON \
-  --destination notion:research-home \
-  --data-source-id 9ab50b03-0517-4dbd-8336-99ad73366e7a
+  --destination notion:research-knowledge \
+  --data-source-id 1e703e58-e494-80ff-911e-000b2b90ad56 \
+  --research-page-id 3e803e58-e494-8070-b1b3-f38f79a8b0ed
 ```
 
 このコマンドは対応する記録形式（DCLD尺度比較・自動実験・Daily）を対象にします。検証済みの最新revisionをoutboxに登録し、Notion MCP向けのページ作成データをJSONで返します。

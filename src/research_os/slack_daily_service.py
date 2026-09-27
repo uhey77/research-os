@@ -24,6 +24,7 @@ from .notion_http import deliver
 from .outbox import Outbox
 from .slack_daily import Daily, configuration
 from .store import Store, atomic_write
+from .sync import immediate_config
 from .validation import ResearchError, canonical
 
 LABEL = "com.research-os.slack-daily"
@@ -31,10 +32,9 @@ LABEL = "com.research-os.slack-daily"
 
 def notion_daily(store, job_id):
     """夜間ジョブの最終状態でDailyを作り直し、Notionへ保存してページURLを返す。"""
-    path = store.root / "immediate-sync.json"
-    if not path.exists():
+    config = immediate_config(store)
+    if config is None:
         return None
-    config = json.loads(path.read_text())
     job = codex_runner.report(store, job_id, refresh=True)
     saved = job["result"]["daily"]
     result = deliver(
@@ -43,6 +43,9 @@ def notion_daily(store, job_id):
         saved["experiment_id"],
         config["notion_destination"],
         config["data_source_id"],
+        config["research_page_id"],
+        # 夜間Codexの実装レポートHTMLがあればDailyページに添付する。
+        attachment=codex_runner.saved_report(job["result"].get("directory")),
     )
     if result["status"] != "SUCCEEDED":
         return None

@@ -9,7 +9,7 @@ from .slack import send_one
 from .validation import ResearchError
 
 
-def prepare(store, notion_destination, data_source_id, slack_destination):
+def prepare(store, notion_destination, data_source_id, research_page_id, slack_destination):
     """Idempotent local preparation; Notion writes are performed by the connector."""
     latest = {}
     for record in store.records():
@@ -23,7 +23,9 @@ def prepare(store, notion_destination, data_source_id, slack_destination):
     ledger = Outbox(store)
     for (project, experiment), record in sorted(latest.items()):
         store.verify(record)
-        exported = export_notion(store, project, experiment, notion_destination, data_source_id)
+        exported = export_notion(
+            store, project, experiment, notion_destination, data_source_id, research_page_id
+        )
         item = next(e for e in ledger.list() if e["event_id"] == exported["event_id"])
         action = "NOTION_DELIVERY_REQUIRED"
         slack_id = None
@@ -87,7 +89,9 @@ def notify(store, slack_event_id, notion_destination):
     )
 
 
-def configure_immediate(store, notion_destination, data_source_id, slack_destination):
+def configure_immediate(
+    store, notion_destination, data_source_id, research_page_id, slack_destination
+):
     import json
 
     from .notion_http import client_for
@@ -96,7 +100,10 @@ def configure_immediate(store, notion_destination, data_source_id, slack_destina
     from .validation import canonical
 
     source = str(UUID(data_source_id))
-    client_for(store).call("GET", f"data_sources/{source}")
+    research = str(UUID(research_page_id))
+    client = client_for(store)
+    client.call("GET", f"data_sources/{source}")
+    client.call("GET", f"pages/{research}")
     if not _secret_path(store, slack_destination).exists():
         raise ResearchError("SlackのWebhookを先に設定してください")
     with store.connection() as db:
@@ -104,28 +111,38 @@ def configure_immediate(store, notion_destination, data_source_id, slack_destina
             "SELECT config_json FROM destination_bindings WHERE destination=?",
             (notion_destination,),
         ).fetchone()
-    if not binding or json.loads(binding[0]) != {"service": "notion", "data_source_id": source}:
+    expected = {"service": "notion", "data_source_id": source, "research_page_id": research}
+    if not binding or json.loads(binding[0]) != expected:
         raise ResearchError("Notionの登録済み送信先と一致しません")
     config = {
         "notion_destination": notion_destination,
         "data_source_id": source,
+        "research_page_id": research,
         "slack_destination": slack_destination,
     }
     atomic_write(store.root / "immediate-sync.json", canonical(config).encode())
     return {"enabled": True, **config}
 
 
-def after_import(store, record):
+def immediate_config(store):
+    """登録直後同期の設定。未設定、または研究ページ未指定の旧形式ならNone。"""
     import json
-
-    from .notion_http import deliver
 
     path = store.root / "immediate-sync.json"
     if not path.exists():
+        return None
+    config = json.loads(path.read_text())
+    return config if "research_page_id" in config else None
+
+
+def after_import(store, record, attachment=None):
+    from .notion_http import deliver
+
+    config = immediate_config(store)
+    if config is None:
         return {"status": "NOT_CONFIGURED"}
     if not supports_sync(record):
         return {"status": "UNSUPPORTED_FORMAT"}
-    config = json.loads(path.read_text())
     spec = record["spec"]
     result = deliver(
         store,
@@ -133,6 +150,8 @@ def after_import(store, record):
         spec["experiment_id"],
         config["notion_destination"],
         config["data_source_id"],
+        config["research_page_id"],
+        attachment=attachment,
     )
     if result["status"] != "SUCCEEDED":
         return {"status": "NOTION_PENDING", "delivery_status": result["status"]}

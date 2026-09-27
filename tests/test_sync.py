@@ -14,10 +14,11 @@ class SyncTests(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         self.store = fixture.store
         self.source = fixture.source_id
+        self.research = fixture.research_id
         self.ledger = Outbox(self.store)
 
     def prepare(self):
-        return prepare(self.store, "notion:test", self.source, "slack:test")[0]
+        return prepare(self.store, "notion:test", self.source, self.research, "slack:test")[0]
 
     def saved(self):
         self.prepare()
