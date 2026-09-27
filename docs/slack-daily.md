@@ -149,14 +149,27 @@ Research OSは利用者の`~/.codex/config.toml`を読まない（`--ignore-user
 ```json
 {
   "team_id": "T08EN0P4P1A",
-  "channel_id": "C0C34HYK7UK",
   "user_id": "U08EXSZ4HLH",
-  "project_id": "multilingual-embedding-geometry",
-  "morning_time": "08:00",
-  "night_start": "01:00",
-  "night_deadline": "06:00"
+  "studies": [
+    {
+      "channel_id": "C0C34HYK7UK",
+      "project_id": "multilingual-embedding-geometry",
+      "morning_time": "08:00",
+      "night_start": "01:00",
+      "night_deadline": "06:00"
+    }
+  ]
 }
 ```
+
+研究ごとにSlackチャンネルを1つ用意し、`studies`に1件ずつ加える（最大16件）。1つの常駐処理・1つのSlackアプリで全研究を扱い、投稿はチャンネルで研究へ振り分ける。
+
+- `channel_id`・`project_id`は研究ごとに別の値にする。`project_id`は受付APIの`ALLOWED_PROJECTS`・接続設定（`bridge.json`）の`projects`にも加える。
+- 研究を足したら、Botをそのチャンネルに招待する（`/invite @Research Agent`）。
+- 夜間実行は1件ずつ順に動く。研究の夜間枠（`night_start`〜`night_deadline`）が重なると、後の研究は前の研究が終わるまで始まらないため、枠をずらすとよい。
+- Dailyの壁打ちでCodexに示す資料は、研究ごとの定義（`studies/<研究>/`の`daily_references`）で変えられる。定義がない研究は`AGENTS.md`・`README.md`・`research/tasks/`を示す。
+- 直下に`channel_id`・`project_id`等を書く旧形式（1研究）もそのまま読める。
+- 1研究だった頃の状態DBは自動で移行する。移行前の受信・朝の報告の記録は、`studies`の先頭の研究のものとして引き継ぐため、既存のチャンネルを先頭に置く。
 
 受付APIのトークンは`.research-os/deployment/intake-token`（0600）から読む。
 
@@ -213,11 +226,13 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.research-os.nightly.
 - 2026-09-27変更の単体テスト：研究リポジトリの夜間用ブランチをそのままpush、ブランチが無い・登録commitのままならPRなし、ジョブと名前が違うブランチ・履歴を書き換えたブランチの拒否、記録ディレクトリの`report.html`の添付。
 - 未確認：実際の`gh pr create`・Slackへのファイル添付（初回は次に完了した夜間ジョブの朝の報告）。
 - 未確認：Slackからの「登録」による実際の研究リポジトリへのpushと今夜の枠への登録、翌朝8時の定時投稿。
+- 2026-09-27追加の単体テスト：`studies`形式と旧形式の設定、チャンネル・projectの重複の拒否、チャンネルごとの受信・振り分けと朝の報告、1研究の失敗で他の研究を止めないこと、1研究だった頃の状態DBの移行と引継ぎ。
+- 未確認：2つ目の研究のチャンネルでの実環境の動作。
 
 ## 既知の制約
 
 - Macが止まっている・スリープ中は応答しない。夜間実行と同じくMacの常時起動が前提。
 - 同じ夜に登録できるTaskは1件（訂正は可）。取消後の再登録はできない。
-- 朝の報告はプロジェクト1件（設定の`project_id`）だけを対象にする。
+- 1つのチャンネルで扱う研究は1件。朝の報告・Task登録は研究（チャンネル）ごとに行う。
 - 夜間の変更は`research-os/<job_id>`ブランチのPRになる。マージ・不要なブランチの削除は本人が行う。完了以外の夜の変更（`changes.patch`）は本人が研究リポジトリへ反映する。
 - PRは朝の報告の時点で作る。夜間ジョブ終了直後には作らない。

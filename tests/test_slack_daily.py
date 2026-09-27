@@ -851,6 +851,108 @@ class SlackDailyTests(unittest.TestCase):
         with self.assertRaises(ResearchError):
             slack_daily.configuration(path)
 
+    # ---- 複数の研究（チャンネルごとの振り分け） --------------------------------
+
+    def second_study(self):
+        config = {**self.config, "channel_id": "C0SECOND", "project_id": "second"}
+        return slack_daily.Daily(
+            self.store, config, self.bridge, self.slack, chat=self.chat, clock=lambda: self.now
+        )
+
+    def test_configuration_accepts_studies_and_legacy_form(self):
+        path = self.root / "slack-daily.json"
+        shared = {"team_id": "T0TEST", "user_id": USER}
+        first = {k: self.config[k] for k in slack_daily.STUDY_FIELDS}
+        second = {**first, "channel_id": "C0SECOND", "project_id": "second"}
+        path.write_text(json.dumps({**shared, "studies": [first, second]}))
+        config = slack_daily.configuration(path)
+        self.assertEqual(
+            [c["project_id"] for c in slack_daily.study_configs(config)], ["synthetic", "second"]
+        )
+        self.assertEqual(slack_daily.study_configs(config)[1]["user_id"], USER)
+        # 旧形式（1研究）は studies 1件として読む。
+        path.write_text(json.dumps(self.config))
+        self.assertEqual(slack_daily.configuration(path)["studies"], [first])
+        for invalid in (
+            [],
+            [first, {**second, "channel_id": CHANNEL}],
+            [first, {**second, "project_id": "synthetic"}],
+        ):
+            path.write_text(json.dumps({**shared, "studies": invalid}))
+            with self.assertRaises(ResearchError):
+                slack_daily.configuration(path)
+
+    def test_each_study_accepts_and_processes_only_its_channel(self):
+        second = self.second_study()
+        self.assertTrue(self.daily.accept(self.message("一つ目", "1.1")))
+        self.assertTrue(second.accept(self.message("二つ目", "1.2", channel="C0SECOND")))
+        self.assertFalse(second.accept(self.message("x", "1.3")))
+        self.assertEqual([r["text"] for r in self.daily.pending()], ["一つ目"])
+        self.assertEqual([r["text"] for r in second.pending()], ["二つ目"])
+
+    def test_morning_report_is_posted_once_per_study(self):
+        second = self.second_study()
+        self.daily.morning()
+        second.morning()
+        self.daily.morning()
+        second.morning()
+        self.assertEqual([p["channel"] for p in self.slack.posts], [CHANNEL, "C0SECOND"])
+
+    def test_service_routes_events_by_channel(self):
+        second = self.second_study()
+        service = Service(self.store, [self.daily, second], None, status_path=self.root / "s.json")
+
+        def envelope(channel, ts):
+            event = self.message("x", ts, channel=channel)
+            return json.dumps({"type": "events_api", "payload": {"event": event}})
+
+        class Socket:
+            def send_text(self, text):
+                pass
+
+        for channel, ts in ((CHANNEL, "1.1"), ("C0SECOND", "1.2"), ("C0OTHER", "1.3")):
+            service.handle(Socket(), envelope(channel, ts))
+        self.assertEqual([r["ts"] for r in self.daily.pending()], ["1.1"])
+        self.assertEqual([r["ts"] for r in second.pending()], ["1.2"])
+
+    def test_one_failing_study_does_not_stop_the_others(self):
+        second = self.second_study()
+        service = Service(self.store, [self.daily, second], None, status_path=self.root / "s.json")
+
+        def broken():
+            raise ResearchError("壊れた研究")
+
+        with (
+            patch.object(self.daily, "refresh_local", broken),
+            patch.object(second, "refresh_local"),
+            patch.object(service.wake, "wait", lambda timeout: service.stopping.set()),
+        ):
+            service.worker()
+        self.assertEqual([p["channel"] for p in self.slack.posts], ["C0SECOND"])
+        status = json.loads((self.root / "s.json").read_text())
+        self.assertEqual(status["worker_error"], {"synthetic": "ResearchError"})
+
+    def test_legacy_rows_are_adopted_by_the_first_study(self):
+        with self.store.connection() as db:
+            db.execute(
+                "INSERT INTO slack_inbox (ts, thread_ts, user_id, text, status, created_at,"
+                " updated_at) VALUES ('1.1', '1.1', ?, '旧', 'PENDING', '', '')",
+                (USER,),
+            )
+            db.execute(
+                "INSERT INTO slack_morning_reports VALUES ('', '2099-01-01', '1.0', NULL, '')"
+            )
+            db.commit()
+        config = {
+            "team_id": "T0TEST",
+            "user_id": USER,
+            "studies": [{k: self.config[k] for k in slack_daily.STUDY_FIELDS}],
+        }
+        slack_daily.adopt_legacy(self.store, config)
+        self.assertEqual([r["text"] for r in self.daily.pending()], ["旧"])
+        self.assertIsNone(self.daily.morning())
+        self.assertEqual(self.slack.posts, [])
+
 
 class SplitTextTests(unittest.TestCase):
     def test_split_respects_limit(self):
@@ -904,7 +1006,7 @@ class SocketModeTests(unittest.TestCase):
         envelope = {
             "type": "events_api",
             "envelope_id": "env-1",
-            "payload": {"event": {"type": "message", "text": "hi"}},
+            "payload": {"event": {"type": "message", "channel": CHANNEL, "text": "hi"}},
         }
         frames = [
             (0x1, json.dumps({"type": "hello"}).encode()),
@@ -919,6 +1021,8 @@ class SocketModeTests(unittest.TestCase):
         accepted = []
 
         class Daily:
+            config = {"channel_id": CHANNEL}
+
             def accept(self, event):
                 accepted.append(event)
                 return True
@@ -930,7 +1034,7 @@ class SocketModeTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         service = Service(
-            Store(temp.name), Daily(), App(), status_path=Path(temp.name) / "status.json"
+            Store(temp.name), [Daily()], App(), status_path=Path(temp.name) / "status.json"
         )
         connections = iter([client])
 
@@ -945,7 +1049,7 @@ class SocketModeTests(unittest.TestCase):
             service.listen(connect=connect)
         thread.join(5)
         server.close()
-        self.assertEqual(accepted, [{"type": "message", "text": "hi"}])
+        self.assertEqual(accepted, [{"type": "message", "channel": CHANNEL, "text": "hi"}])
         self.assertIn((0xA, b"ping"), received)
         self.assertIn((0x1, b'{"envelope_id": "env-1"}'), received)
         self.assertTrue(service.wake.is_set())

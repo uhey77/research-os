@@ -108,12 +108,14 @@ CREATE TABLE IF NOT EXISTS cloud_bridge (
 );
 """
 
-# Slack上のDaily（slack_daily）：受信した本人の投稿、会話履歴、Task案、朝の報告
+# Slack上のDaily（slack_daily）：受信した本人の投稿、会話履歴、Task案、朝の報告。
+# 研究ごとにチャンネルを分ける。受信箱はチャンネル、朝の報告はprojectで区別する。
 SLACK_DAILY = """
 CREATE TABLE IF NOT EXISTS slack_inbox (
  ts TEXT PRIMARY KEY, thread_ts TEXT NOT NULL, user_id TEXT NOT NULL, text TEXT NOT NULL,
  status TEXT NOT NULL CHECK(status IN ('PENDING','DONE','FAILED')),
- detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+ detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ channel_id TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS slack_messages (
  ts TEXT PRIMARY KEY, thread_ts TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('user','assistant')),
@@ -126,7 +128,8 @@ CREATE TABLE IF NOT EXISTS slack_proposals (
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS slack_morning_reports (
- day TEXT PRIMARY KEY, ts TEXT NOT NULL, job_id TEXT, created_at TEXT NOT NULL
+ project_id TEXT NOT NULL, day TEXT NOT NULL, ts TEXT NOT NULL, job_id TEXT,
+ created_at TEXT NOT NULL, PRIMARY KEY (project_id, day)
 );
 CREATE TABLE IF NOT EXISTS slack_pull_requests (
  job_id TEXT PRIMARY KEY, branch TEXT NOT NULL, commit_sha TEXT NOT NULL, url TEXT NOT NULL,
@@ -147,5 +150,45 @@ ALL = (
 
 
 def apply(db):
-    """全テーブルを作成する。既存テーブルには触れない（CREATE IF NOT EXISTS）。"""
+    """全テーブルを作成し、既存の状態DBを現在の定義へ移行する。"""
     db.executescript("".join(ALL))
+    _migrate(db)
+
+
+def _columns(db, table):
+    return {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+
+
+def _migrate(db):
+    """Slack Dailyが1研究・1チャンネルだった頃の状態DBを、研究ごとに区別できる形へ移す。
+
+    旧い行のチャンネル・projectは空文字にする。空文字の行は、Slack Dailyの起動時に
+    設定の先頭の研究のものとして引き継ぐ（`slack_daily.adopt_legacy`）。
+    """
+    if "channel_id" in _columns(db, "slack_inbox") and "project_id" in _columns(
+        db, "slack_morning_reports"
+    ):
+        return
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        # 別のプロセスが先に移行した場合に備え、ロックを取ってから確かめ直す。
+        if "channel_id" not in _columns(db, "slack_inbox"):
+            db.execute("ALTER TABLE slack_inbox ADD COLUMN channel_id TEXT NOT NULL DEFAULT ''")
+        if "project_id" not in _columns(db, "slack_morning_reports"):
+            db.execute("ALTER TABLE slack_morning_reports RENAME TO slack_morning_reports_legacy")
+            db.execute(
+                "CREATE TABLE slack_morning_reports ("
+                " project_id TEXT NOT NULL, day TEXT NOT NULL, ts TEXT NOT NULL, job_id TEXT,"
+                " created_at TEXT NOT NULL, PRIMARY KEY (project_id, day))"
+            )
+            # 夜間ジョブが分かる行は、そのジョブのprojectに割り当てる。
+            db.execute(
+                "INSERT INTO slack_morning_reports "
+                "SELECT COALESCE((SELECT project_id FROM nightly_jobs n WHERE n.job_id=r.job_id),''),"
+                " r.day, r.ts, r.job_id, r.created_at FROM slack_morning_reports_legacy r"
+            )
+            db.execute("DROP TABLE slack_morning_reports_legacy")
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
