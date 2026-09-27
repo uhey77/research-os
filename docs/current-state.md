@@ -14,7 +14,7 @@ Dockerまでの確認結果は[接続検証記録](nightly-docker-live-check.md)
 flowchart LR
     A[研究リポジトリのTask・commit] --> L
     L --> B[夜間ジョブ台帳・排他取得]
-    B --> C[MacのCodex・専用clone]
+    B --> C[MacのCodex・研究リポジトリの夜間用ブランチ]
     C --> D[差分・検証報告・実験候補]
     D --> E[設定と明示指定がある場合：Docker実験]
     E --> F[結果収集・数値検査]
@@ -35,7 +35,7 @@ flowchart LR
 | 自動収集 | 指標・ログ・出力回収、レポートと配送 | 既存の架空実験で一周を確認 |
 | Daily | 台帳の観測事実とbriefを保存、任意で公開 | ローカルの冪等性・実験完了の反映を検証。実験後の結果と実験前メモを分離済み。実験後のAI考察は未実施 |
 | 夜間ジョブ管理 | 新規：Task revision、JST予定日、期限、取消、排他取得、試行トークン | 合成Taskで二重取得・古い試行・復元時の再実行防止を検証 |
-| MacのCodexランナー | 新規：ChatGPT認証確認、独立clone、JSONL・差分・最終出力、停止 | 実Codexの合成README編集・検証・差分保存・Daily作成を確認。本研究での作業は未検証 |
+| MacのCodexランナー | 新規：ChatGPT認証確認、研究リポジトリの夜間用ブランチ（2026-09-27にcloneから変更）、JSONL・差分・最終出力、停止 | 実Codexの合成README編集・検証・差分保存・Daily作成を確認。本研究での作業は未検証 |
 | 夜間と実験の接続 | 新規：仕様ハッシュ・attempt対応、既存設定の確認、取消・期限の引継ぎ | 実Codex→実Dockerの合成実験1件を確認。結果3.0、VALID、COMPLETED。長時間の夜間連続運転は未検証 |
 | Weekly | 夜間ジョブの属性としてCodexへ振り返りを指示 | 週次の自動登録・実運用評価は未実装・未実施 |
 | Taskの受付操作CLI | cloud-register / cloud-revise / cloud-cancel / cloud-show | Git照合・再送・取消状態をPythonとローカルHTTPで検証。本番のTask登録は未実施 |
@@ -61,7 +61,7 @@ flowchart LR
 - 夜間Dailyの実験前メモと実験後の結果の分離。`nightly report --refresh`による旧版を保持した再生成。
 
 - `nightly register/list/show/revise/run/cancel/recover/resolve/report`。
-- 元の未commit作業を保持する専用clone。固定commit以外の編集は実験コードへ混ぜず、差分をレビューに残す。
+- 研究リポジトリの夜間用ブランチで作業し、既存データ・`.venv`をそのまま使う。trackedの未commit変更があれば起動しない。元のuntrackedファイルは残し、終了時に夜間の変更だけをcommitして元のブランチへ戻す。固定commit以外の編集は実験コードへ混ぜず、差分をレビューに残す。
 - 認証不明・利用枠不足は保留。APIキー環境変数を除外し、有料APIへの切替・自動再試行を設けない。
 - Codexが終わっても、要求された実験の状態を確認するまで夜間ジョブを報告待ちにしない。
 - 夜間台帳とログ・差分のバックアップ。復元後の未完了ジョブはUNKNOWNにする。

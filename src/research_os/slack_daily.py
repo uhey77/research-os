@@ -494,12 +494,7 @@ class Daily:
         pull = self.latest_pull(job["job_id"])
         if pull is None:
             return None
-        directory = job["result"].get("directory")
-        html = (
-            codex_runner.report_html(Path(directory) / "workspace", job["job_id"])
-            if directory
-            else None
-        )
+        html = codex_runner.saved_report(job["result"].get("directory"))
         return {
             "url": pull["url"],
             "branch": pull["branch"],
@@ -680,12 +675,7 @@ class Daily:
                     (job["job_id"], pull["branch"], pull["commit"], pull["url"], now()),
                 )
                 db.commit()
-        directory = job["result"].get("directory")
-        html = (
-            codex_runner.report_html(Path(directory) / "workspace", job["job_id"])
-            if directory
-            else None
-        )
+        html = codex_runner.saved_report(job["result"].get("directory"))
         return {**pull, "html": str(html) if html else None}
 
     def attach_report(self, thread, path, job_id):
@@ -753,7 +743,7 @@ def morning_text(day, job, notion_url=None, *, pull=None, pr_error=None):
                 lines.append(f"\n*変更ファイル*：{shown}")
                 lines.append(f"*PR*：{pull['url']}（`{pull['branch']}`）")
             else:
-                lines.append(f"\n*変更ファイル（未コミット）*：{shown}")
+                lines.append(f"\n*変更ファイル（PR未作成）*：{shown}")
                 lines.append(f"差分：`{Path(result['directory']) / 'changes.patch'}`")
                 if pr_error:
                     lines.append(f"*PR*：作成できませんでした（{shorten(pr_error, 200)}）")
@@ -1040,11 +1030,7 @@ def push_task(repository, project_id, task_id, revision, body, *, branch="main")
     return task_id, commit
 
 
-# ---- 夜間の実装を別ブランチにしてPRを作る -------------------------------------------
-
-
-def pr_branch(job_id):
-    return f"research-os/{job_id}"
+# ---- 夜間用ブランチをpushしてPRを作る ---------------------------------------------
 
 
 def pr_body(job, html_path):
@@ -1076,51 +1062,24 @@ def pr_body(job, html_path):
 
 
 def open_pull_request(repository, job, *, base="main", gh="gh"):
-    """夜間ジョブの専用cloneの変更をcommitし、別ブランチへpushしてPRを作る。
+    """夜間ジョブが研究リポジトリにcommitした夜間用ブランチをpushしてPRを作る。
 
-    変更がなければNoneを返す。専用cloneへの操作は利用者設定を読まないvcs.gitで行い、
-    push・PR作成だけを本人の環境（認証情報）で行う。
+    変更がなければNoneを返す。push・PR作成は本人の環境（認証情報）で行う。
     """
     spec = job["spec"]
-    directory = job["result"].get("directory")
-    workspace = Path(directory) / "workspace" if directory else None
-    if workspace is None or not (workspace / ".git").is_dir():
+    branch = job["result"].get("branch")
+    if not branch:
         return None
-    html = codex_runner.report_html(workspace, job["job_id"])
-    vcs.git(workspace, "add", "--all", error="専用作業領域の変更をまとめられませんでした")
-    if vcs.git(workspace, "status", "--porcelain").strip():
-        name = _config_value(repository, "user.name") or "Research OS"
-        email = _config_value(repository, "user.email") or "research-os@localhost"
-        vcs.git(
-            workspace,
-            "-c",
-            f"user.name={name}",
-            "-c",
-            f"user.email={email}",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "--quiet",
-            "--no-verify",
-            "-m",
-            f"nightly: {spec['task_id']} rev {spec['task_revision']}の実装（{job['job_id']}）",
-            error="専用作業領域の変更をcommitできませんでした",
-        )
-    head = vcs.git(workspace, "rev-parse", "HEAD").decode().strip()
+    if branch != codex_runner.branch_name(job["job_id"]):
+        raise ResearchError("夜間用ブランチの名前がジョブと一致しません")
+    try:
+        head = _user_git(repository, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
+    except ResearchError:
+        # 変更がなかった夜はランナーがブランチを消している。
+        return None
     if head == spec["code_commit"]:
         return None
-    branch = pr_branch(job["job_id"])
-    _user_git(
-        repository,
-        "fetch",
-        "--quiet",
-        "--no-tags",
-        str(workspace),
-        "HEAD",
-        error="専用作業領域の変更を研究リポジトリへ取り込めませんでした",
-    )
-    if _user_git(repository, "rev-parse", "FETCH_HEAD") != head:
-        raise ResearchError("取り込んだcommitが専用作業領域と一致しません")
+    html = codex_runner.saved_report(job["result"].get("directory"))
     # Codexが履歴を書き換えていないこと（登録したTaskのcommitから続いていること）を確かめる。
     _user_git(
         repository,
@@ -1163,13 +1122,6 @@ def open_pull_request(repository, job, *, base="main", gh="gh"):
     if not re.fullmatch(r"https://\S+/pull/\d+", url):
         raise ResearchError("PRのURLを確認できません")
     return {"branch": branch, "commit": head, "url": url, "html": str(html) if html else None}
-
-
-def _config_value(repository, key):
-    try:
-        return _user_git(repository, "config", "--get", key, timeout=10)
-    except ResearchError:
-        return ""
 
 
 def pull_request_state(repository, url, *, gh="gh"):

@@ -39,7 +39,13 @@ work = pathlib.Path.cwd()
 args = sys.argv
 final = pathlib.Path(args[args.index("--output-last-message") + 1])
 prompt = sys.stdin.read()
-(work / "received.json").write_text(json.dumps({"args": args, "prompt": prompt, "keys": sorted(os.environ)}))
+task = json.loads(prompt.splitlines()[-1])
+if mode == "clean":
+    final.write_text(json.dumps({"findings": ["変更なし"], "next_actions": ["なし"], "limitations": ["なし"], "tests": [], "experiment_specs": []}))
+    print(json.dumps({"type": "turn.completed"}))
+    sys.exit(0)
+files = sorted(str(p.relative_to(work)) for p in work.rglob("*") if ".git" not in p.parts)
+(work / "received.json").write_text(json.dumps({"args": args, "prompt": prompt, "keys": sorted(os.environ), "files": files}))
 print(json.dumps({"type": "thread.started", "thread_id": "fake"}), flush=True)
 if mode == "slow":
     time.sleep(30)
@@ -56,9 +62,10 @@ if mode == "missing":
     print(json.dumps({"type": "turn.completed"}))
     sys.exit(0)
 (work / "tracked.txt").write_text("synthetic change\n")
+(work / "research/reports").mkdir(parents=True, exist_ok=True)
+(work / "research/reports" / (task["job_id"] + ".html")).write_text("<html>夜間レポート</html>")
 final.write_text(json.dumps({"findings": ["架空データの検証"], "next_actions": ["本人が差分を確認"], "limitations": ["実研究ではない"], "tests": ["模擬Codex実行のみ"], "experiment_specs": ["experiment.json"] if mode == "experiment" else []}))
 if mode == "experiment":
-    task = json.loads(prompt.splitlines()[-1])
     (work / "experiment.json").write_text(json.dumps({"repository": str(work), "project_id": task["project_id"], "code_commit": task["code_commit"]}))
 print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}}))
 """
@@ -228,8 +235,28 @@ class NightlyTests(unittest.TestCase):
             codex_runner.run(self.store, self.spec["job_id"], executable=self.fake())
         self.assertEqual(self.jobs.get(self.spec["job_id"])["status"], "PENDING")
 
-    def test_real_subprocess_success_keeps_original_dirty_work(self):
+    def branch(self):
+        return codex_runner.branch_name(self.spec["job_id"])
+
+    def test_dirty_tracked_work_is_held_before_codex(self):
         (self.repo / "tracked.txt").write_text("user's uncommitted work\n")
+        original = self.git("symbolic-ref", "HEAD").strip()
+        result = self.run_job()
+        self.assertEqual(result["status"], "HELD", result)
+        self.assertIn("未commitの変更", result["detail"])
+        self.assertNotIn("pid", result["result"])
+        self.assertEqual((self.repo / "tracked.txt").read_text(), "user's uncommitted work\n")
+        self.assertEqual(self.git("symbolic-ref", "HEAD").strip(), original)
+        self.assertEqual(self.git("branch", "--list", self.branch()).strip(), "")
+
+    def test_real_subprocess_success_commits_on_nightly_branch(self):
+        # 本人のuntrackedファイルとGit管理外のデータは、そのまま見えてそのまま残る。
+        (self.repo / "notes.md").write_text("本人のメモ\n")
+        (self.repo / ".git/info/exclude").write_text("data/\n")
+        (self.repo / "data").mkdir()
+        (self.repo / "data/input.csv").write_text("x\n1\n")
+        self.git("config", "user.name", "本人")
+        original = self.git("symbolic-ref", "HEAD").strip()
         with patch.dict(
             os.environ,
             {
@@ -241,20 +268,54 @@ class NightlyTests(unittest.TestCase):
         ):
             result = self.run_job()
         self.assertEqual(result["status"], "REPORT_PENDING", result)
-        self.assertEqual((self.repo / "tracked.txt").read_text(), "user's uncommitted work\n")
+        self.assertEqual(result["result"]["branch"], self.branch())
+        # 研究リポジトリは元のブランチ・内容に戻り、本人のファイルは残る。
+        self.assertEqual(self.git("symbolic-ref", "HEAD").strip(), original)
         self.assertEqual(self.git("rev-parse", "HEAD").strip(), self.commit)
-        directory = Path(result["result"]["directory"])
-        received = json.loads((directory / "workspace/received.json").read_text())
+        self.assertEqual((self.repo / "tracked.txt").read_text(), "original\n")
+        self.assertEqual((self.repo / "notes.md").read_text(), "本人のメモ\n")
+        self.assertEqual((self.repo / "data/input.csv").read_text(), "x\n1\n")
+        self.assertEqual(self.git("status", "--porcelain").strip(), "?? notes.md")
+        # 夜間の変更は登録commitの上に1件積んだ夜間用ブランチにある。
+        branch = self.branch()
+        self.assertEqual(self.git("rev-parse", branch + "^").strip(), self.commit)
+        self.assertEqual(self.git("log", "-1", "--format=%an", branch).strip(), "本人")
+        self.assertEqual(
+            self.git("diff", "--name-only", self.commit, branch).split(),
+            ["received.json", "research/reports/night-001.html", "tracked.txt"],
+        )
+        received = json.loads(self.git("show", branch + ":received.json"))
+        self.assertIn("data/input.csv", received["files"])
+        self.assertIn("notes.md", received["files"])
         self.assertIn(self.spec["objective"], received["prompt"])
+        self.assertIn(branch, received["prompt"])
         for key in ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "BASH_ENV"):
             self.assertNotIn(key, received["keys"])
         self.assertIn('forced_login_method="chatgpt"', received["args"])
         self.assertIn('approval_policy="never"', received["args"])
+        self.assertIn(str(self.repo), received["args"])
         self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", received["args"])
-        self.assertIn("synthetic change", (directory / "changes.patch").read_text())
+        directory = Path(result["result"]["directory"])
+        patch_text = (directory / "changes.patch").read_text()
+        self.assertIn("synthetic change", patch_text)
+        self.assertNotIn("diff --git a/notes.md", patch_text)
         self.assertIn("received.json", (directory / "worktree-status.txt").read_text())
-        self.assertFalse((directory / "workspace/SHOULD_NOT_EXIST").exists())
-        self.assertEqual(codex_runner.git(directory / "workspace", "remote").strip(), b"")
+        self.assertEqual(
+            codex_runner.saved_report(directory).read_text(), "<html>夜間レポート</html>"
+        )
+        self.assertFalse((self.repo / "SHOULD_NOT_EXIST").exists())
+
+    def test_no_changes_leave_no_nightly_branch(self):
+        result = self.run_job("clean")
+        self.assertEqual(result["status"], "REPORT_PENDING", result)
+        self.assertEqual(self.git("branch", "--list", self.branch()).strip(), "")
+        self.assertEqual(self.git("rev-parse", "HEAD").strip(), self.commit)
+
+    def test_existing_nightly_branch_is_held_before_codex(self):
+        self.git("branch", codex_runner.branch_name(self.spec["job_id"]))
+        result = self.run_job()
+        self.assertEqual(result["status"], "HELD", result)
+        self.assertNotIn("pid", result["result"])
 
     def test_commit_only_on_remote_tracking_branch_is_checked_out(self):
         # Slack Dailyは origin/main へpushするため、ローカルブランチに無いcommitも指定される
@@ -276,9 +337,8 @@ class NightlyTests(unittest.TestCase):
         self.save_spec()
         result = self.run_job()
         self.assertEqual(result["status"], "REPORT_PENDING", result)
-        workspace = Path(result["result"]["directory"]) / "workspace"
-        self.assertEqual(codex_runner.git(workspace, "rev-parse", "HEAD").decode().strip(), pushed)
-        self.assertEqual(codex_runner.git(workspace, "remote").strip(), b"")
+        self.assertEqual(self.git("rev-parse", self.branch() + "^").strip(), pushed)
+        self.assertEqual(self.git("rev-parse", "HEAD").strip(), self.commit)
 
     def test_api_auth_is_held_without_exec(self):
         result = self.run_job("api")
@@ -327,6 +387,9 @@ class NightlyTests(unittest.TestCase):
         directory = Path(result["result"]["directory"])
         self.assertTrue((directory / "changes.patch").exists())
         self.assertTrue((directory / "worktree-status.txt").exists())
+        # 停止しても途中の変更を夜間用ブランチへ残し、元のブランチへ戻す。
+        self.assertEqual(self.git("rev-parse", "HEAD").strip(), self.commit)
+        self.assertIn("received.json", self.git("ls-tree", "--name-only", self.branch()))
 
     def test_deadline_stops_process(self):
         self.spec["deadline"] = (datetime.now(UTC) + timedelta(seconds=2)).isoformat()
@@ -415,13 +478,13 @@ class NightlyTests(unittest.TestCase):
         self.assertEqual(first["status"], "FAILED")
         self.assertEqual(codex_runner.report(self.store, self.spec["job_id"]), first)
 
-    def test_backup_preserves_review_logs_but_not_working_clone(self):
+    def test_backup_preserves_review_logs(self):
         result = self.run_job()
         relative = Path(result["result"]["directory"]).relative_to(self.store.root)
         backup = self.root / "backup"
         create_backup(self.store, backup)
         self.assertTrue((backup / relative / "events.jsonl").exists())
-        self.assertFalse((backup / relative / "workspace").exists())
+        self.assertTrue((backup / relative / codex_runner.REPORT_COPY).exists())
         restored = self.root / "restored"
         restore_backup(backup, restored)
         job = NightlyJobs(Store(restored)).get(self.spec["job_id"])

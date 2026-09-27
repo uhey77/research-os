@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from research_os import cloud_bridge, slack_api, slack_daily, websocket
+from research_os import cloud_bridge, codex_runner, slack_api, slack_daily, websocket
 from research_os.clock import JST
 from research_os.nightly_jobs import NightlyJobs
 from research_os.slack_api import SlackError, split_text
@@ -658,15 +658,25 @@ class SlackDailyTests(unittest.TestCase):
         self.run_inbox()
         self.assertIn("実装した", self.prompts[0])
 
-    def workspace(self):
-        """夜間ジョブの専用cloneを再現する（originなし・登録commitで切り離し）。"""
+    def nightly_branch(self, files=None, report=None):
+        """夜間ジョブの結果を再現する（研究リポジトリの夜間用ブランチへcommitし、mainへ戻す）。"""
         directory = self.root / "state" / "nightly" / "job" / "token"
         directory.mkdir(parents=True)
-        workspace = directory / "workspace"
-        git(self.root, "clone", "-q", "--no-local", str(self.repo), str(workspace))
-        git(workspace, "checkout", "-q", "--detach", self.head)
-        git(workspace, "remote", "remove", "origin")
-        return directory, workspace
+        branch = codex_runner.branch_name("synthetic-20990101")
+        git(self.repo, "checkout", "-q", "-b", branch, self.head)
+        for name, text in (files or {}).items():
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text(text)
+        if files:
+            git(self.repo, "add", *files)
+            git(self.repo, "commit", "-qm", "nightly")
+        (directory / "changes.patch").write_bytes(
+            git(self.repo, "diff", "--binary", self.head, branch).encode()
+        )
+        git(self.repo, "checkout", "-q", "main")
+        if report is not None:
+            (directory / codex_runner.REPORT_COPY).write_text(report)
+        return directory, branch
 
     def fake_gh(self, existing=""):
         script = self.root / "gh"
@@ -685,26 +695,26 @@ class SlackDailyTests(unittest.TestCase):
         return script, log
 
     def test_nightly_changes_become_pull_request(self):
-        directory, workspace = self.workspace()
-        (workspace / "src.py").write_text("print('夜間の実装')\n")
-        reports = workspace / "research" / "reports"
-        reports.mkdir(parents=True)
-        (reports / "synthetic-20990101.html").write_text("<html>実装レポート</html>")
-        self.add_job("COMPLETED", directory=str(directory))
+        directory, branch = self.nightly_branch(
+            {
+                "src.py": "print('夜間の実装')\n",
+                "research/reports/synthetic-20990101.html": "<html>実装レポート</html>",
+            },
+            report="<html>実装レポート</html>",
+        )
+        self.add_job("COMPLETED", directory=str(directory), branch=branch)
         job = NightlyJobs(self.store).get("synthetic-20990101")
-        git(self.repo, "config", "user.name", "本人")
         gh, log = self.fake_gh()
         pull = slack_daily.open_pull_request(self.repo, job, gh=gh)
         self.assertEqual(pull["branch"], "research-os/synthetic-20990101")
         self.assertEqual(pull["url"], "https://github.com/example/research/pull/7")
-        self.assertTrue(pull["html"].endswith("research/reports/synthetic-20990101.html"))
-        # mainには入れず、登録したTaskのcommitの上に1件積んだブランチをpushする。
+        self.assertEqual(pull["html"], str(directory / codex_runner.REPORT_COPY))
+        # mainには入れず、登録したTaskのcommitの上に積んだ夜間用ブランチをそのままpushする。
         self.assertEqual(git(self.origin, "rev-parse", "main").strip(), self.head)
-        branch = pull["branch"]
+        self.assertEqual(git(self.origin, "rev-parse", branch).strip(), pull["commit"])
         self.assertEqual(git(self.origin, "rev-parse", branch + "^").strip(), self.head)
         files = git(self.origin, "diff", "--name-only", self.head, branch).split()
         self.assertEqual(files, ["research/reports/synthetic-20990101.html", "src.py"])
-        self.assertEqual(git(self.origin, "log", "-1", "--format=%an", branch).strip(), "本人")
         calls = log.read_text()
         self.assertIn("pr create --base main --head research-os/synthetic-20990101", calls)
         body = (self.root / "pr-body.md").read_text()
@@ -717,20 +727,33 @@ class SlackDailyTests(unittest.TestCase):
         self.assertNotIn("pr create", log.read_text())
 
     def test_no_changes_means_no_pull_request(self):
-        directory, _ = self.workspace()
-        self.add_job("COMPLETED", directory=str(directory))
+        # 変更がなかった夜はランナーがブランチを消している。ブランチが登録commitのままでも同じ。
+        directory = self.root / "state" / "nightly" / "job" / "token"
+        directory.mkdir(parents=True)
+        self.add_job("COMPLETED", directory=str(directory), branch="research-os/synthetic-20990101")
         job = NightlyJobs(self.store).get("synthetic-20990101")
         gh, log = self.fake_gh()
         self.assertIsNone(slack_daily.open_pull_request(self.repo, job, gh=gh))
+        git(self.repo, "branch", "research-os/synthetic-20990101", self.head)
+        self.assertIsNone(slack_daily.open_pull_request(self.repo, job, gh=gh))
         self.assertFalse(log.exists())
 
+    def test_branch_not_matching_job_is_not_pushed(self):
+        directory, _ = self.nightly_branch({"src.py": "x\n"})
+        self.add_job("COMPLETED", directory=str(directory), branch="main")
+        job = NightlyJobs(self.store).get("synthetic-20990101")
+        gh, _ = self.fake_gh()
+        with self.assertRaises(ResearchError):
+            slack_daily.open_pull_request(self.repo, job, gh=gh)
+
     def test_rewritten_history_is_not_pushed(self):
-        directory, workspace = self.workspace()
-        git(workspace, "checkout", "-q", "--orphan", "other")
-        (workspace / "src.py").write_text("x\n")
-        git(workspace, "add", "--all")
-        git(workspace, "commit", "-qm", "rewrite")
-        self.add_job("COMPLETED", directory=str(directory))
+        branch = codex_runner.branch_name("synthetic-20990101")
+        git(self.repo, "checkout", "-q", "--orphan", branch)
+        (self.repo / "src.py").write_text("x\n")
+        git(self.repo, "add", "src.py")
+        git(self.repo, "commit", "-qm", "rewrite")
+        git(self.repo, "checkout", "-q", "-f", "main")
+        self.add_job("COMPLETED", branch=branch)
         job = NightlyJobs(self.store).get("synthetic-20990101")
         gh, _ = self.fake_gh()
         with self.assertRaises(ResearchError):
@@ -738,16 +761,8 @@ class SlackDailyTests(unittest.TestCase):
         self.assertNotIn("research-os/", git(self.origin, "branch", "--list"))
 
     def test_morning_links_pull_request_and_attaches_report(self):
-        directory, workspace = self.workspace()
-        (workspace / "src.py").write_text("x\n")
-        reports = workspace / "research" / "reports"
-        reports.mkdir(parents=True)
-        (reports / "synthetic-20990101.html").write_text("<html></html>")
-        git(workspace, "add", "--all")
-        (directory / "changes.patch").write_bytes(
-            git(workspace, "diff", "--cached", "--binary", self.head).encode()
-        )
-        self.add_job("COMPLETED", directory=str(directory))
+        directory, branch = self.nightly_branch({"src.py": "x\n"}, report="<html></html>")
+        self.add_job("COMPLETED", directory=str(directory), branch=branch)
         opened = []
 
         def open_pr(repository, job):
@@ -759,18 +774,15 @@ class SlackDailyTests(unittest.TestCase):
         text = self.slack.posts[0]["text"]
         self.assertIn("*PR*：https://g/pull/1", text)
         self.assertIn("「マージ」と返信", text)
-        self.assertNotIn("未コミット", text)
+        self.assertNotIn("PR未作成", text)
         self.assertEqual(self.slack.uploads[0]["thread_ts"], ts)
-        self.assertTrue(self.slack.uploads[0]["path"].endswith("synthetic-20990101.html"))
+        self.assertEqual(self.slack.uploads[0]["path"], str(directory / codex_runner.REPORT_COPY))
         # 2回目以降は記録したPRを使い、作り直さない。
         self.daily.pull_request(NightlyJobs(self.store).get("synthetic-20990101"))
         self.assertEqual(opened, ["synthetic-20990101"])
 
     def test_missing_file_scope_is_explained_in_thread(self):
-        directory, workspace = self.workspace()
-        reports = workspace / "research" / "reports"
-        reports.mkdir(parents=True)
-        (reports / "synthetic-20990101.html").write_text("<html></html>")
+        directory, _ = self.nightly_branch(report="<html></html>")
         self.add_job("COMPLETED", directory=str(directory))
         self.daily.open_pr = lambda repository, job: {
             "branch": "b",
@@ -784,13 +796,8 @@ class SlackDailyTests(unittest.TestCase):
         self.assertIn("files:write", self.slack.posts[-1]["text"])
 
     def test_pull_request_failure_keeps_local_diff_in_report(self):
-        directory, workspace = self.workspace()
-        (workspace / "src.py").write_text("x\n")
-        git(workspace, "add", "--all")
-        (directory / "changes.patch").write_bytes(
-            git(workspace, "diff", "--cached", "--binary", self.head).encode()
-        )
-        self.add_job("COMPLETED", directory=str(directory))
+        directory, branch = self.nightly_branch({"src.py": "x\n"})
+        self.add_job("COMPLETED", directory=str(directory), branch=branch)
 
         def broken(repository, job):
             raise ResearchError("pushに失敗しました")
@@ -798,7 +805,7 @@ class SlackDailyTests(unittest.TestCase):
         self.daily.open_pr = broken
         self.daily.morning()
         text = self.slack.posts[0]["text"]
-        self.assertIn("変更ファイル（未コミット）", text)
+        self.assertIn("変更ファイル（PR未作成）", text)
         self.assertIn("PR*：作成できませんでした（pushに失敗しました）", text)
 
     def test_morning_defers_running_job_until_noon(self):
