@@ -15,6 +15,18 @@ from research_os.nightly_jobs import NightlyJobs
 from research_os.validation import ResearchError
 
 
+def register_in_daily(store, spec):
+    """Slack Dailyの「登録」が完了した状態を記録する。"""
+    with store.connection() as db:
+        db.execute(
+            "INSERT INTO slack_proposals (thread_ts, body_json, status, task_id, task_revision,"
+            " commit_sha, job_id, created_at, updated_at)"
+            " VALUES ('1.1', '{}', 'REGISTERED', ?, ?, ?, ?, '', '')",
+            (spec["task_id"], spec["task_revision"], spec["code_commit"], spec["job_id"]),
+        )
+        db.commit()
+
+
 class ServiceTests(unittest.TestCase):
     def setUp(self):
         self.base = test_cloud_bridge.BridgeTests()
@@ -40,15 +52,7 @@ class ServiceTests(unittest.TestCase):
         self.addCleanup(self.mock.stop)
 
     def register_in_daily(self, spec):
-        """Slack Dailyの「登録」が完了した状態を記録する。"""
-        with self.store.connection() as db:
-            db.execute(
-                "INSERT INTO slack_proposals (thread_ts, body_json, status, task_id, task_revision,"
-                " commit_sha, job_id, created_at, updated_at)"
-                " VALUES ('1.1', '{}', 'REGISTERED', ?, ?, ?, ?, '', '')",
-                (spec["task_id"], spec["task_revision"], spec["code_commit"], spec["job_id"]),
-            )
-            db.commit()
+        register_in_daily(self.store, spec)
 
     def poll(self):
         return nightly_service.poll(

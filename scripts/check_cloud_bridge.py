@@ -14,6 +14,7 @@ from research_os.cli import main  # noqa: E402
 from research_os.nightly_jobs import NightlyJobs  # noqa: E402
 from research_os.validation import canonical  # noqa: E402
 from test_cloud_bridge import install_task  # noqa: E402
+from test_nightly_service import register_in_daily  # noqa: E402
 
 fixture = test_nightly.NightlyTests()
 fixture.setUp()
@@ -75,6 +76,8 @@ try:
         assert command("cloud-cancel", spec["job_id"])["cancel_effect"] == "CANCELLED"
         assert NightlyJobs(fixture.store).list() == []
         sys.exit(0)
+    # 夜間ジョブはSlack Dailyで登録したTaskだけを実行する。
+    register_in_daily(fixture.store, spec)
     result = nightly_service.poll(
         fixture.store,
         config,
