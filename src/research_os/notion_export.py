@@ -9,16 +9,21 @@ from .validation import ResearchError, canonical, digest
 
 
 def notion_report_text(record):
-    """Notionへ載せる自動レポート本文。本人欄を除き、ローカルリンクは名前だけ残す。"""
+    """Notionへ載せる自動レポート本文。
+
+    ページのタイトルと重なる先頭の見出しと本人欄を除き、ローカルリンクは名前だけ残す。
+    """
     report = render_report(record).split("## 本人の考察・判断", 1)[0]
+    if report.startswith("# "):
+        report = report.split("\n", 1)[1] if "\n" in report else ""
     # Local relative links would be broken on Notion; retain their labels only.
     return re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1（出典はローカル保存）", report)
 
 
 def _notion_report(record):
     """Convert our deterministic report tables; never attach local evidence files."""
-    lines = notion_report_text(record).splitlines()[1:]
-    output = ["## 自動レポート"]
+    lines = notion_report_text(record).splitlines()
+    output = []
     in_table = False
     for line in lines:
         if line.startswith("|"):
@@ -38,7 +43,7 @@ def _notion_report(record):
             if in_table:
                 output.append("</table>")
                 in_table = False
-            output.append("#" + line if line.startswith("## ") else line)
+            output.append(line)
     if in_table:
         output.append("</table>")
     return "\n".join(output).strip()
@@ -101,17 +106,19 @@ def export_notion(store, project_id, experiment_id, destination, data_source_id,
         "date:日付:start": kind_for(record).notion_date(record),
         "date:日付:is_datetime": 0,
     }
-    content = (
-        body
-        + f"\n\n検査済み条件：{valid}/{planned}"
-        + (
-            "（コマンド終了後の出力検査）。\n"
-            if executed
-            else "（Research OSによる実験の実行完了件数ではありません）。\n"
+    content = body + "\n\n"
+    if kind_for(record).notion_provenance:
+        content += (
+            f"検査済み条件：{valid}/{planned}"
+            + (
+                "（コマンド終了後の出力検査）。\n"
+                if executed
+                else "（Research OSによる実験の実行完了件数ではありません）。\n"
+            )
+            + f"元データのハッシュ：{record['snapshot_hash']}\n\n"
         )
-        + f"元データのハッシュ：{record['snapshot_hash']}\n\n"
-        + "## 本人メモ\nここは本人の考察・判断を記入する欄です。自動更新の対象外です。"
-    )
+    # 区切り線より下は本人が自由に書く欄。自動更新では触れない。
+    content += "---\n"
     request = {
         "parent": {"data_source_id": data_source_id},
         "pages": [{"properties": properties, "content": content}],
