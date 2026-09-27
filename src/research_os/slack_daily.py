@@ -30,15 +30,10 @@ from .store import atomic_write
 from .text import shorten
 from .validation import ResearchError, canonical, identifier, parse_json
 
-CONFIG_FIELDS = {
-    "team_id",
-    "channel_id",
-    "user_id",
-    "project_id",
-    "morning_time",
-    "night_start",
-    "night_deadline",
-}
+# 全研究で共通の項目と、研究（チャンネル）ごとの項目。
+CONFIG_FIELDS = {"team_id", "user_id", "studies"}
+STUDY_FIELDS = {"channel_id", "project_id", "morning_time", "night_start", "night_deadline"}
+MAX_STUDIES = 16
 REGISTER = re.compile(r"(登録|登録して|登録する|これで登録|登録お願いします)(ください)?[。!！]?")
 CANCEL = re.compile(r"(取消|取り消し|取り消して|今夜は取消)(ください)?[。!！]?")
 # 昨夜のPRが未マージでも、昨夜の変更を含めずに今夜のTaskを登録する。
@@ -89,24 +84,70 @@ SYNC_INTERVAL = 10 * 60
 
 
 def configuration(path):
+    """Slack Dailyの設定を読み、`studies`（研究ごとの設定）の形にそろえて返す。
+
+    1研究だけの旧形式（channel_id・project_id等を直下に書く）もそのまま読める。
+    """
     value = parse_json(Path(path).read_bytes())
-    if not isinstance(value, dict) or set(value) - {"chat_codex"} != CONFIG_FIELDS:
+    if not isinstance(value, dict):
+        raise ResearchError("Slack Daily設定の項目が不正です")
+    if "studies" not in value and STUDY_FIELDS <= set(value):
+        value = {
+            **{k: v for k, v in value.items() if k not in STUDY_FIELDS},
+            "studies": [{k: value[k] for k in STUDY_FIELDS}],
+        }
+    if set(value) - {"chat_codex"} != CONFIG_FIELDS:
         raise ResearchError("Slack Daily設定の項目が不正です")
     # 任意：壁打ちに使うCodexのモデル・推論レベル。
     codex_runner.model_settings(value.get("chat_codex"))
-    if not re.fullmatch(r"T[A-Z0-9]+", value["team_id"]) or not re.fullmatch(
-        r"[CG][A-Z0-9]+", value["channel_id"]
-    ):
-        raise ResearchError("Slackのワークスペース・チャンネルIDが不正です")
-    if not re.fullmatch(r"[UW][A-Z0-9]+", value["user_id"]):
+    if not _slack_id(r"T[A-Z0-9]+", value["team_id"]):
+        raise ResearchError("SlackのワークスペースIDが不正です")
+    if not _slack_id(r"[UW][A-Z0-9]+", value["user_id"]):
         raise ResearchError("SlackのユーザーIDが不正です")
-    identifier(value["project_id"], "project_id")
-    for key in ("morning_time", "night_start", "night_deadline"):
-        try:
-            clock_time.fromisoformat(value[key])
-        except (TypeError, ValueError) as exc:
-            raise ResearchError(f"{key}はHH:MM形式で指定してください") from exc
+    studies = value["studies"]
+    if not isinstance(studies, list) or not 1 <= len(studies) <= MAX_STUDIES:
+        raise ResearchError(f"studiesには1〜{MAX_STUDIES}件の研究を指定してください")
+    for study in studies:
+        if not isinstance(study, dict) or set(study) != STUDY_FIELDS:
+            raise ResearchError("studiesの項目が不正です")
+        if not _slack_id(r"[CG][A-Z0-9]+", study["channel_id"]):
+            raise ResearchError("SlackのチャンネルIDが不正です")
+        identifier(study["project_id"], "project_id")
+        for key in ("morning_time", "night_start", "night_deadline"):
+            try:
+                clock_time.fromisoformat(study[key])
+            except (TypeError, ValueError) as exc:
+                raise ResearchError(f"{key}はHH:MM形式で指定してください") from exc
+    for key in ("channel_id", "project_id"):
+        if len({study[key] for study in studies}) != len(studies):
+            raise ResearchError(f"研究ごとに別の{key}を指定してください")
     return value
+
+
+def _slack_id(pattern, value):
+    return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+
+
+def study_configs(config):
+    """研究ごとの `Daily` に渡す設定。共通の項目に、その研究の項目を重ねる。"""
+    shared = {k: v for k, v in config.items() if k != "studies"}
+    return [{**shared, **study} for study in config["studies"]]
+
+
+def adopt_legacy(store, config):
+    """1研究だった頃の受信箱・朝の報告（チャンネル・projectが空）を先頭の研究に引き継ぐ。"""
+    first = config["studies"][0]
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            "UPDATE slack_inbox SET channel_id=? WHERE channel_id=''", (first["channel_id"],)
+        )
+        db.execute(
+            "UPDATE OR IGNORE slack_morning_reports SET project_id=? WHERE project_id=''",
+            (first["project_id"],),
+        )
+        db.execute("DELETE FROM slack_morning_reports WHERE project_id=''")
+        db.commit()
 
 
 def is_command(pattern, text):
@@ -167,8 +208,9 @@ class Daily:
             return False
         with self.store.connection() as db:
             changed = db.execute(
-                "INSERT OR IGNORE INTO slack_inbox VALUES (?,?,?,?,'PENDING','',?,?)",
-                (ts, thread, event["user"], text, now(), now()),
+                "INSERT OR IGNORE INTO slack_inbox (ts, thread_ts, user_id, text, status,"
+                " created_at, updated_at, channel_id) VALUES (?,?,?,?,'PENDING',?,?,?)",
+                (ts, thread, event["user"], text, now(), now(), self.config["channel_id"]),
             ).rowcount
             db.commit()
         return changed == 1
@@ -177,7 +219,10 @@ class Daily:
         with self.store.connection() as db:
             return [
                 dict(r)
-                for r in db.execute("SELECT * FROM slack_inbox WHERE status='PENDING' ORDER BY ts")
+                for r in db.execute(
+                    "SELECT * FROM slack_inbox WHERE status='PENDING' AND channel_id=? ORDER BY ts",
+                    (self.config["channel_id"],),
+                )
             ]
 
     def _finish(self, ts, status, detail=""):
@@ -613,7 +658,10 @@ class Daily:
         if current.time() < clock_time.fromisoformat(self.config["morning_time"]):
             return None
         with self.store.connection() as db:
-            if db.execute("SELECT 1 FROM slack_morning_reports WHERE day=?", (day,)).fetchone():
+            if db.execute(
+                "SELECT 1 FROM slack_morning_reports WHERE project_id=? AND day=?",
+                (self.config["project_id"], day),
+            ).fetchone():
                 return None
         jobs = [
             j
@@ -642,8 +690,8 @@ class Daily:
         self._remember(ts, ts, "assistant", text)
         with self.store.connection() as db:
             db.execute(
-                "INSERT OR IGNORE INTO slack_morning_reports VALUES (?,?,?,?)",
-                (day, ts, job["job_id"] if job else None, now()),
+                "INSERT OR IGNORE INTO slack_morning_reports VALUES (?,?,?,?,?)",
+                (self.config["project_id"], day, ts, job["job_id"] if job else None, now()),
             )
             db.commit()
         if job and pull and pull.get("html"):

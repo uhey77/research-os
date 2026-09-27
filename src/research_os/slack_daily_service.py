@@ -1,6 +1,7 @@
 """Slack Daily の常駐処理（launchd の KeepAlive で起動する）。
 
 Socket Mode で本人の投稿を受け取り、別スレッドで壁打ち・登録・朝の報告を順番に処理する。
+研究ごとにチャンネルを分け、投稿はチャンネルで研究（`Daily`）へ振り分ける。
 Slackには受信直後に応答（ack）し、処理の完了を待たない。受信した投稿はSQLiteに保存
 してから処理するため、再起動しても未処理の投稿は失われない。
 """
@@ -12,7 +13,7 @@ import time
 from pathlib import Path
 from uuid import UUID
 
-from . import cloud_bridge, codex_runner, launchd, slack_api
+from . import cloud_bridge, codex_runner, launchd, slack_api, slack_daily
 from .clock import now
 from .daily import DAILY_PROJECT
 from .nightly_service import token_file
@@ -50,9 +51,9 @@ def notion_daily(store, job_id):
 
 
 class Service:
-    def __init__(self, store, daily, app_client, *, status_path):
+    def __init__(self, store, dailies, app_client, *, status_path):
         self.store = store
-        self.daily = daily
+        self.dailies = {daily.config["channel_id"]: daily for daily in dailies}
         self.app_client = app_client
         self.status_path = status_path
         self.wake = threading.Event()
@@ -67,19 +68,31 @@ class Service:
 
     def worker(self):
         while not self.stopping.is_set():
-            try:
-                self.daily.refresh_local()
-                self.daily.morning(publish_notion=lambda job_id: notion_daily(self.store, job_id))
-                for row in self.daily.pending():
-                    if self.stopping.is_set():
-                        break
-                    self.daily.process(row)
-            except Exception as exc:
-                # SlackErrorはAPIのエラーコードだけを持つ（トークン・本文は含まない）。
-                code = getattr(exc, "code", None)
-                self.status(worker_error=type(exc).__name__ + (f": {code}" if code else ""))
+            errors = {}
+            for daily in self.dailies.values():
+                if self.stopping.is_set():
+                    break
+                # ある研究の失敗で、他の研究の朝の報告・返信を止めない。
+                try:
+                    self.run_once(daily)
+                except Exception as exc:
+                    # SlackErrorはAPIのエラーコードだけを持つ（トークン・本文は含まない）。
+                    code = getattr(exc, "code", None)
+                    errors[daily.config["project_id"]] = type(exc).__name__ + (
+                        f": {code}" if code else ""
+                    )
+            if errors:
+                self.status(worker_error=errors)
             self.wake.wait(30)
             self.wake.clear()
+
+    def run_once(self, daily):
+        daily.refresh_local()
+        daily.morning(publish_notion=lambda job_id: notion_daily(self.store, job_id))
+        for row in daily.pending():
+            if self.stopping.is_set():
+                break
+            daily.process(row)
 
     def handle(self, ws, raw):
         message = json.loads(raw)
@@ -92,7 +105,8 @@ class Service:
             return False
         if kind == "events_api":
             event = (message.get("payload") or {}).get("event")
-            if self.daily.accept(event):
+            daily = self.dailies.get(event.get("channel")) if isinstance(event, dict) else None
+            if daily is not None and daily.accept(event):
                 self.wake.set()
         return True
 
@@ -137,15 +151,12 @@ def build(args):
         token_file(args.intake_token_file),
         token_name="RESEARCH_OS_INTAKE_TOKEN",
     )
-    daily = Daily(
-        store,
-        config,
-        args.bridge_config,
-        bot,
-        codex=args.codex,
-        intake_client=intake_client,
-    )
-    return Service(store, daily, app, status_path=store.root / "slack-daily-status.json")
+    slack_daily.adopt_legacy(store, config)
+    dailies = [
+        Daily(store, study, args.bridge_config, bot, codex=args.codex, intake_client=intake_client)
+        for study in slack_daily.study_configs(config)
+    ]
+    return Service(store, dailies, app, status_path=store.root / "slack-daily-status.json")
 
 
 def launchd_write(store, config_path, bridge_path, intake_token_path, output, *, codex="codex"):
