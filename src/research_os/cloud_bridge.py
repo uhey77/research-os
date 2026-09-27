@@ -9,48 +9,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from contextlib import contextmanager
-from pathlib import Path
 from uuid import uuid4
 
-from . import codex_runner, net, task_refs
+from . import codex_runner, net, settings, task_refs
 from .clock import now
 from .nightly_jobs import NightlyJobs, timestamp
 from .store import atomic_write
-from .validation import ResearchError, canonical, digest, identifier, parse_json
+from .validation import ResearchError, canonical, digest, identifier
 
 
-def configuration(path):
-    value = parse_json(Path(path).read_bytes())
-    if not isinstance(value, dict) or set(value) - {"codex"} != {"base_url", "mac_id", "projects"}:
-        raise ResearchError("接続設定はbase_url・mac_id・projectsを指定してください")
-    # 任意：夜間実装に使うCodexのモデル・推論レベル。
-    codex_runner.model_settings(value.get("codex"))
-    base = value["base_url"]
-    if not isinstance(base, str):
-        raise ResearchError("base_urlが不正です")
-    url = urllib.parse.urlsplit(base)
-    if (
-        url.username
-        or url.password
-        or url.query
-        or url.fragment
-        or url.path not in {"", "/"}
-        or not url.hostname
-        or (
-            url.scheme != "https"
-            and not (url.scheme == "http" and url.hostname in {"127.0.0.1", "localhost", "::1"})
-        )
-    ):
-        raise ResearchError("接続先はHTTPS origin、ローカル検証のみloopback HTTPです")
-    value["base_url"] = base.rstrip("/")
-    identifier(value["mac_id"], "mac_id")
-    if not isinstance(value["projects"], dict) or not value["projects"]:
-        raise ResearchError("許可projectとローカルrepository・code_commitが必要です")
-    for project, local in value["projects"].items():
-        identifier(project, "project_id")
-        if not isinstance(local, dict) or set(local) != {"repository", "code_commit"}:
-            raise ResearchError("projectにはrepositoryとcode_commitだけを指定してください")
-    return value
+def configuration(path) -> settings.BridgeConfig:
+    return settings.load(settings.BridgeConfig, path, "接続設定")
 
 
 class HTTPStatusError(ResearchError):
@@ -170,13 +139,15 @@ def exclusive(store):
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
-def check_remote(response, spec, config, *, status=None, token_required=False):
+def check_remote(
+    response, spec, config: settings.BridgeConfig, *, status=None, token_required=False
+):
     job = response.get("job")
     cloud_spec = task_refs.reference(spec)
     if (
         not isinstance(job, dict)
         or job.get("spec") != cloud_spec
-        or job.get("owner") != config["mac_id"]
+        or job.get("owner") != config.mac_id
         or job.get("cancel_requested") is not False
         or (status is not None and job.get("status") != status)
         or type(job.get("lease_until")) not in {int, float}
@@ -197,7 +168,7 @@ def check_remote(response, spec, config, *, status=None, token_required=False):
 class Monitor:
     """Keep the cloud lease while clone/preflight/report block the main thread."""
 
-    def __init__(self, client, job_id, token, spec, config):
+    def __init__(self, client, job_id, token, spec, config: settings.BridgeConfig):
         self.client, self.job_id, self.token = client, job_id, token
         self.spec, self.config = spec, config
         self.stopped, self.failed = threading.Event(), threading.Event()
@@ -350,12 +321,12 @@ def _run(
 ):
     identifier(job_id, "job_id")
     config = configuration(config_path)
-    client = client or Client(config["base_url"], os.environ.get("RESEARCH_OS_MAC_TOKEN"))
+    client = client or Client(config.base_url, os.environ.get("RESEARCH_OS_MAC_TOKEN"))
     with exclusive(store):
         journal, jobs = Journal(store), NightlyJobs(store)
         previous = journal.get(job_id)
         if previous:
-            if previous["base_url"] != config["base_url"]:
+            if previous["base_url"] != config.base_url:
                 raise ResearchError("保存済み接続先と設定が異なります")
             if previous["phase"] == "FINISH_PENDING":
                 return deliver(client, journal, previous)
@@ -385,7 +356,7 @@ def _run(
             raise ResearchError("開始可能なTaskではありません")
         if any(j["job_id"] == job_id for j in jobs.list()):
             raise ResearchError("同名のローカルジョブがあります。自動で紐付けません")
-        journal.reserve(job_id, config["base_url"], spec)
+        journal.reserve(job_id, config.base_url, spec)
         monitor = None
         try:
             path = store.root / "nightly" / job_id / "cloud-spec.json"
@@ -426,7 +397,7 @@ def _run(
                 run_experiments=run_experiments,
                 claimed_token=local_job["attempt_token"],
                 cancelled=monitor.cancelled,
-                model=config.get("codex"),
+                model=config.codex,
             )
             if not monitor.cancelled() and result["status"] != "UNKNOWN":
                 result = codex_runner.report(store, job_id)
@@ -470,11 +441,11 @@ def resolve(store, job_id, config_path, note, *, client=None):
     if not isinstance(note, str) or not note.strip() or len(note) > 1000:
         raise ResearchError("停止・照合結果を1〜1000文字のnoteで記録してください")
     config = configuration(config_path)
-    client = client or Client(config["base_url"], os.environ.get("RESEARCH_OS_MAC_TOKEN"))
+    client = client or Client(config.base_url, os.environ.get("RESEARCH_OS_MAC_TOKEN"))
     with exclusive(store):
         journal = Journal(store)
         row = journal.get(job_id)
-        if not row or row["base_url"] != config["base_url"] or row["phase"] == "ACK":
+        if not row or row["base_url"] != config.base_url or row["phase"] == "ACK":
             raise ResearchError("照合対象の接続記録がありません")
         local = next((j for j in NightlyJobs(store).list() if j["job_id"] == job_id), None)
         if local is not None and local["status"] not in {

@@ -53,7 +53,7 @@ def notion_daily(store, job_id):
 class Service:
     def __init__(self, store, dailies, app_client, *, status_path):
         self.store = store
-        self.dailies = {daily.config["channel_id"]: daily for daily in dailies}
+        self.dailies = {daily.config.channel_id: daily for daily in dailies}
         self.app_client = app_client
         self.status_path = status_path
         self.wake = threading.Event()
@@ -78,7 +78,7 @@ class Service:
                 except Exception as exc:
                     # SlackErrorはAPIのエラーコードだけを持つ（トークン・本文は含まない）。
                     code = getattr(exc, "code", None)
-                    errors[daily.config["project_id"]] = type(exc).__name__ + (
+                    errors[daily.config.project_id] = type(exc).__name__ + (
                         f": {code}" if code else ""
                     )
             if errors:
@@ -147,14 +147,14 @@ def build(args):
     app = slack_api.Client(slack_api.read_token(store, "app"))
     bridge = cloud_bridge.configuration(args.bridge_config)
     intake_client = cloud_bridge.Client(
-        bridge["base_url"],
+        bridge.base_url,
         token_file(args.intake_token_file),
         token_name="RESEARCH_OS_INTAKE_TOKEN",
     )
     slack_daily.adopt_legacy(store, config)
     dailies = [
         Daily(store, study, args.bridge_config, bot, codex=args.codex, intake_client=intake_client)
-        for study in slack_daily.study_configs(config)
+        for study in config.dailies()
     ]
     return Service(store, dailies, app, status_path=store.root / "slack-daily-status.json")
 

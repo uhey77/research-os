@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .clock import JST
 from .nightly_jobs import validate
+from .settings import BridgeConfig
 from .validation import ResearchError, identifier, parse_json
 from .vcs import git
 
@@ -99,32 +100,30 @@ def read_body(repository, commit, task_id, project_id):
     return body
 
 
-def materialize(value, config):
+def materialize(value, config: BridgeConfig):
     value = validate_reference(value)
-    local = config["projects"].get(value["project_id"])
-    if not local or value["code_commit"] != local["code_commit"]:
+    local = config.projects.get(value["project_id"])
+    if not local or value["code_commit"] != local.code_commit:
         raise ResearchError("Taskのproject・commitがMacの許可設定と一致しません")
-    body = read_body(
-        local["repository"], value["code_commit"], value["task_id"], value["project_id"]
-    )
+    body = read_body(local.repository, value["code_commit"], value["task_id"], value["project_id"])
     if type(body["task_revision"]) is not int or body["task_revision"] != value["task_revision"]:
         raise ResearchError("Git内のTask revisionが受付参照と一致しません")
     return validate(
         {
             **{k: v for k, v in value.items() if k not in {"schema_version", "task_path"}},
             "schema_version": 1,
-            "repository": local["repository"],
+            "repository": local.repository,
             **{k: body[k] for k in TEXT_FIELDS},
         }
     )
 
 
-def build(config, project_id, task_id, job_id, not_before, deadline, *, weekly=False):
+def build(config: BridgeConfig, project_id, task_id, job_id, not_before, deadline, *, weekly=False):
     identifier(project_id, "project_id")
-    local = config["projects"].get(project_id)
+    local = config.projects.get(project_id)
     if not local:
         raise ResearchError("許可projectではありません")
-    body = read_body(local["repository"], local["code_commit"], task_id, project_id)
+    body = read_body(local.repository, local.code_commit, task_id, project_id)
     try:
         start, end = (datetime.fromisoformat(v) for v in (not_before, deadline))
         if start.tzinfo is None or end.tzinfo is None:
@@ -140,7 +139,7 @@ def build(config, project_id, task_id, job_id, not_before, deadline, *, weekly=F
         "task_id": task_id,
         "task_revision": body["task_revision"],
         "task_path": task_path(task_id),
-        "code_commit": local["code_commit"],
+        "code_commit": local.code_commit,
         "not_before": start.isoformat(timespec="milliseconds"),
         "deadline": end.isoformat(timespec="milliseconds"),
         "weekly": weekly,

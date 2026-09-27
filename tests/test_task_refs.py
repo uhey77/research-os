@@ -34,7 +34,7 @@ class TaskReferenceTests(unittest.TestCase):
         )
         sha = self.fixture.git("rev-parse", "HEAD").strip()
         self.ref["code_commit"] = sha
-        self.config["projects"]["synthetic"]["code_commit"] = sha
+        self.config = self.config.with_commit("synthetic", sha)
 
     def test_reference_contains_no_task_body_or_local_path(self):
         for key in task_refs.TEXT_FIELDS | {"repository"}:
