@@ -35,14 +35,17 @@ uv run python -m unittest discover -s tests -v
 ## 開発時の検証
 
 ```bash
-uv run ruff format --check src tests
-uv run ruff check src tests
+uv run ruff format --check src tests scripts
+uv run ruff check src tests scripts
 uv run ty check
 uv run python -m unittest discover -s tests -v
+(cd cloudflare/intake && npm ci && npm test)
 ```
 
-整形を適用するときは `uv run ruff format src tests` を使います。
-ruff・tyともにPython 3.14を対象とし、`src` と `tests` を検査します。
+整形を適用するときは `uv run ruff format src tests scripts` を使います。
+ruffは `src`・`tests`・`scripts`、tyは `src` と `tests` をPython 3.14を対象に検査します。
+Workerのテストはリポジトリ直下の `.venv` のPythonを使うため、先に `uv sync --locked` が必要です。
+同じ検査はGitHub Actions（`.github/workflows/ci.yml`）でpush・PRごとに実行します。実Codex・実Docker・秘密情報が必要な `scripts/check_live_*` はCIでは実行しません。
 設定の参照：[ruff公式](https://docs.astral.sh/ruff/configuration/)、[ty公式](https://docs.astral.sh/ty/reference/configuration/)。
 
 ## 研究固有の処理を追加するとき
