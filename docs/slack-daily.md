@@ -71,7 +71,8 @@ push後に受付APIへの登録で失敗しても、もう一度`登録`と返�
   - 早送りでuntrackedファイルが上書きされる（gitが拒否する）。
 - 取得・更新に失敗しても、壁打ち・マージ・登録は止めない。
 - 壁打ちのCodexには、fetch直後の`origin/main`・手元の`main`・作業ツリーのブランチ・同期結果を渡し、マージの反映は`origin/main`で判断するよう指示している。
-- 注意：`main`で実験を実行中にマージすると、その作業ツリーのコードが途中で新しくなる。長い実験は別ブランチか専用cloneで行う。
+- 注意：`main`で実験を実行中にマージすると、その作業ツリーのコードが途中で新しくなる。長い実験は別ブランチで行う。
+- 夜間ジョブの実行中は研究リポジトリが夜間用ブランチになっている。`main`はcheckoutされていないので、作業ツリーに触れずrefだけ進める。
 
 ### 夜間の実装はPRにする
 
@@ -79,8 +80,8 @@ push後に受付APIへの登録で失敗しても、もう一度`登録`と返�
 
 - 対象は夜間ジョブが「完了」（`COMPLETED`）の場合だけ。失敗・保留・取消の夜は従来どおりローカルの`changes.patch`を案内する。
 - 朝の報告の投稿時に、次の順で処理する（1ジョブにつき1回。結果は`slack_pull_requests`に記録）。
-  1. 専用clone（`STATE/nightly/JOB/TOKEN/workspace`）の変更を`git add --all`し、本人の`user.name`・`user.email`でcommitする。`.gitignore`対象（`artifacts/`・`data/`など）は含まれない。専用cloneへのGit操作は、hookと利用者設定を読まない`vcs.git`で行う。
-  2. 研究リポジトリへそのcommitを`fetch`し、登録したTaskのcommitから続いていること（Codexが履歴を書き換えていないこと）を確かめる。
+  1. 夜間ジョブの終了時に、ランナーが研究リポジトリの夜間用ブランチ`research-os/<job_id>`へ変更をcommit済み（[作業領域](nightly-local-runner.md#作業領域とcodex起動条件)）。`.gitignore`対象（`artifacts/`・`data/`など）と元からあったuntrackedファイルは含まれない。
+  2. そのブランチが登録したTaskのcommitから続いていること（履歴が書き換えられていないこと）を確かめる。
   3. `origin`の`research-os/<job_id>`ブランチへpushする（force pushはしない）。
   4. `gh pr create --base main`でPRを作る。すでにPRがあればそれを使う。本文には目的・やったこと・検証・未完了・次の候補を載せる。
 - 朝の報告には、変更ファイルとPRのリンクを載せる。PRの作成に失敗した場合は、理由とローカルの差分の場所を載せる。
@@ -94,7 +95,7 @@ push後に受付APIへの登録で失敗しても、もう一度`登録`と返�
 - 夜間Codexへの指示に、`research/reports/<job_id>.html`へ実装レポート（目的・変更点・検証・未完了・次の候補）を作ることを加えた。研究リポジトリの`AGENTS.md`や`.agents/skills/experiment-html-report`の構成・見た目に従い、出力先だけこのパスにする。CSS内蔵・外部読み込みなしの単一ファイル。
 - このHTMLは変更と一緒にPRへcommitされる（研究リポジトリの`artifacts/reports/`はGit管理外だが、こちらは管理対象）。
 - 朝の報告のスレッドにHTMLファイルを添付する（`files.getUploadURLExternal`→送信→`files.completeUploadExternal`）。Botに`files:write`がない場合は、スレッドにその旨を返し、PRのファイルから確認するよう案内する。
-- Codexが作らなかった夜は、添付せずPRだけにする。20MBを超えるもの・symlinkは扱わない。
+- 添付するのは、ランナーが元のブランチへ戻す前に記録ディレクトリへ写した`report.html`。Codexが作らなかった夜は、添付せずPRだけにする。20MBを超えるもの・symlinkは扱わない。
 
 ### 壁打ちのCodex
 
@@ -209,6 +210,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.research-os.nightly.
 - 2026-09-24に実環境で確認：launchd常駐・Socket Mode接続、朝の報告の投稿（Botを#researchへ招待後）、スレッド返信への応答、`assistant.threads.setStatus`の表示・消去、`gpt-5.6-sol`（high）と`gpt-6-astra`での起動。
 - 2026-09-27に実環境で確認：夜間の実装と同じ認証条件（ChatGPT認証の強制・利用者設定を読まない）で`gpt-6-sol`（low）が応答すること。夜間の実装を`gpt-5.6-sol`から`gpt-6-sol`（medium）へ切替。
 - 2026-09-25追加の単体テスト：専用cloneの変更を一時bare originの`research-os/<job_id>`へpush（`main`不変、登録commitの直後に1件、本人名義、`.gitignore`外のHTMLを含む）、既存PRの再利用、変更なしならPRなし、履歴を書き換えたcloneの拒否、朝の報告のPRリンクとHTML添付・PRの記録の再利用、`files:write`不足の案内、PR作成失敗時のローカル差分の案内、Slackの3段階アップロード、未マージPRでの登録の保留と「マージ」→「登録」・「このまま登録」、PRがないときの「マージ」、壁打ちへのPR状態の受け渡し。
+- 2026-09-27変更の単体テスト：研究リポジトリの夜間用ブランチをそのままpush、ブランチが無い・登録commitのままならPRなし、ジョブと名前が違うブランチ・履歴を書き換えたブランチの拒否、記録ディレクトリの`report.html`の添付。
 - 未確認：実際の`gh pr create`・Slackへのファイル添付（初回は次に完了した夜間ジョブの朝の報告）。
 - 未確認：Slackからの「登録」による実際の研究リポジトリへのpushと今夜の枠への登録、翌朝8時の定時投稿。
 

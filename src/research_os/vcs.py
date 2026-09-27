@@ -46,3 +46,21 @@ def git(repository, *args, timeout=30, error="Git操作に失敗しました"):
     if result.returncode:
         raise ResearchError(error)
     return result.stdout
+
+
+def user_config(repository, key):
+    """本人のGit設定（global含む）の値を読む。無い・読めない場合は空文字。
+
+    vcs.gitは利用者設定を読まないため、commitの名義だけはここで取得して明示的に渡す。
+    """
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repository), "config", "--get", key],
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return ""
+    return result.stdout.decode(errors="replace").strip() if result.returncode == 0 else ""

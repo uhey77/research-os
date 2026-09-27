@@ -62,7 +62,15 @@ heartbeatのleaseは60秒。`recover`は期限切れの取得・実行を`UNKNOW
 
 ## 作業領域とCodex起動条件
 
-元リポジトリのcommitから、`STATE/nightly/JOB_ID/ATTEMPT_TOKEN/workspace`へ独立cloneを作る。元の未commit変更・untrackedファイルは引き継がず、元のGitメタデータ・ブランチ・remoteも変更しない。cloneはdetached HEADで、originを削除する。共有worktreeではない。cloneはローカルブランチしか複製しないため、固定commitは元リポジトリから別途取得する。Slack Dailyが`origin/main`へpushし、ローカル`main`が古いままでも起動できる（2026-09-26修正）。
+研究リポジトリそのもの（ジョブの`repository`）に夜間用ブランチ`research-os/JOB_ID`を固定commitから作ってcheckoutし、そこでCodexが作業する（2026-09-27変更。以前は`STATE/nightly/.../workspace`へ独立cloneを作っていたが、Git管理外の既存データ・`.venv`等を引き継げなかった）。夜間はこのフォルダをエージェント専用にする前提で、本人は同時に作業しない。
+
+- 起動前に、trackedファイルの未commitの変更がないことを確かめる。あれば起動せず`HELD`にする。同名の夜間用ブランチが既にある場合も`HELD`。
+- 元からあるuntrackedファイル（メモ、入れ子のworktree等）は一覧を記録してそのまま残す。`.gitignore`対象のデータ・`.venv`もそのまま使える。
+- 固定commitはremote-tracking refにしか無くてもよい。Slack Dailyが`origin/main`へpushし、ローカル`main`が古いままでも起動できる。
+- 元のブランチ（またはdetached HEADのcommit）と夜間用ブランチ名を`branch.json`に記録する。
+- 終了時（成功・失敗・取消のいずれも）、ランナーが夜間の変更を夜間用ブランチへ本人の`user.name`・`user.email`でcommitし、元のブランチへ戻す。commitに含めるのはtrackedファイルの変更と、夜間に増えたuntrackedファイルだけ。元からあったuntrackedファイルと入れ子のGitリポジトリは含めない。変更がなければ夜間用ブランチを消す。
+- 実装レポートHTMLは、元のブランチへ戻す前に記録ディレクトリの`report.html`へ写す。
+- commitまたは復帰に失敗した場合は`branch-error.txt`を残し、研究リポジトリは夜間用ブランチのままになる。ランナー自体が強制終了した場合も同じで、本人が確認して戻す。
 
 Codexは引数配列と標準入力で起動する。Task本文をシェル文字列へ埋め込まない。起動設定は次のとおり。
 
@@ -71,7 +79,7 @@ Codexは引数配列と標準入力で起動する。Task本文をシェル文�
 - APIキー・provider URL・シェル起動フック等の環境変数は引き継がない。
 - Codexのサブエージェント機能とログインシェルを無効化する。
 - コマンドのネットワークと追加の一時ディレクトリ書込権限を無効化する。
-- projectの`.codex`・submodule・clone外へ向くsymlinkは未対応として保留する。
+- 研究リポジトリの`.codex`・submodule・リポジトリ外へ向くtracked symlinkは未対応として保留する。
 
 Codex CLI 0.154.0のヘルプと[公式の非対話実行](https://learn.chatgpt.com/docs/non-interactive-mode)、[認証](https://learn.chatgpt.com/docs/auth)、[設定](https://learn.chatgpt.com/docs/config-file/config-reference)を参照した。実行時にも必要なオプションを確認する。CLI更新時は模擬試験に加えて実CLIで再確認する。
 
@@ -83,15 +91,15 @@ Codexの最終出力は、`findings`・`next_actions`・`limitations`・`tests`�
 
 既定では実験候補を保存するだけ。`nightly run ... --run-experiments`を明示した場合、設定済みの`autonomy.json`の研究元リポジトリ・project・日次予算を確認して既存Dockerハーネスへ渡す。autonomy設定はこの操作では作成しない。
 
-- 実験のrepositoryは専用clone、code_commitはそのHEADと一致させる。未commitの編集を実験コードに混ぜない。
-- 実験入力もclone配下へ置く。元リポジトリのGit管理外データは自動複製しない。
+- 実験のrepositoryは研究リポジトリ（`autonomy.json`の設定と一致するもの）、code_commitは夜間用ブランチのHEADと一致させる。未commitの編集を実験コードに混ぜない。
+- 実験入力は研究リポジトリ配下に置く。Git管理外の既存データもそのまま入力にできる。
 - 入力・依存ロックのハッシュ、出力先、イメージ等の既存検査を適用する。
 - 実験の時間上限が夜間期限の残り時間に収まらなければ開始しない。
 - 起動前にジョブへ仕様ハッシュを保存し、終了後にattempt ID・状態を記録する。途中中断時も仕様ハッシュで既存実験台帳と照合できる。
 - Codex終了後も、ランナーはDockerハーネスを待ち、取消・期限・設定解除を監視する。実験を切り離してジョブだけ成功にしない。
 - `COLLECTING`などの未完了実験が残ればジョブを`UNKNOWN`で止める。収集再開は既存`autonomy collect`を使い、実験を再実行しない。
 
-Codexが編集したコードを新commitにする操作はCodexの権限とTaskの範囲による。ランナー自身が自動commitする機能はない。commitできない場合は差分を朝のレビューへ残し、新しいコードを使う実験を次のTaskへ持ち越す。
+Codex自身はcommitしない。夜間の変更はCodex終了後にランナーが夜間用ブランチへcommitするため、その夜の実験は固定commitのコードで行い、新しいコードを使う実験は次のTaskへ持ち越す。
 
 実験のNotion/Slack同期は既存autonomy設定に従う。`--run-experiments`を使う際は、そのstateの配送設定も確認する。夜間Dailyの公開は別途`nightly report --publish`で行う。
 
@@ -105,14 +113,14 @@ Codexが編集したコードを新commitにする操作はCodexの権限とTask
 - `changes.patch`・`worktree-status.txt`：元commitからの差分と作業状況。Gitが無視するファイルはpatch対象外。
 - `review.json`：正常経路のbrief・試験報告・実験の対応。中断時は台帳とログを参照。
 
-新規ファイルも差分へ含めるため、専用clone内だけでintent-to-addを行う。clone自体は残してレビューできる。ログは合計32MiBを超えたら停止する。ただし定期検査なので瞬間的な超過はあり、OSのディスククォータではない。
+夜間に増えたファイルも差分へ含めるため、それらだけintent-to-addする。変更そのものは研究リポジトリの夜間用ブランチに残り、朝にPRになる。ログは合計32MiBを超えたら停止する。ただし定期検査なので瞬間的な超過はあり、OSのディスククォータではない。
 
 `nightly report`の再呼び出しは保存済みDailyを返す。`--refresh`を付けると現在の台帳から再生成し、変更がある場合だけ新revisionを保存する。旧版を保持し、Codexや実験は再実行しない。後から`--publish`を付ける場合も同じDailyを配送し、新版を無意味に増やさない。配送失敗・UNKNOWNはoutboxで扱い、COMPLETEDと別に`result.daily.sync`で確認する。Dailyの日付はジョブのJST予定日。
 
-バックアップには夜間台帳とログ・差分・レビューを含める。夜間記録の合計上限は128MiB。専用clone全体とGit無視ファイルは対象外なので、必要な作業成果は別途保全する。復元時は未完了・待機・保留の夜間ジョブをUNKNOWNにし、元環境の実行との二重起動を防ぐ。復元先でCodex・実験を自動再開しない。
+バックアップには夜間台帳とログ・差分・レビュー・実装レポートの写しを含める。夜間記録の合計上限は128MiB。研究リポジトリの夜間用ブランチとGit無視ファイルは対象外なので、必要な作業成果は別途保全する。復元時は未完了・待機・保留の夜間ジョブをUNKNOWNにし、元環境の実行との二重起動を防ぐ。復元先でCodex・実験を自動再開しない。
 
 ## 今回の検証範囲
 
-合成Gitリポジトリと模擬Codex実行ファイルを使用。実プロセスとして起動し、正常終了、認証の拒否、枠不足、取消、期限、JSONL不正、最終出力欠落、元の未commit変更の保持を検証した。ジョブの同時取得、revision、古い試行の拒否、復元時の隔離、Dailyの冪等性も対象。
+合成Gitリポジトリと模擬Codex実行ファイルを使用。2026-09-27の夜間用ブランチ方式では、未commit変更での保留、同名ブランチでの保留、既存のuntrackedファイル・Git管理外データが見えて残ること、夜間の変更だけが本人名義で1件commitされ元のブランチへ戻ること、変更なしならブランチを消すこと、取消時も変更を残して戻ることを検証した。実プロセスとして起動し、正常終了、認証の拒否、枠不足、取消、期限、JSONL不正、最終出力欠落、元の未commit変更の保持を検証した。ジョブの同時取得、revision、古い試行の拒否、復元時の隔離、Dailyの冪等性も対象。
 
 実Codexによる合成README編集・検証・ローカルDaily作成は[実機検証](nightly-live-check.md)で確認済み。追加クレジット・自動購入の無効は本人が確認した。[実Dockerへの接続](nightly-docker-live-check.md)も合成実験で確認済み。[Dailyの分離表示](daily-report-phases.md)により、実験前のCodexメモと実験後に確認した状態・数値を別欄に表示する。実験後のAI考察は未実施と明記する。実研究の作業・長時間の夜間連続運転・Notion/Slackへの新しい投稿はこの検証に含めていない。本運用の時刻・研究範囲・予算は引き続き未確定。

@@ -120,15 +120,19 @@ class AutonomousTests(unittest.TestCase):
             autonomy.execute(self.store, self.path, workspace_origin=str(self.root / "other"))
         self.assertEqual(autonomy.status(self.store)["reservations"], [])
 
-    def test_nightly_clone_uses_original_policy_for_revocation(self):
+    def test_nightly_rejects_repository_other_than_configured(self):
         from research_os.codex_runner import git
 
-        workspace = self.store.root / "nightly/job/attempt/workspace"
-        workspace.parent.mkdir(parents=True)
-        git(self.repo, "clone", "--no-local", "--", str(self.repo), str(workspace))
-        self.spec["repository"] = str(workspace)
+        clone = self.root / "clone"
+        git(self.repo, "clone", "--no-local", "--", str(self.repo), str(clone))
+        self.spec["repository"] = str(clone)
         self.write_spec()
+        with patch.object(Coordinator, "execute") as execute:
+            with self.assertRaises(ResearchError):
+                autonomy.execute(self.store, self.path, workspace_origin=str(self.repo))
+        execute.assert_not_called()
 
+    def test_nightly_in_research_repository_keeps_revocation(self):
         def run(coordinator, spec, *, cancelled):
             self.assertFalse(cancelled())
             (self.store.root / "autonomy.json").unlink()

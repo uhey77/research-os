@@ -66,18 +66,15 @@ def execute(store, spec_path, *, workspace_origin=None, cancelled=lambda: False,
     if not path.exists():
         raise ResearchError("自動実行は未設定です。autonomy configureが必要です")
     policy = parse_json(path.read_bytes())
-    source_policy = dict(policy)
     spec = validate(parse_json(Path(spec_path).read_bytes()))
     if workspace_origin is not None:
-        # A nightly runner passes its private clone while preserving the configured origin.
+        # 夜間ジョブは研究リポジトリそのもの（夜間用ブランチ）で作業する。設定済みのものに限る。
         repository = Path(spec["repository"]).resolve(strict=True)
         if (
             str(Path(workspace_origin).resolve()) != policy["repository"]
-            or not repository.is_relative_to(store.root / "nightly")
-            or repository.name != "workspace"
+            or str(repository) != policy["repository"]
         ):
-            raise ResearchError("夜間実験の元リポジトリまたは専用作業領域が未許可です")
-        policy["repository"] = str(repository)
+            raise ResearchError("夜間実験の研究リポジトリが自動実行の設定と一致しません")
     if spec["evaluation"]["aggregation"] not in {"mean", "none"}:
         raise ResearchError("自動収集はmeanまたはnone（条件別）に対応しています")
     # IDの形式はvalidateで検査済み。条件値にはプレースホルダーを残さない。
@@ -135,7 +132,7 @@ def execute(store, spec_path, *, workspace_origin=None, cancelled=lambda: False,
             spec,
             cancelled=lambda: (
                 not path.exists()
-                or parse_json(path.read_bytes()) != source_policy
+                or parse_json(path.read_bytes()) != policy
                 or cancelled()
                 or (job_deadline is not None and time.time() >= job_deadline)
             ),
