@@ -289,6 +289,9 @@ def _add_delivery(commands):
     daily_launch.add_argument("--intake-token-file", type=Path, required=True)
     daily_launch.add_argument("--output", type=Path, required=True)
     daily_launch.add_argument("--codex", default="codex")
+    daily_launch.add_argument(
+        "--claude", default="claude", help="壁打ちをClaudeで行う場合の信頼するclaude実行ファイル"
+    )
     daily_launch.set_defaults(
         handler=lambda store, args: slack_daily_service.launchd_write(
             store,
@@ -297,6 +300,7 @@ def _add_delivery(commands):
             args.intake_token_file,
             args.output,
             codex=args.codex,
+            claude=args.claude,
         )
     )
 

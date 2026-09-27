@@ -1,7 +1,7 @@
 """Slack上のDaily：朝の報告、本人との壁打ち、Taskの確定と今夜の枠への登録。
 
 - 朝（既定08:00 JST）に昨夜の結果をBot名義で投稿し、そのスレッドをDailyの場にする。
-- 許可した本人の投稿にだけ、読み取り専用のCodexが研究リポジトリを読んで応答する。
+- 許可した本人の投稿にだけ、読み取り専用のCodex（設定でClaudeも可）が研究リポジトリを読んで応答する。
 - Task案は本人が「登録」と返信したときだけ、研究リポジトリのmainへcommit・pushし、
   今夜の枠へ登録する。登録の判断はCodexに任せず、決まった語句でのみ行う。
 - 夜間の実装はmainへ入れず、朝の報告時に `research-os/<job_id>` ブランチへpushしてPRを作る。
@@ -23,7 +23,7 @@ from datetime import datetime
 from datetime import time as clock_time
 from pathlib import Path
 
-from . import cloud_bridge, codex_runner, intake, vcs
+from . import claude_runner, cloud_bridge, codex_runner, intake, vcs
 from .clock import JST, now
 from .nightly_jobs import ACTIVE, NightlyJobs
 from .slack_api import SlackError, split_text
@@ -102,10 +102,12 @@ SYNC_INTERVAL = 10 * 60
 
 def configuration(path):
     value = parse_json(Path(path).read_bytes())
-    if not isinstance(value, dict) or set(value) - {"chat_codex"} != CONFIG_FIELDS:
+    if not isinstance(value, dict) or set(value) - {"chat_codex", "chat_claude"} != CONFIG_FIELDS:
         raise ResearchError("Slack Daily設定の項目が不正です")
     # 任意：壁打ちに使うCodexのモデル・推論レベル。
     codex_runner.model_settings(value.get("chat_codex"))
+    # 任意：指定があれば、壁打ちはCodexではなくClaude（サブスクリプションの枠内）で行う。
+    claude_runner.model_settings(value.get("chat_claude"))
     if not re.fullmatch(r"T[A-Z0-9]+", value["team_id"]) or not re.fullmatch(
         r"[CG][A-Z0-9]+", value["channel_id"]
     ):
@@ -134,6 +136,7 @@ class Daily:
         slack,
         *,
         codex="codex",
+        claude="claude",
         intake_client=None,
         chat=None,
         push=None,
@@ -147,8 +150,9 @@ class Daily:
         self.bridge_path = Path(bridge_path)
         self.slack = slack
         self.codex = codex
+        self.claude = claude
         self.intake_client = intake_client
-        self.chat = chat or self._codex_chat
+        self.chat = chat or (self._claude_chat if config.get("chat_claude") else self._codex_chat)
         self.push = push or push_task
         self.open_pr = open_pr or open_pull_request
         self.pr_state = pr_state or pull_request_state
@@ -444,13 +448,46 @@ class Daily:
             raise ResearchError("Codexの応答に失敗しました。認証・利用枠を確認してください")
         return read_reply(directory / "final.json")
 
+    def _claude_chat(self, prompt, thread):
+        claude_runner.check_login(self.claude)
+        directory = self.store.root / "slack-daily" / "turns" / (thread + "-" + str(time.time_ns()))
+        directory.mkdir(parents=True, mode=0o700)
+        atomic_write(directory / "prompt.txt", prompt.encode())
+        # 昨夜の成果物（final.json・changes.patch）は研究リポジトリの外にあるため読めるようにする。
+        nightly = self.store.root / "nightly"
+        with (
+            (directory / "prompt.txt").open("rb") as stdin,
+            (directory / "events.jsonl").open("wb") as stdout,
+            (directory / "stderr.log").open("wb") as stderr,
+        ):
+            process = subprocess.Popen(
+                claude_runner.command(
+                    self.claude,
+                    REPLY_SCHEMA,
+                    self.config.get("chat_claude"),
+                    [nightly] if nightly.is_dir() else [],
+                ),
+                env=claude_runner.environment(),
+                cwd=self.repository(),
+                stdin=stdin,
+                stdout=stdout,
+                stderr=stderr,
+                start_new_session=True,
+            )
+            self.follow(process, directory / "events.jsonl", thread)
+        if process.returncode:
+            raise ResearchError("Claudeの応答に失敗しました。ログイン・利用枠を確認してください")
+        reply = claude_runner.final_reply(directory / "events.jsonl")
+        atomic_write(directory / "final.json", canonical(reply).encode())
+        return read_reply(directory / "final.json")
+
     def follow(self, process, events, thread):
-        """Codexの途中経過を読み、「考え中」表示に今やっていることを出す。"""
+        """Codex・Claudeの途中経過を読み、「考え中」表示に今やっていることを出す。"""
         started, offset, shown, activities, last = time.monotonic(), 0, None, [], 0.0
         while process.poll() is None:
             if time.monotonic() - started > CHAT_TIMEOUT:
                 codex_runner.stop_group(process)
-                raise ResearchError("Codexの応答が時間内に終わりませんでした")
+                raise ResearchError("壁打ちの応答が時間内に終わりませんでした")
             with events.open("rb") as stream:
                 stream.seek(offset)
                 data = stream.read()
@@ -794,11 +831,15 @@ def changed_files(directory):
 
 
 def activity(line):
-    """Codexのイベント1行から、Slackに見せる短い途中経過を作る。該当しなければNone。"""
+    """Codex・Claudeのイベント1行から、Slackに見せる短い途中経過を作る。該当しなければNone。"""
     try:
         event = json.loads(line)
     except ValueError:
         return None
+    if isinstance(event, dict) and event.get("type") == "assistant":
+        text = claude_runner.activity(event)
+        # 最終回答（JSON）は途中経過として出さない。
+        return shorten(text, LOADING_LIMIT) if text and not text.startswith("{") else None
     item = event.get("item") if isinstance(event, dict) else None
     if not isinstance(item, dict):
         return None
