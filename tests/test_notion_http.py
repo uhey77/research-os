@@ -1,6 +1,8 @@
 import copy
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 from uuid import uuid4
@@ -8,17 +10,26 @@ from uuid import uuid4
 import test_notion_export
 from research_os.notion_http import NotionFailure, deliver, report_blocks
 from research_os.outbox import Outbox
+from research_os.studies.multilingual_embedding_geometry.dcld_unit_comparison import (
+    load_dcld_unit_comparison,
+)
 from research_os.sync import after_import
 
 
 class FakeNotion:
     def __init__(self, source):
         self.source = source
-        self.page: Any = None
-        self.blocks = {}
+        self.pages: dict[str, Any] = {}
+        self.blocks: dict[str, list] = {}
         self.writes = []
+        self.uploads = []
         self.fail_append = False
+        self.fail_upload = False
         self.corrupt = False
+
+    @property
+    def page(self):
+        return next(iter(self.pages.values()), None)
 
     def children(self, block_id):
         rows = copy.deepcopy(self.blocks.get(block_id, []))
@@ -35,40 +46,38 @@ class FakeNotion:
             result.append(b)
         return result
 
+    def upload(self, filename, content_type, data):
+        if self.fail_upload:
+            raise NotionFailure("upload failed")
+        self.uploads.append((filename, content_type, data))
+        return str(uuid4())
+
     def call(self, method, path, data: Any = None):
         if path == f"data_sources/{self.source}":
             flat = {
-                "Name": "title",
-                "Project ID": "rich_text",
-                "Experiment ID": "rich_text",
-                "Revision": "number",
-                "Record Type": "select",
-                "Execution Status": "select",
-                "Validation Status": "select",
-                "Planned Runs": "number",
-                "Completed Runs": "number",
-                "Metric Name": "rich_text",
-                "Unit": "rich_text",
-                "Metric Value": "number",
-                "Comparison Group": "rich_text",
-                "Analysis Status": "select",
-                "Review Status": "select",
-                "Snapshot Hash": "rich_text",
-                "Last Event ID": "rich_text",
+                "Title": "title",
+                "Explanation": "select",
+                "Research": "relation",
+                "URL": "url",
+                "日付": "date",
             }
             return {"properties": {k: {"type": v} for k, v in flat.items()}}
-        if path.endswith("/query"):
-            return {"results": [copy.deepcopy(self.page)] if self.page else [], "has_more": False}
         if method != "GET":
             self.writes.append((method, path, copy.deepcopy(data)))
         if path == "pages":
-            self.page = {
+            page = {
                 "id": str(uuid4()),
                 "parent": data["parent"],
                 "properties": copy.deepcopy(data["properties"]),
             }
-            self.blocks[self.page["id"]] = self.insert(data["children"])
-            return copy.deepcopy(self.page)
+            self.pages[page["id"]] = page
+            self.blocks[page["id"]] = self.insert(data["children"])
+            return copy.deepcopy(page)
+        if method == "DELETE":
+            block_id = path.split("/")[1]
+            for rows in self.blocks.values():
+                rows[:] = [b for b in rows if b["id"] != block_id]
+            return {}
         if path.startswith("blocks/"):
             if self.fail_append:
                 raise NotionFailure("timeout")
@@ -77,9 +86,10 @@ class FakeNotion:
             self.blocks.setdefault(block_id, []).extend(added)
             return {"results": added}
         if path.startswith("pages/"):
+            page = self.pages[path.split("/")[1]]
             if method == "PATCH":
-                self.page["properties"].update(copy.deepcopy(data["properties"]))
-            return copy.deepcopy(self.page)
+                page["properties"].update(copy.deepcopy(data["properties"]))
+            return copy.deepcopy(page)
         raise AssertionError(path)
 
 
@@ -89,51 +99,93 @@ class NotionHttpTests(unittest.TestCase):
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         self.store, self.record, self.source = fixture.store, fixture.record, fixture.source_id
+        self.research, self.repo = fixture.research_id, fixture.repo
         self.client = FakeNotion(self.source)
 
-    def send(self):
+    def send(self, attachment=None):
         return deliver(
             self.store,
             "dclg",
             "DCLG-2026-09-20-UNIT-COMPARISON",
             "notion:test",
             self.source,
+            self.research,
             self.client,
+            attachment=attachment,
         )
+
+    def toggle(self, page_id):
+        toggles = [b for b in self.client.blocks[page_id] if b["type"] == "toggle"]
+        self.assertEqual(len(toggles), 1)
+        return self.client.blocks[toggles[0]["id"]]
 
     def test_create_verified_and_repeat_is_noop(self):
         self.assertEqual(self.send()["status"], "SUCCEEDED")
+        props = self.client.page["properties"]
+        self.assertEqual(set(props), {"Title", "Explanation", "Research", "日付"})
+        self.assertEqual(props["Explanation"]["select"]["name"], "実験")
+        self.assertEqual(props["Research"]["relation"], [{"id": self.research}])
+        report = json.dumps(self.toggle(self.client.page["id"]), ensure_ascii=False)
+        self.assertIn("元データのハッシュ：" + self.record["snapshot_hash"], report)
+        self.assertNotIn("配送イベントID", report)
         count = len(self.client.writes)
         self.assertEqual(self.send()["status"], "SUCCEEDED")
         self.assertEqual(len(self.client.writes), count)
 
-    def test_existing_personal_notes_and_review_untouched(self):
-        self.client.page = {
-            "id": str(uuid4()),
-            "parent": {"data_source_id": self.source},
-            "properties": {
-                "Revision": {"number": 0},
-                "Review Status": {"select": {"name": "確認済み"}},
-                "Name": {"title": [{"text": {"content": "本人のタイトル"}}]},
-            },
-        }
-        pid = self.client.page["id"]
-        self.client.blocks[pid] = [
-            {
-                "id": str(uuid4()),
-                "type": "paragraph",
-                "paragraph": {"rich_text": [{"text": {"content": "本人メモ"}}]},
-            }
-        ]
-        original = copy.deepcopy(self.client.blocks[pid][0])
+    def test_new_revision_replaces_report_and_keeps_personal_edits(self):
         self.assertEqual(self.send()["status"], "SUCCEEDED")
-        self.assertEqual(self.client.blocks[pid][0], original)
+        page = self.client.page
+        pid = page["id"]
+        note = {
+            "id": str(uuid4()),
+            "type": "paragraph",
+            "paragraph": {"rich_text": [{"text": {"content": "本人の考察"}}]},
+        }
+        self.client.blocks[pid].append(note)
+        page["properties"]["Title"] = {"title": [{"text": {"content": "本人のタイトル"}}]}
+        page["properties"]["Explanation"] = {"select": {"name": "参考"}}
+        self.store.save_import(*load_dcld_unit_comparison(self.repo, revision=2))
+        self.assertEqual(self.send()["status"], "SUCCEEDED")
+        self.assertEqual(len(self.client.pages), 1)
+        self.assertEqual(self.client.blocks[pid][-1], note)
         self.assertEqual(
-            self.client.page["properties"]["Review Status"]["select"]["name"], "確認済み"
+            [b["type"] for b in self.client.blocks[pid]],
+            ["toggle", "heading_2", "paragraph", "paragraph"],
         )
+        latest = self.store.latest("dclg", "DCLG-2026-09-20-UNIT-COMPARISON")
+        report = json.dumps(self.toggle(pid), ensure_ascii=False)
+        self.assertIn(latest["snapshot_hash"], report)
+        self.assertNotIn(self.record["snapshot_hash"], report)
         self.assertEqual(
-            self.client.page["properties"]["Name"]["title"][0]["text"]["content"], "本人のタイトル"
+            page["properties"]["Title"]["title"][0]["text"]["content"], "本人のタイトル"
         )
+        self.assertEqual(page["properties"]["Explanation"]["select"]["name"], "参考")
+
+    def test_missing_report_section_stops_in_unknown(self):
+        self.assertEqual(self.send()["status"], "SUCCEEDED")
+        pid = self.client.page["id"]
+        self.client.blocks[pid] = [b for b in self.client.blocks[pid] if b["type"] != "toggle"]
+        self.store.save_import(*load_dcld_unit_comparison(self.repo, revision=2))
+        self.assertEqual(self.send()["status"], "UNKNOWN")
+
+    def test_html_report_is_attached_inside_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / "job.html"
+            html.write_text("<html>report</html>")
+            self.assertEqual(self.send(attachment=html)["status"], "SUCCEEDED")
+        self.assertEqual(self.client.uploads, [("job.html", "text/html", b"<html>report</html>")])
+        files = [b for b in self.toggle(self.client.page["id"]) if b["type"] == "file"]
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0]["file"]["type"], "file_upload")
+
+    def test_failed_upload_still_saves_report_with_note(self):
+        self.client.fail_upload = True
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / "job.html"
+            html.write_text("<html>report</html>")
+            self.assertEqual(self.send(attachment=html)["status"], "SUCCEEDED")
+        report = json.dumps(self.toggle(self.client.page["id"]), ensure_ascii=False)
+        self.assertIn("添付できませんでした", report)
 
     def test_partial_failure_stops_in_unknown(self):
         self.client.fail_append = True
@@ -147,7 +199,7 @@ class NotionHttpTests(unittest.TestCase):
         self.assertEqual(self.send()["status"], "UNKNOWN")
 
     def test_tables_and_no_local_paths(self):
-        blocks = report_blocks(self.record, "event")
+        blocks = report_blocks(self.record)
         self.assertTrue(any(b["type"] == "table" for b in blocks))
         self.assertNotIn("/Users/", json.dumps(blocks))
         self.assertNotIn(str(self.store.root), json.dumps(blocks))
@@ -161,6 +213,7 @@ class NotionHttpTests(unittest.TestCase):
         config = {
             "notion_destination": "notion:test",
             "data_source_id": self.source,
+            "research_page_id": self.research,
             "slack_destination": "slack:test",
         }
         (self.store.root / "immediate-sync.json").write_text(json.dumps(config))

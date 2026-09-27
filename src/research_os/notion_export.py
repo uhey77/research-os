@@ -44,12 +44,17 @@ def _notion_report(record):
     return "\n".join(output).strip()
 
 
-def export_notion(store, project_id, experiment_id, destination, data_source_id):
+def notion_page_url(page_id):
+    return "https://www.notion.so/" + UUID(page_id).hex
+
+
+def export_notion(store, project_id, experiment_id, destination, data_source_id, research_page_id):
     """Enqueue and export the latest import. Does not claim or send a delivery."""
     try:
         data_source_id = str(UUID(data_source_id))
+        research_page_id = str(UUID(research_page_id))
     except (ValueError, TypeError, AttributeError) as exc:
-        raise ResearchError("Notionのdata source IDはUUIDで指定してください") from exc
+        raise ResearchError("Notionのdata source ID・研究ページIDはUUIDで指定してください") from exc
     if not re.fullmatch(r"notion:[A-Za-z0-9_-]{1,64}", destination):
         raise ResearchError("Notionの配送先を指定してください")
     record = store.latest(project_id, experiment_id)
@@ -59,14 +64,20 @@ def export_notion(store, project_id, experiment_id, destination, data_source_id)
     if not supports_sync(record):
         raise ResearchError("この記録形式の自動同期には対応していません")
     body = _notion_report(record)
-    binding = canonical({"service": "notion", "data_source_id": data_source_id})
+    binding = canonical(
+        {
+            "service": "notion",
+            "data_source_id": data_source_id,
+            "research_page_id": research_page_id,
+        }
+    )
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         existing = db.execute(
             "SELECT config_json FROM destination_bindings WHERE destination=?", (destination,)
         ).fetchone()
         if existing and existing[0] != binding:
-            raise ResearchError("配送先の別名は別のdata sourceに登録済みです")
+            raise ResearchError("配送先の別名は別のdata source・研究ページに登録済みです")
         db.execute(
             "INSERT OR IGNORE INTO destination_bindings VALUES (?,?)", (destination, binding)
         )
@@ -74,45 +85,31 @@ def export_notion(store, project_id, experiment_id, destination, data_source_id)
     item = Outbox(store).enqueue(project_id, experiment_id, destination)
     if item["snapshot_hash"] != record["snapshot_hash"]:
         raise ResearchError("準備中に新しい結果が登録されました。再度出力してください")
-    spec, summary = record["spec"], record["summary"]
     fields = kind_for(record).notion_fields(record)
     executed = record.get("execution") is not None
     planned, valid = fields["planned"], fields["valid"]
+    # Research KnowledgeDBの見える項目だけを使う。照合用の値は本文に書く。
     properties = {
-        "Name": (
+        "Title": (
             "【接続テスト・架空データ】Research Agent同期検証"
             if project_id == "research-os-selftest"
             else fields["title"]
         ),
-        "Project ID": project_id,
-        "Experiment ID": experiment_id,
-        "Revision": spec["revision"],
-        "Record Type": fields["record_type"],
-        "Execution Status": "完了" if executed else "未確認",
-        "Validation Status": "適合" if summary["validation_status"] == "VALID" else "不適合",
-        # Validation of historical conditions is not evidence of successful executions.
-        "Planned Runs": planned,
-        "Completed Runs": planned if executed else None,
-        "Metric Name": spec["evaluation"]["metric"],
-        "Unit": spec["evaluation"]["unit"],
-        "Metric Value": fields["metric_value"],
-        "Comparison Group": fields["comparison_group"],
-        "date:Last Observed:start": record["imported_at"],
-        "date:Last Observed:is_datetime": 1,
-        "Analysis Status": "完了" if fields["analysis_done"] else "未実施",
-        "Review Status": "未確認",
-        "Snapshot Hash": record["snapshot_hash"],
-        "Last Event ID": item["event_id"],
+        # Dailyも研究ページの「実験」ビューに並べる。
+        "Explanation": "実験",
+        "Research": canonical([notion_page_url(research_page_id)]),
+        "date:日付:start": kind_for(record).notion_date(record),
+        "date:日付:is_datetime": 0,
     }
     content = (
         body
-        + f"\n\n配送イベントID：{item['event_id']}\n"
-        + f"検査済み条件：{valid}/{planned}"
+        + f"\n\n検査済み条件：{valid}/{planned}"
         + (
-            "（コマンド終了後の出力検査）。\n\n"
+            "（コマンド終了後の出力検査）。\n"
             if executed
-            else "（Research OSによる実験の実行完了件数ではありません）。\n\n"
+            else "（Research OSによる実験の実行完了件数ではありません）。\n"
         )
+        + f"元データのハッシュ：{record['snapshot_hash']}\n\n"
         + "## 本人メモ\nここは本人の考察・判断を記入する欄です。自動更新の対象外です。"
     )
     request = {

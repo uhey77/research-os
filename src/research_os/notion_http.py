@@ -7,17 +7,20 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
+from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
 
 from . import net
-from .clock import now
 from .notion_export import export_notion, notion_report_text
 from .outbox import Outbox
 from .store import atomic_write
 from .validation import ResearchError, canonical
 
 VERSION = "2025-09-03"
+# 無料ワークスペースの添付上限（5 MiB）。
+MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
 
 
 class NotionFailure(ResearchError):
@@ -48,6 +51,44 @@ class Client:
             raise NotionFailure(f"Notion HTTP {code}。再送前に照合してください") from None
         except OSError, ValueError, http.client.HTTPException:
             raise NotionFailure("Notion通信または応答の検査に失敗しました") from None
+
+    def upload(self, filename, content_type, data):
+        """1ファイルを単一パートで送り、添付に使うfile upload IDを返す。"""
+        created = self.call(
+            "POST", "file_uploads", {"filename": filename, "content_type": content_type}
+        )
+        boundary = "research-os-" + uuid.uuid4().hex
+        body = (
+            (
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+                f"Content-Type: {content_type}\r\n\r\n"
+            ).encode()
+            + data
+            + f"\r\n--{boundary}--\r\n".encode()
+        )
+        request = urllib.request.Request(
+            f"https://api.notion.com/v1/file_uploads/{UUID(created['id'])}/send",
+            data=body,
+            method="POST",
+            headers={
+                "Authorization": "Bearer " + self.token,
+                "Notion-Version": VERSION,
+                "Content-Type": "multipart/form-data; boundary=" + boundary,
+            },
+        )
+        try:
+            with net.opener().open(request, timeout=60) as response:
+                sent = json.load(response)
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+            exc.close()
+            raise NotionFailure(f"Notionへのファイル送信に失敗しました（HTTP {code}）") from None
+        except OSError, ValueError, http.client.HTTPException:
+            raise NotionFailure("Notionへのファイル送信に失敗しました") from None
+        if sent.get("status") != "uploaded":
+            raise NotionFailure("Notionへのファイル送信が完了していません")
+        return str(UUID(created["id"]))
 
     def children(self, block_id):
         rows, cursor = [], None
@@ -105,7 +146,12 @@ def block(kind, text):
     return {"object": "block", "type": kind, kind: {"rich_text": rich(text)}}
 
 
-def report_blocks(record, event_id):
+# 自動レポートを収める折りたたみ見出し。本人メモと分け、再登録時はこの中身だけを置き換える。
+REPORT_TOGGLE = "自動レポート（自動更新。編集は本人メモ欄へ）"
+MEMO_HEADING = "本人メモ"
+
+
+def report_blocks(record, attachment=None):
     text = notion_report_text(record)
     rows = []
     table: dict[str, Any] | None = None
@@ -143,10 +189,20 @@ def report_blocks(record, event_id):
                 if match
                 else block("paragraph", line)
             )
-    if len(rows) >= 100:
+    if attachment is not None:
+        rows.append(attachment)
+    if len(rows) >= 99:
         raise ResearchError("Notionレポートが100ブロックを超えました")
-    # A single append operation avoids partial batches and never replaces user blocks.
-    return rows + [block("paragraph", "配送イベントID：" + event_id)]
+    # A single append operation avoids partial batches and never touches user blocks.
+    return rows + [block("paragraph", "元データのハッシュ：" + record["snapshot_hash"])]
+
+
+def file_block(upload_id, caption):
+    return {
+        "object": "block",
+        "type": "file",
+        "file": {"type": "file_upload", "file_upload": {"id": upload_id}, "caption": rich(caption)},
+    }
 
 
 def properties(flat, schema, *, initial):
@@ -156,15 +212,18 @@ def properties(flat, schema, *, initial):
             if name.endswith(":start"):
                 result[name.split(":")[1]] = {"date": {"start": value}}
             continue
-        if not initial and name in {"Review Status", "Name"}:
+        # タイトル・分類・関連研究は本人が変えてもよい。初回作成時だけ書く。
+        if not initial:
             continue
         kind = schema[name]["type"]
         if kind in {"title", "rich_text"}:
             result[name] = {kind: rich(value or "")}
-        elif kind == "number":
-            result[name] = {kind: value}
         elif kind in {"select", "status"}:
             result[name] = {kind: {"name": value} if value is not None else None}
+        elif kind == "relation":
+            result[name] = {
+                kind: [{"id": str(UUID(url.rsplit("/", 1)[1]))} for url in json.loads(value)]
+            }
         else:
             raise ResearchError("未対応のNotionプロパティ形式です: " + name)
     return result
@@ -179,6 +238,8 @@ def scalar(prop):
         return value["name"] if value else None
     if kind == "date":
         return value["start"] if value else None
+    if kind == "relation":
+        return sorted(str(UUID(x["id"])) for x in value)
     return value
 
 
@@ -189,6 +250,8 @@ def shape(b):
         return [kind, value["table_width"], value["has_column_header"], value["has_row_header"]]
     if kind == "table_row":
         return [kind, [scalar({"rich_text": c}) for c in value["cells"]]]
+    if kind == "file":
+        return [kind, scalar({"rich_text": value.get("caption", [])})]
     return [kind, scalar({"rich_text": value.get("rich_text", [])})]
 
 
@@ -202,9 +265,28 @@ def verify_blocks(client, actual, expected):
             verify_blocks(client, client.children(got["id"]), wanted["table"]["children"])
 
 
-def deliver(store, project, experiment, destination, source, client=None):
+def upload_attachment(client, attachment):
+    """HTMLレポートをNotionへ送り、ファイルブロックを返す。失敗しても本文の保存は止めない。"""
+    if attachment is None:
+        return None, None
+    path = Path(attachment)
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_ATTACHMENT_BYTES:
+            raise ResearchError("添付できないファイルです")
+        upload_id = client.upload(path.name, "text/html", path.read_bytes())
+    except ResearchError, OSError:
+        return None, block(
+            "paragraph",
+            "実装レポートHTMLは添付できませんでした。Slackの朝の報告を参照してください。",
+        )
+    return file_block(upload_id, "実装レポート（HTML）：" + path.name), None
+
+
+def deliver(
+    store, project, experiment, destination, source, research_page, client=None, attachment=None
+):
     source = str(UUID(source))
-    exported = export_notion(store, project, experiment, destination, source)
+    exported = export_notion(store, project, experiment, destination, source, research_page)
     ledger = Outbox(store)
     if exported["status"] == "SUCCEEDED":
         return {"status": "SUCCEEDED", "event_id": exported["event_id"]}
@@ -223,39 +305,17 @@ def deliver(store, project, experiment, destination, source, client=None):
             and r["spec"]["revision"] == event["revision"]
         )
         store.verify(record)
-        query = client.call(
-            "POST",
-            f"data_sources/{source}/query",
-            {
-                "filter": {
-                    "and": [
-                        {"property": "Project ID", "rich_text": {"equals": project}},
-                        {"property": "Experiment ID", "rich_text": {"equals": experiment}},
-                    ]
-                },
-                "page_size": 100,
-            },
-        )
-        if query.get("has_more") or len(query["results"]) > 1:
-            raise ResearchError("同じ実験のNotionページが複数あります")
-        page = query["results"][0] if query["results"] else None
-        if event["target_external_id"] and (
-            not page or UUID(page["id"]) != UUID(event["target_external_id"])
-        ):
-            raise ResearchError("登録済みNotionページと検索結果が一致しません")
-        if page:
+        # 同じ実験のページは台帳の外部IDで特定する（Notion側に照合用の項目は持たない）。
+        page = None
+        if event["target_external_id"]:
+            page = client.call("GET", f"pages/{UUID(event['target_external_id'])}")
             if str(UUID(page["parent"]["data_source_id"])) != source or page.get("in_trash"):
                 raise ResearchError("Notionページの保存先または削除状態が一致しません")
-            old_revision = scalar(page["properties"]["Revision"])
-            if old_revision is None or old_revision >= event["revision"]:
-                raise ResearchError("同じ版または新しい版がNotionにあります。照合してください")
         props = properties(
             exported["request"]["pages"][0]["properties"], schema, initial=page is None
         )
-        children = report_blocks(record, event["event_id"])
-        marker = f"自動レポート revision {event['revision']} / {event['event_id']}"
-        # Tables nested in a toggle require two appends (Notion nesting limit).
-        toggle = block("toggle", marker)
+        attached, note = upload_attachment(client, attachment)
+        children = report_blocks(record, attached or note)
         if page is None:
             page = client.call(
                 "POST",
@@ -263,39 +323,37 @@ def deliver(store, project, experiment, destination, source, client=None):
                 {
                     "parent": {"type": "data_source_id", "data_source_id": source},
                     "properties": props,
-                    "children": [block("heading_2", "本人メモ")],
+                    "children": [
+                        block("toggle", REPORT_TOGGLE),
+                        block("heading_2", MEMO_HEADING),
+                        block(
+                            "paragraph",
+                            "ここは本人の考察・判断を記入する欄です。自動更新の対象外です。",
+                        ),
+                    ],
                 },
             )
         page_id = str(UUID(page["id"]))
-        existing = client.children(page_id)
-        if any(b["type"] == "toggle" and shape(b)[1] == marker for b in existing):
-            raise ResearchError("同じ配送のレポートが既にあります。照合してください")
-        added = client.call("PATCH", f"blocks/{page_id}/children", {"children": [toggle]})
-        toggle_id = str(UUID(added["results"][0]["id"]))
+        toggles = [
+            b
+            for b in client.children(page_id)
+            if b["type"] == "toggle" and shape(b)[1] == REPORT_TOGGLE
+        ]
+        if len(toggles) != 1:
+            raise ResearchError("自動レポート欄が見つからないか複数あります。照合してください")
+        toggle_id = str(UUID(toggles[0]["id"]))
+        # 自動レポート欄の中だけを最新版に置き換える。本人メモ欄には触れない。
+        for old in client.children(toggle_id):
+            client.call("DELETE", f"blocks/{UUID(old['id'])}")
+        # Tables nested in a toggle require a separate append (Notion nesting limit).
         client.call("PATCH", f"blocks/{toggle_id}/children", {"children": children})
         verify_blocks(client, client.children(toggle_id), children)
-        props["Last Synced"] = {"date": {"start": now()}}
         client.call("PATCH", f"pages/{page_id}", {"properties": props})
         saved = client.call("GET", f"pages/{page_id}")
         if str(UUID(saved["parent"]["data_source_id"])) != source:
             raise ResearchError("Notionの保存先が一致しません")
         for name, wanted in props.items():
-            got = scalar(saved["properties"][name])
-            expected = scalar(wanted)
-            # Notion may normalize timestamp offsets and fractional precision.
-            if name in {"Last Observed", "Last Synced"}:
-                from datetime import datetime
-
-                if (
-                    abs(
-                        (
-                            datetime.fromisoformat(got) - datetime.fromisoformat(expected)
-                        ).total_seconds()
-                    )
-                    >= 60
-                ):
-                    raise ResearchError("Notionの同期日時が一致しません")
-            elif got != expected:
+            if scalar(saved["properties"][name]) != scalar(wanted):
                 raise ResearchError("Notionの保存内容が一致しません: " + name)
         return ledger.finish(
             event["event_id"],

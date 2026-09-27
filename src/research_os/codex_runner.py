@@ -679,7 +679,9 @@ def report(store, job_id, *, publish=False, refresh=False):
             raise ResearchError("作成済みDailyを照合できません")
         from .sync import after_import
 
-        saved["sync"] = after_import(store, records[0])
+        saved["sync"] = after_import(
+            store, records[0], attachment=saved_report(job["result"].get("directory"))
+        )
         return jobs.save_report(job_id, job["status"], saved)
     result = job["result"]
     brief = result.get("brief") or {

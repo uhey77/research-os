@@ -20,16 +20,19 @@ class NotionExportTests(unittest.TestCase):
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         self.store = fixture.store
+        self.repo = fixture.repo
         self.record, _ = self.store.save_import(*load_dcld_unit_comparison(fixture.repo))
         self.source_id = "11111111-2222-4333-8444-555555555555"
+        self.research_id = "66666666-2222-4333-8444-555555555555"
 
-    def export(self, source_id=None):
+    def export(self, source_id=None, research_id=None):
         return export_notion(
             self.store,
             "dclg",
             "DCLG-2026-09-20-UNIT-COMPARISON",
             "notion:test",
             source_id or self.source_id,
+            research_id or self.research_id,
         )
 
     def test_export_is_repeatable_without_claiming_delivery(self):
@@ -42,14 +45,21 @@ class NotionExportTests(unittest.TestCase):
     def test_report_has_four_conditions_without_false_execution_claim(self):
         page = self.export()["request"]["pages"][0]
         properties = page["properties"]
-        self.assertTrue(properties["Name"].startswith("DCLD尺度比較（2026-09-20）"))
+        self.assertTrue(properties["Title"].startswith("DCLD尺度比較（2026-09-20）"))
         self.assertIn("研究全体の目的・次のTaskを限定するものではありません", page["content"])
-        self.assertIsNone(properties["Metric Value"])
-        self.assertIsNone(properties["Completed Runs"])
-        self.assertEqual(properties["Planned Runs"], 4)
-        self.assertEqual(properties["Execution Status"], "未確認")
-        self.assertNotIn("date:Finished:start", properties)
-        self.assertNotIn("date:Last Synced:start", properties)
+        # 見える項目はTitle・Explanation・Research・日付だけ。照合用の値は本文に書く。
+        self.assertEqual(
+            set(properties),
+            {"Title", "Explanation", "Research", "date:日付:start", "date:日付:is_datetime"},
+        )
+        self.assertEqual(properties["Explanation"], "実験")
+        self.assertEqual(
+            json.loads(properties["Research"]),
+            ["https://www.notion.so/" + self.research_id.replace("-", "")],
+        )
+        self.assertRegex(properties["date:日付:start"], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertIn("元データのハッシュ：" + self.record["snapshot_hash"], page["content"])
+        self.assertNotIn("配送イベントID", page["content"])
         self.assertIn('<table header-row="true">', page["content"])
         self.assertEqual(page["content"].count("\t<tr>"), 5)
         self.assertIn("検査済み条件：4/4", page["content"])
@@ -64,6 +74,8 @@ class NotionExportTests(unittest.TestCase):
         self.export()
         with self.assertRaises(ResearchError):
             self.export("22222222-2222-4333-8444-555555555555")
+        with self.assertRaises(ResearchError):
+            self.export(research_id="77777777-2222-4333-8444-555555555555")
 
     def test_invalid_source_id_has_no_delivery_side_effect(self):
         with self.assertRaises(ResearchError):
@@ -105,6 +117,8 @@ class NotionExportTests(unittest.TestCase):
                     "notion:test",
                     "--data-source-id",
                     self.source_id,
+                    "--research-page-id",
+                    self.research_id,
                 ]
             )
         self.assertEqual(code, 0)

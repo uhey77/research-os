@@ -38,10 +38,11 @@ class DailyTests(unittest.TestCase):
             "DAILY-2026-09-22",
             "notion:test",
             "11111111-2222-4333-8444-555555555555",
+            "66666666-2222-4333-8444-555555555555",
         )
         props = exported["request"]["pages"][0]["properties"]
-        self.assertEqual(props["Record Type"], "Daily")
-        self.assertIsNone(props["Completed Runs"])
+        self.assertEqual(props["Explanation"], "実験")
+        self.assertEqual(props["date:日付:start"], "2026-09-22")
         self.assertFalse(daily.build(self.store, day="2026-09-22")["created"])
 
     def test_analysis_change_keeps_previous_revision(self):
@@ -214,8 +215,11 @@ class AutonomousTests(unittest.TestCase):
             self.spec["experiment_id"],
             "notion:test",
             "11111111-2222-4333-8444-555555555555",
+            "66666666-2222-4333-8444-555555555555",
         )
-        self.assertEqual(exported["request"]["pages"][0]["properties"]["Metric Value"], 2.5)
+        page = exported["request"]["pages"][0]
+        self.assertEqual(page["properties"]["Explanation"], "実験")
+        self.assertIn("平均：2.5", page["content"])
 
     def test_reconcile_never_restarts_a_container(self):
         class FailingAdapter:
