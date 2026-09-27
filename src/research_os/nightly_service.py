@@ -4,13 +4,12 @@ import os
 import plistlib
 import shutil
 import signal
-import stat
 import sys
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
-from . import cloud_bridge, slack_daily, task_refs
+from . import cloud_bridge, credentials, slack_daily, task_refs
 from .clock import JST, now
 from .nightly_jobs import ACTIVE, NightlyJobs, timestamp
 from .store import atomic_write
@@ -133,23 +132,7 @@ def poll(
 
 
 def token_file(path):
-    """Read a user-owned regular 0600 file without following symlinks."""
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_uid != os.getuid()
-            or stat.S_IMODE(info.st_mode) & 0o077
-        ):
-            raise ResearchError("tokenファイルは本人所有・0600の通常ファイルにしてください")
-        data = stream.read(513)
-    if len(data) > 512:
-        raise ResearchError("tokenファイルが大きすぎます")
-    try:
-        token = data.decode("ascii").strip()
-    except UnicodeDecodeError as exc:
-        raise ResearchError("tokenファイルの形式が不正です") from exc
+    token = credentials.read_secret(path, label="tokenファイル", limit=512)
     # Validate using the same rules as HTTP authentication, without making a request.
     cloud_bridge.Client("http://127.0.0.1", token)
     return token

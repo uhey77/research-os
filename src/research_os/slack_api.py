@@ -8,13 +8,12 @@ import http.client
 import json
 import os
 import re
-import stat
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import net
+from . import credentials, net
 from .validation import ResearchError
 
 API = "https://slack.com/api/"
@@ -31,27 +30,16 @@ class SlackError(ResearchError):
 def token_path(store, kind):
     if kind not in TOKEN_PATTERNS:
         raise ResearchError("Slackトークンの種類が不正です")
-    return store.root / "secrets" / f"slack-{kind}.token"
+    return credentials.secret_path(store, f"slack-{kind}.token")
 
 
 def read_token(store, kind):
-    """本人所有・0600の通常ファイルだけを読む（symlinkは辿らない）。"""
-    path = token_path(store, kind)
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    except FileNotFoundError:
-        raise ResearchError(
-            f"Slackの{kind}トークンが未設定です。slack daily-configureを実行してください"
-        ) from None
-    with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_uid != os.getuid()
-            or stat.S_IMODE(info.st_mode) & 0o077
-        ):
-            raise ResearchError("Slackトークンは本人所有・0600の通常ファイルにしてください")
-        token = stream.read(1024).decode("ascii", errors="replace").strip()
+    token = credentials.read_secret(
+        token_path(store, kind),
+        label="Slackトークン",
+        missing=f"Slackの{kind}トークンが未設定です。slack daily-configureを実行してください",
+        limit=1024,
+    )
     if not re.fullmatch(TOKEN_PATTERNS[kind], token):
         raise ResearchError("Slackトークンの形式が不正です")
     return token
