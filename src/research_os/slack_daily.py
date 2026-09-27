@@ -87,7 +87,14 @@ THINKING = "が考えています…"
 # 「考え中」表示の途中経過は1件50文字まで（超えるとinvalid_argumentsで拒否される）。
 LOADING_LIMIT = 50
 # 一時的な失敗・内容の不備。表示自体は使えるので、その回だけ見送る。
-STATUS_TRANSIENT = {"invalid_arguments", "ratelimited", "internal_error", "fatal_error"}
+# invalid_thread_tsは返信のない親投稿（チャンネル直下の投稿）で起きる。そのスレッドだけの問題。
+STATUS_TRANSIENT = {
+    "invalid_arguments",
+    "invalid_thread_ts",
+    "ratelimited",
+    "internal_error",
+    "fatal_error",
+}
 MORNING_GIVE_UP = clock_time(12, 0)
 # GitHub上でマージした変更を、手元のmainへ取り込む間隔。
 SYNC_INTERVAL = 10 * 60

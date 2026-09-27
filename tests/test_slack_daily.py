@@ -285,6 +285,15 @@ class SlackDailyTests(unittest.TestCase):
         self.assertFalse(self.daily.thinking("1.1", ["x"]))
         self.assertTrue(self.daily.status_supported)
 
+    def test_top_level_message_does_not_disable_status(self):
+        # チャンネル直下の投稿（返信のない親投稿）ではSlackがinvalid_thread_tsを返す。
+        self.daily.slack = self.slack = StatusSlack(error="invalid_thread_ts")
+        self.replies = [{"reply": "答え", "task": None}]
+        self.daily.accept(self.message("質問", "2.1"))
+        self.run_inbox()
+        self.assertEqual([p["text"] for p in self.slack.posts].count("考えています…"), 1)
+        self.assertTrue(self.daily.status_supported)
+
     def test_long_progress_fits_status_limit(self):
         self.daily.slack = self.slack = StatusSlack()
         self.assertTrue(self.daily.thinking("1.1", ["読んでいます：" + "a" * 100]))
