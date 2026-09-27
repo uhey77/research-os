@@ -21,7 +21,7 @@ from datetime import datetime
 from datetime import time as clock_time
 from pathlib import Path
 
-from . import cloud_bridge, codex_runner, intake, research_repo, vcs
+from . import cloud_bridge, codex_runner, intake, research_repo, studies, vcs
 from .clock import JST, now
 from .nightly_jobs import ACTIVE, STATUS_LABELS, NightlyJobs
 from .research_repo import TASK_FIELDS
@@ -366,8 +366,7 @@ class Daily:
             "- Task案を出したら、replyでは要点だけ述べてください（全文は別途表示されます）。\n"
             "\n## 研究\n"
             f"project_id: {project}\nリポジトリ: {repository}\n"
-            "主な資料: implementation_status.md, resarch_plan.md, research/tasks/README.md, "
-            "research/tasks/*.json, experiments/logbook/\n"
+            f"主な資料: {', '.join(studies.daily_references(project))}\n"
             "\n## 昨夜の夜間ジョブ（成果物ディレクトリに final.json・changes.patch があります）\n"
             "pull_requestがあれば、昨夜の変更はそのPR（html_reportは実装レポート）にあります。"
             "stateがOPENのままだと、今夜の実装は昨夜の変更を含まないmainから始まります。"

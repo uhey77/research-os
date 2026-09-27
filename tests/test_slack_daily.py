@@ -16,7 +16,15 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from research_os import cloud_bridge, codex_runner, research_repo, slack_api, slack_daily, websocket
+from research_os import (
+    cloud_bridge,
+    codex_runner,
+    research_repo,
+    slack_api,
+    slack_daily,
+    studies,
+    websocket,
+)
 from research_os.clock import JST
 from research_os.nightly_jobs import NightlyJobs
 from research_os.slack_api import SlackError, split_text
@@ -183,6 +191,12 @@ class SlackDailyTests(unittest.TestCase):
     def run_inbox(self):
         for row in self.daily.pending():
             self.daily.process(row)
+
+    def test_prompt_lists_the_study_references(self):
+        # 研究固有の定義がないprojectは既定の資料を示す。
+        prompt = self.daily.prompt("1.1")
+        self.assertIn("主な資料: " + ", ".join(studies.DEFAULT_DAILY_REFERENCES), prompt)
+        self.assertNotIn("resarch_plan.md", prompt)
 
     # ---- 受信 ---------------------------------------------------------------
 
