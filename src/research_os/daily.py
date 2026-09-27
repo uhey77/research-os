@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .clock import JST
+from .kinds import JOB_STATUS
 from .outbox import Outbox
 from .runner import Coordinator
 from .sync import after_import
@@ -11,6 +12,8 @@ from .validation import ResearchError, canonical, digest, parse_json
 
 # Dailyは研究横断の記録として、この固定のproject_idに保存する。
 DAILY_PROJECT = "research-daily"
+# 数値検査の状態の表示名。
+VALIDATION = {"VALID": "適合", "INVALID": "不適合"}
 
 
 def build(store, brief=None, *, publish=False, day=None, nightly_job_id=None):
@@ -42,24 +45,30 @@ def build(store, brief=None, *, publish=False, day=None, nightly_job_id=None):
         store.verify(record)
         spec = record["spec"]
         observations.append(
-            f"{spec['project_id']}/{spec['experiment_id']} rev {spec['revision']}: {record['summary']['validation_status']}"
+            f"{spec['experiment_id']}（第{spec['revision']}版）：数値検査 "
+            + VALIDATION.get(
+                record["summary"]["validation_status"], record["summary"]["validation_status"]
+            )
         )
         if len(observations) == 20:
             break
     for attempt in Coordinator(store).list()[-10:]:
-        observations.append(f"実行 {attempt['attempt_id']}: {attempt['status']}")
+        observations.append(f"実験の実行 {attempt['attempt_id']}：{attempt['status']}")
     for item in Outbox(store).list():
         if item["project_id"] != DAILY_PROJECT and item["status"] not in {
             "SUCCEEDED",
             "SUPERSEDED",
         }:
-            observations.append(f"未完了配送 {item['event_id']}: {item['status']}")
+            observations.append(
+                f"未完了の配送：{item['experiment_id']} → {item['destination']}（{item['status']}）"
+            )
     from .nightly_jobs import NightlyJobs
 
     night_jobs = NightlyJobs(store).list()
     night_observations = [
-        f"夜間ジョブ {job['job_id']} Task {job['spec']['task_id']} rev {job['spec']['task_revision']}: "
-        f"{job['status']}。{job['detail']}"
+        f"夜間ジョブ {job['job_id']}（Task {job['spec']['task_id']}）："
+        + JOB_STATUS.get(job["status"], job["status"])
+        + ("" if job["status"] == "COMPLETED" else f"。{job['detail']}")
         for job in night_jobs[-10:]
     ]
     observations = night_observations + observations
@@ -123,25 +132,26 @@ def nightly_sections(store, job, records):
             raise ResearchError("夜間ジョブに対応する実験台帳が複数あります")
         if not matching:
             facts.append(
-                f"仕様 {link['spec_hash']}: 実行台帳を確認できません。完了とは扱いません。"
+                f"実験（仕様 {link['spec_hash'][:7]}）の実行記録が見つかりません。完了とは扱いません。"
             )
             continue
         attempt = matching[0]
         if link.get("attempt_id") and link["attempt_id"] != attempt["attempt_id"]:
             raise ResearchError("夜間ジョブと実験のattempt IDが一致しません")
-        facts.append(f"実行 {attempt['attempt_id']}: {attempt['status']}")
+        facts.append(f"実験の実行 {attempt['attempt_id']}：{attempt['status']}")
         results = [
             r for r in records if r.get("execution", {}).get("attempt_id") == attempt["attempt_id"]
         ]
         if not results:
-            facts.append("検証済みの結果は未登録です。数値や研究上の結論は確定していません。")
+            facts.append("検証済みの結果はまだ登録されていません。数値は確定していません。")
         for record in results:
             store.verify(record)
             if record["execution"]["spec_hash"] != link["spec_hash"]:
                 raise ResearchError("実験結果の仕様ハッシュが夜間ジョブと一致しません")
             spec, result = record["spec"], record["summary"]
             facts.append(
-                f"{spec['project_id']}/{spec['experiment_id']} rev {spec['revision']}: 数値検査 {result['validation_status']}。出典 {record['snapshot_hash']}"
+                f"{spec['experiment_id']}（第{spec['revision']}版）：数値検査 "
+                + VALIDATION.get(result["validation_status"], result["validation_status"])
             )
             for run in result["runs"][:20]:
                 value = str(run["value"]) if run["valid"] else "未確定"
@@ -151,12 +161,15 @@ def nightly_sections(store, job, records):
             if len(result["runs"]) > 20:
                 facts.append("21件目以降の条件は実験レポートを参照してください。")
     if not job["result"].get("experiments"):
-        facts.append("この夜間ジョブには実験への引継ぎ記録がありません。実験完了とは扱いません。")
+        facts.append("今回は実験を実行していません。")
     return {
         "planning": {
             "job_id": job["job_id"],
             "task_id": job["spec"]["task_id"],
             "task_revision": job["spec"]["task_revision"],
+            "objective": job["spec"]["objective"],
+            "status": job["status"],
+            "detail": job["detail"],
             "brief": planning,
             "tests": job["result"].get("tests", []),
         },

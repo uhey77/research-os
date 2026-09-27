@@ -21,6 +21,7 @@ from research_os.backup import create_backup, restore_backup
 from research_os.cli import main
 from research_os.nightly_jobs import NightlyJobs, validate
 from research_os.notion_export import export_notion
+from research_os.notion_http import report_blocks, shape
 from research_os.reports import render_report
 from research_os.runner import Coordinator
 from research_os.store import Store
@@ -550,7 +551,7 @@ class NightlyTests(unittest.TestCase):
         path.write_text(canonical(final))
         self.assertEqual(codex_runner.read_final(path), final)
 
-    def test_daily_separates_planning_and_marks_post_analysis_unperformed(self):
+    def test_daily_shows_last_night_work_without_boilerplate(self):
         job = self.run_job()
         report = codex_runner.report(self.store, self.spec["job_id"])
         record = self.store.records()[0]
@@ -558,11 +559,28 @@ class NightlyTests(unittest.TestCase):
         self.assertEqual(summary["planning"]["brief"], job["result"]["brief"])
         self.assertFalse(summary["analysis_performed"])
         text = Path(report["result"]["daily"]["report"]).read_text()
-        before, planning = text.split("## 実験前のCodexの判断・作業記録（参考）")
-        self.assertIn("実験後の結果に基づくAI考察は未実施", before)
-        self.assertNotIn("架空データの検証", before)
-        self.assertIn("架空データの検証", planning)
-        self.assertIn("実験への引継ぎ記録がありません", before)
+        work, execution = text.split("## 実験の実行状態・結果")
+        # どんなTaskだったかをTaskの目的の文で示す。task番号だけにはしない。
+        self.assertIn("## 昨夜の作業（", work)
+        self.assertIn(self.spec["objective"], work)
+        self.assertNotIn("Task task-", work)
+        self.assertIn("### やったこと（Codexの報告）\n- 架空データの検証", work)
+        self.assertIn("### 未確認のこと・注意点", work)
+        self.assertIn("今回は実験を実行していません", execution)
+        # 箇条書きはNotionの箇条書きブロックにする。
+        blocks = report_blocks(record)
+        self.assertIn(["bulleted_list_item", "架空データの検証"], [shape(b) for b in blocks])
+        # 未実施のAI考察・定型の確認事項・Codexの次の候補と事前検証は載せない。
+        for removed in (
+            "AI考察",
+            "確認事項",
+            "まだ言えないこと",
+            "次の候補",
+            "事前検証",
+            "ローカル台帳",
+            summary["planning"]["brief"]["next_actions"][0],
+        ):
+            self.assertNotIn(removed, text)
         exported = export_notion(
             self.store,
             "research-daily",
@@ -573,8 +591,11 @@ class NightlyTests(unittest.TestCase):
         )
         page = exported["request"]["pages"][0]
         self.assertEqual(page["properties"]["Explanation"], "実験")
-        self.assertIn("実験前のCodexの判断", page["content"])
-        self.assertIn("実験後のAI考察", page["content"])
+        self.assertIn("## 昨夜の作業（", page["content"])
+        self.assertNotIn("Daily / ", page["content"])
+        self.assertNotIn("元データのハッシュ", page["content"])
+        day = record["spec"]["experiment_id"].removeprefix("DAILY-")
+        self.assertEqual(page["properties"]["Title"], "Daily " + day.replace("-", "/"))
 
     def test_refresh_preserves_old_daily_and_does_not_rerun(self):
         self.run_job()
@@ -625,8 +646,9 @@ class NightlyTests(unittest.TestCase):
         with patch.object(Coordinator, "list", return_value=attempts):
             report = codex_runner.report(self.store, self.spec["job_id"])
             text = Path(report["result"]["daily"]["report"]).read_text()
-            self.assertIn("数値検査 VALID", text)
-            self.assertIn(evidence["snapshot_hash"], text)
+            self.assertIn(f"{spec['experiment_id']}（第1版）：数値検査 適合", text)
+            # 本人が読むDailyにはハッシュ値を載せない。出典は実験の記録側に残る。
+            self.assertNotIn(evidence["snapshot_hash"], text)
             self.assertIn(" = 2", text)
             self.assertIn(" = 4", text)
             blob = next(iter(evidence["artifact_hashes"]))
@@ -643,5 +665,5 @@ class NightlyTests(unittest.TestCase):
             self.run_job("experiment", run_experiments=True)
         codex_runner.report(self.store, self.spec["job_id"])
         record = self.store.records()[0]
-        self.assertIn("実行台帳を確認できません", render_report(record))
-        self.assertNotIn("数値検査 VALID", render_report(record))
+        self.assertIn("実行記録が見つかりません", render_report(record))
+        self.assertNotIn("数値検査", render_report(record))

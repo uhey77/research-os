@@ -63,7 +63,8 @@ class NotionExportTests(unittest.TestCase):
         self.assertIn('<table header-row="true">', page["content"])
         self.assertEqual(page["content"].count("\t<tr>"), 5)
         self.assertIn("検査済み条件：4/4", page["content"])
-        self.assertIn("## 本人メモ", page["content"])
+        self.assertTrue(page["content"].endswith("\n---\n"))
+        self.assertNotIn("本人メモ", page["content"])
         for condition in self.record["summary"]["conditions"]:
             self.assertIn(f"{condition['metrics']['held_rho_median']:.6f}", page["content"])
         self.assertNotIn("/Users/", page["content"])

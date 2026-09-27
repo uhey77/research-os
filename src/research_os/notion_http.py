@@ -1,4 +1,4 @@
-"""Bounded Notion REST delivery; append revision reports, preserve personal notes."""
+"""Bounded Notion REST delivery; replace the auto report, preserve personal notes."""
 
 import getpass
 import http.client
@@ -15,6 +15,7 @@ from uuid import UUID
 from . import net
 from .notion_export import export_notion, notion_report_text
 from .outbox import Outbox
+from .reports import kind_for
 from .store import atomic_write
 from .validation import ResearchError, canonical
 
@@ -146,9 +147,49 @@ def block(kind, text):
     return {"object": "block", "type": kind, kind: {"rich_text": rich(text)}}
 
 
-# 自動レポートを収める折りたたみ見出し。本人メモと分け、再登録時はこの中身だけを置き換える。
-REPORT_TOGGLE = "自動レポート（自動更新。編集は本人メモ欄へ）"
-MEMO_HEADING = "本人メモ"
+# ページは「自動レポート → 区切り線 → 本人が自由に書く欄」の順に並べる。
+# 再登録時は区切り線より上の、前回書いたブロックだけを置き換える。
+DIVIDER = {"object": "block", "type": "divider", "divider": {}}
+
+
+def written_path(store, page_id):
+    """前回このページに書いた自動レポートのブロックIDを記録するファイル。"""
+    return store.root / "notion-pages" / f"{UUID(page_id)}.json"
+
+
+def report_head(client, page_id):
+    """ページ先頭から最初の区切り線の手前までのブロック（自動レポート部分）。"""
+    top = client.children(page_id)
+    for index, b in enumerate(top):
+        if b["type"] == "divider":
+            return top[:index]
+    raise ResearchError("Notionページの区切り線が見つかりません。照合してください")
+
+
+def replace_report(store, client, page_id, children):
+    """区切り線より上を新しい自動レポートに置き換える。
+
+    上にあるブロックが前回書いたものと一致しない（本人が書き足した等）ときは何も消さずに止める。
+    新しい版を先に先頭へ書いてから古い版を消すので、途中で失敗しても本文は失われない。
+    """
+    path = written_path(store, page_id)
+    recorded = json.loads(path.read_text())["blocks"] if path.exists() else []
+    old = report_head(client, page_id)
+    if [str(UUID(b["id"])) for b in old] != recorded:
+        raise ResearchError(
+            "区切り線より上に自動レポート以外のブロックがあります。照合してください"
+        )
+    client.call(
+        "PATCH",
+        f"blocks/{page_id}/children",
+        {"children": children, "position": {"type": "start"}},
+    )
+    for b in old:
+        client.call("DELETE", f"blocks/{UUID(b['id'])}")
+    new = report_head(client, page_id)
+    verify_blocks(client, new, children)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    atomic_write(path, canonical({"blocks": [str(UUID(b["id"])) for b in new]}).encode())
 
 
 def report_blocks(record, attachment=None):
@@ -184,17 +225,21 @@ def report_blocks(record, attachment=None):
         else:
             table = None
             match = re.match(r"^(#{1,3}) (.*)", line)
-            rows.append(
-                block("heading_" + str(len(match[1])), match[2])
-                if match
-                else block("paragraph", line)
-            )
+            if match:
+                rows.append(block("heading_" + str(len(match[1])), match[2]))
+            elif line.startswith("- "):
+                rows.append(block("bulleted_list_item", line[2:]))
+            else:
+                rows.append(block("paragraph", line))
     if attachment is not None:
-        rows.append(attachment)
-    if len(rows) >= 99:
+        # 開いてすぐ目に入るよう、HTMLレポートは先頭に置く。
+        rows.insert(0, attachment)
+    if kind_for(record).notion_provenance:
+        rows.append(block("paragraph", "元データのハッシュ：" + record["snapshot_hash"]))
+    if len(rows) > 100:
         raise ResearchError("Notionレポートが100ブロックを超えました")
     # A single append operation avoids partial batches and never touches user blocks.
-    return rows + [block("paragraph", "元データのハッシュ：" + record["snapshot_hash"])]
+    return rows
 
 
 def file_block(upload_id, caption):
@@ -323,31 +368,12 @@ def deliver(
                 {
                     "parent": {"type": "data_source_id", "data_source_id": source},
                     "properties": props,
-                    "children": [
-                        block("toggle", REPORT_TOGGLE),
-                        block("heading_2", MEMO_HEADING),
-                        block(
-                            "paragraph",
-                            "ここは本人の考察・判断を記入する欄です。自動更新の対象外です。",
-                        ),
-                    ],
+                    "children": [DIVIDER],
                 },
             )
         page_id = str(UUID(page["id"]))
-        toggles = [
-            b
-            for b in client.children(page_id)
-            if b["type"] == "toggle" and shape(b)[1] == REPORT_TOGGLE
-        ]
-        if len(toggles) != 1:
-            raise ResearchError("自動レポート欄が見つからないか複数あります。照合してください")
-        toggle_id = str(UUID(toggles[0]["id"]))
-        # 自動レポート欄の中だけを最新版に置き換える。本人メモ欄には触れない。
-        for old in client.children(toggle_id):
-            client.call("DELETE", f"blocks/{UUID(old['id'])}")
-        # Tables nested in a toggle require a separate append (Notion nesting limit).
-        client.call("PATCH", f"blocks/{toggle_id}/children", {"children": children})
-        verify_blocks(client, client.children(toggle_id), children)
+        # 自動レポート部分だけを最新版に置き換える。区切り線より下には触れない。
+        replace_report(store, client, page_id, children)
         client.call("PATCH", f"pages/{page_id}", {"properties": props})
         saved = client.call("GET", f"pages/{page_id}")
         if str(UUID(saved["parent"]["data_source_id"])) != source:

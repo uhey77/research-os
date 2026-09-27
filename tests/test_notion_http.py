@@ -8,6 +8,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import test_notion_export
+from research_os import daily
 from research_os.notion_http import NotionFailure, deliver, report_blocks
 from research_os.outbox import Outbox
 from research_os.studies.multilingual_embedding_geometry.dcld_unit_comparison import (
@@ -33,8 +34,9 @@ class FakeNotion:
 
     def children(self, block_id):
         rows = copy.deepcopy(self.blocks.get(block_id, []))
-        if self.corrupt and rows and rows[0]["type"] == "heading_1":
-            rows[0]["heading_1"]["rich_text"] = []
+        # 自動レポートの先頭段落だけを壊す。
+        if self.corrupt and rows and rows[0]["type"] == "paragraph":
+            rows[0]["paragraph"]["rich_text"] = []
         return rows
 
     def insert(self, children):
@@ -83,7 +85,11 @@ class FakeNotion:
                 raise NotionFailure("timeout")
             block_id = path.split("/")[1]
             added = self.insert(data["children"])
-            self.blocks.setdefault(block_id, []).extend(added)
+            rows = self.blocks.setdefault(block_id, [])
+            if data.get("position") == {"type": "start"}:
+                rows[:0] = added
+            else:
+                rows.extend(added)
             return {"results": added}
         if path.startswith("pages/"):
             page = self.pages[path.split("/")[1]]
@@ -114,10 +120,17 @@ class NotionHttpTests(unittest.TestCase):
             attachment=attachment,
         )
 
-    def toggle(self, page_id):
-        toggles = [b for b in self.client.blocks[page_id] if b["type"] == "toggle"]
-        self.assertEqual(len(toggles), 1)
-        return self.client.blocks[toggles[0]["id"]]
+    def report(self, page_id):
+        """区切り線より上の自動レポート部分。"""
+        top = self.client.blocks[page_id]
+        return top[: [b["type"] for b in top].index("divider")]
+
+    def note(self, text):
+        return {
+            "id": str(uuid4()),
+            "type": "paragraph",
+            "paragraph": {"rich_text": [{"text": {"content": text}}]},
+        }
 
     def test_create_verified_and_repeat_is_noop(self):
         self.assertEqual(self.send()["status"], "SUCCEEDED")
@@ -125,7 +138,7 @@ class NotionHttpTests(unittest.TestCase):
         self.assertEqual(set(props), {"Title", "Explanation", "Research", "日付"})
         self.assertEqual(props["Explanation"]["select"]["name"], "実験")
         self.assertEqual(props["Research"]["relation"], [{"id": self.research}])
-        report = json.dumps(self.toggle(self.client.page["id"]), ensure_ascii=False)
+        report = json.dumps(self.report(self.client.page["id"]), ensure_ascii=False)
         self.assertIn("元データのハッシュ：" + self.record["snapshot_hash"], report)
         self.assertNotIn("配送イベントID", report)
         count = len(self.client.writes)
@@ -136,11 +149,7 @@ class NotionHttpTests(unittest.TestCase):
         self.assertEqual(self.send()["status"], "SUCCEEDED")
         page = self.client.page
         pid = page["id"]
-        note = {
-            "id": str(uuid4()),
-            "type": "paragraph",
-            "paragraph": {"rich_text": [{"text": {"content": "本人の考察"}}]},
-        }
+        note = self.note("本人の考察")
         self.client.blocks[pid].append(note)
         page["properties"]["Title"] = {"title": [{"text": {"content": "本人のタイトル"}}]}
         page["properties"]["Explanation"] = {"select": {"name": "参考"}}
@@ -148,12 +157,11 @@ class NotionHttpTests(unittest.TestCase):
         self.assertEqual(self.send()["status"], "SUCCEEDED")
         self.assertEqual(len(self.client.pages), 1)
         self.assertEqual(self.client.blocks[pid][-1], note)
-        self.assertEqual(
-            [b["type"] for b in self.client.blocks[pid]],
-            ["toggle", "heading_2", "paragraph", "paragraph"],
-        )
+        types = [b["type"] for b in self.client.blocks[pid]]
+        self.assertEqual(types.count("divider"), 1)
+        self.assertEqual(types[types.index("divider") :], ["divider", "paragraph"])
         latest = self.store.latest("dclg", "DCLG-2026-09-20-UNIT-COMPARISON")
-        report = json.dumps(self.toggle(pid), ensure_ascii=False)
+        report = json.dumps(self.report(pid), ensure_ascii=False)
         self.assertIn(latest["snapshot_hash"], report)
         self.assertNotIn(self.record["snapshot_hash"], report)
         self.assertEqual(
@@ -161,22 +169,54 @@ class NotionHttpTests(unittest.TestCase):
         )
         self.assertEqual(page["properties"]["Explanation"]["select"]["name"], "参考")
 
+    def test_new_page_layout(self):
+        self.assertEqual(self.send()["status"], "SUCCEEDED")
+        top = self.client.blocks[self.client.page["id"]]
+        # 見出し・トグルなしで自動レポートを置き、区切り線より下を本人の欄として空けておく。
+        self.assertEqual(top[-1]["type"], "divider")
+        self.assertEqual([b["type"] for b in top].count("divider"), 1)
+        self.assertNotIn("toggle", [b["type"] for b in top])
+        # タイトルと重なる先頭の見出しは載せない。
+        self.assertNotIn("heading_1", [b["type"] for b in top])
+
+    def test_block_added_above_divider_is_never_deleted(self):
+        self.assertEqual(self.send()["status"], "SUCCEEDED")
+        pid = self.client.page["id"]
+        note = self.note("レポートの間に書いたメモ")
+        self.client.blocks[pid].insert(1, note)
+        self.store.save_import(*load_dcld_unit_comparison(self.repo, revision=2))
+        self.assertEqual(self.send()["status"], "UNKNOWN")
+        self.assertIn(note, self.client.blocks[pid])
+        self.assertFalse(any(method == "DELETE" for method, _, _ in self.client.writes))
+
+    def test_daily_blocks_have_no_title_heading_or_hash(self):
+        daily.build(self.store, day="2026-09-27")
+        record = self.store.latest(daily.DAILY_PROJECT, "DAILY-2026-09-27")
+        blocks = report_blocks(record, attachment={"type": "file", "file": {}})
+        self.assertEqual(blocks[0]["type"], "file")
+        text = json.dumps(blocks, ensure_ascii=False)
+        self.assertNotIn("heading_1", text)
+        self.assertNotIn(record["snapshot_hash"], text)
+        self.assertNotIn("ローカル台帳", text)
+        self.assertNotIn("AIによる", text)
+
     def test_missing_report_section_stops_in_unknown(self):
         self.assertEqual(self.send()["status"], "SUCCEEDED")
         pid = self.client.page["id"]
-        self.client.blocks[pid] = [b for b in self.client.blocks[pid] if b["type"] != "toggle"]
+        self.client.blocks[pid] = [b for b in self.client.blocks[pid] if b["type"] != "divider"]
         self.store.save_import(*load_dcld_unit_comparison(self.repo, revision=2))
         self.assertEqual(self.send()["status"], "UNKNOWN")
 
-    def test_html_report_is_attached_inside_report(self):
+    def test_html_report_is_attached_first(self):
         with tempfile.TemporaryDirectory() as tmp:
             html = Path(tmp) / "job.html"
             html.write_text("<html>report</html>")
             self.assertEqual(self.send(attachment=html)["status"], "SUCCEEDED")
         self.assertEqual(self.client.uploads, [("job.html", "text/html", b"<html>report</html>")])
-        files = [b for b in self.toggle(self.client.page["id"]) if b["type"] == "file"]
+        files = [b for b in self.report(self.client.page["id"]) if b["type"] == "file"]
         self.assertEqual(len(files), 1)
         self.assertEqual(files[0]["file"]["type"], "file_upload")
+        self.assertEqual(self.report(self.client.page["id"])[0], files[0])
 
     def test_failed_upload_still_saves_report_with_note(self):
         self.client.fail_upload = True
@@ -184,7 +224,7 @@ class NotionHttpTests(unittest.TestCase):
             html = Path(tmp) / "job.html"
             html.write_text("<html>report</html>")
             self.assertEqual(self.send(attachment=html)["status"], "SUCCEEDED")
-        report = json.dumps(self.toggle(self.client.page["id"]), ensure_ascii=False)
+        report = json.dumps(self.report(self.client.page["id"]), ensure_ascii=False)
         self.assertIn("添付できませんでした", report)
 
     def test_partial_failure_stops_in_unknown(self):

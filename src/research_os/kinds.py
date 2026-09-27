@@ -15,6 +15,25 @@ def line(value):
     return str(value).replace("\n", " ").replace("\r", " ").replace("|", "\\|")
 
 
+def readable(value):
+    """本人が読む文。commit SHA・SHA-256などの長いハッシュ値は先頭7文字に縮める。"""
+    return re.sub(r"\b[0-9a-f]{40,64}\b", lambda m: m[0][:7], line(value))
+
+
+# 夜間ジョブの状態の表示名。
+JOB_STATUS = {
+    "PENDING": "未開始",
+    "CLAIMED": "開始準備中",
+    "RUNNING": "実行中",
+    "REPORT_PENDING": "報告の作成待ち",
+    "COMPLETED": "完了",
+    "HELD": "保留",
+    "FAILED": "失敗",
+    "CANCELLED": "取消",
+    "UNKNOWN": "状態不明（要確認）",
+}
+
+
 class NotionFields(TypedDict):
     title: str
     record_type: str
@@ -27,6 +46,9 @@ class NotionFields(TypedDict):
 
 class RecordKind:
     """記録種別の基底クラス。既定値は数値1つを条件別に検査した結果を想定する。"""
+
+    # Notionの自動レポート末尾に元データのハッシュを書くか（実験結果の出典照合用）。
+    notion_provenance = True
 
     def report(self, record) -> str:
         raise NotImplementedError
@@ -140,8 +162,11 @@ class ResultKind(RecordKind):
 class DailyKind(RecordKind):
     """研究横断の日次記録。数値集計は持たない。"""
 
+    notion_provenance = False
+
     def notion_title(self, record):
-        return "Daily：" + record["spec"]["experiment_id"]
+        # 日付はプロパティにもあるが、一覧で読みやすいよう「Daily 2026/09/28」の形にする。
+        return "Daily " + self.notion_date(record).replace("-", "/")
 
     def notion_date(self, record):
         # 夜間の結果を翌朝に保存するため、取り込み日ではなく対象日を使う。
@@ -161,62 +186,54 @@ class DailyKind(RecordKind):
 
     def report(self, record):
         summary = record["summary"]
-        rows = [
-            f"# Daily / {record['spec']['experiment_id']}",
-            "",
-            "ローカル台帳に基づく研究状況です。外部サービスの現況を再取得したものではありません。",
-            "",
-            "## 観測された事実",
-        ]
-        rows += ["- " + line(item) for item in summary["observations"]] or [
-            "新しい記録はありません。"
-        ]
+        rows = [f"# Daily / {record['spec']['experiment_id']}", ""]
         if "planning" in summary:
-            rows += ["", "## 実験後に確認した実行状態・結果"]
-            rows += ["- " + line(item) for item in summary["execution_observations"]]
-        rows += [
-            "",
-            "## 実験後のAI考察" if "planning" in summary else "## AIによる解釈",
-            *["- " + line(item) for item in summary["findings"]],
-            "",
-            "## 今回の報告を受けた確認事項" if "planning" in summary else "## 次の実験候補",
-            *["- " + line(item) for item in summary["next_actions"]],
-            "",
-            "## まだ言えないこと",
-            *["- " + line(item) for item in summary["limitations"]],
-            "",
-        ]
-        if "planning" in summary:
-            planning = summary["planning"]
-            rows += [
-                "## 実験前のCodexの判断・作業記録（参考）",
-                "",
-                f"Task {line(planning['task_id'])} / revision {planning['task_revision']}",
-                "実験前に作成された記録です。『未実行』『次に実行』などは当時の状況を表します。",
+            rows += self.nightly_rows(summary)
+        else:
+            rows += ["## 研究記録の状況"]
+            rows += ["- " + line(item) for item in summary["observations"]] or [
+                "新しい記録はありません。"
             ]
-            if planning["brief"]:
-                for title, key in (
-                    ("当時の判断", "findings"),
-                    ("当時の次の候補", "next_actions"),
-                    ("当時の限界", "limitations"),
-                ):
-                    rows += [
-                        "",
-                        "### " + title,
-                        *["- " + line(item) for item in planning["brief"][key]],
-                    ]
-            else:
-                rows += ["実験前のCodexメモは保存されていません。"]
+            rows.append("")
+        # AI考察を行っていない日は、未実施の定型文を並べない。
+        # 古い記録はanalysis_performedを持たないため、既定の未実施文かどうかで判断する。
+        performed = summary.get("analysis_performed")
+        if performed is None:
+            performed = summary["findings"] != ["AIによる考察は未実施です。"]
+        if performed:
+            for title, key in (
+                ("AIによる考察", "findings"),
+                ("次の候補", "next_actions"),
+                ("注意点", "limitations"),
+            ):
+                rows += ["## " + title, *["- " + line(item) for item in summary[key]], ""]
+        return "\n".join(rows).rstrip() + "\n"
+
+    @staticmethod
+    def nightly_rows(summary):
+        """夜間ジョブのDaily。昨夜の作業内容と、実験後に確認した実行状態を分けて書く。"""
+        planning = summary["planning"]
+        status = planning.get("status")
+        title = "## 昨夜の作業"
+        if status:
+            title += "（" + JOB_STATUS.get(status, status)
+            if status != "COMPLETED" and planning.get("detail"):
+                title += "：" + line(planning["detail"])
+            title += "）"
+        # どんなTaskだったかは、本人が登録したTaskの目的の文で示す。
+        rows = [title, readable(planning.get("objective") or f"Task {planning['task_id']}")]
+        brief = planning["brief"]
+        if brief:
             rows += [
                 "",
-                "### Codexが報告した事前検証",
-                *["- " + line(item) for item in planning["tests"]],
+                "### やったこと（Codexの報告）",
+                *["- " + readable(item) for item in brief["findings"]],
+                "",
+                "### 未確認のこと・注意点",
+                *["- " + readable(item) for item in brief["limitations"]],
             ]
-            if not planning["tests"]:
-                rows += ["事前検証の報告はありません。"]
-        rows += [
-            "",
-            "## 本人の考察・判断",
-            "Notionの本人メモに記録してください。",
-        ]
-        return "\n".join(rows) + "\n"
+        else:
+            rows += ["", "Codexの作業報告は保存されていません。"]
+        rows += ["", "## 実験の実行状態・結果"]
+        rows += ["- " + line(item) for item in summary["execution_observations"]]
+        return rows + [""]
