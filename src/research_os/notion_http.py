@@ -243,11 +243,12 @@ def report_blocks(record, attachment=None):
     return rows
 
 
-def file_block(upload_id, caption):
+def html_block(upload_id, caption):
+    """アップロード済みHTMLを埋め込むブロック。Notion上でページ内にそのまま表示される。"""
     return {
         "object": "block",
-        "type": "file",
-        "file": {"type": "file_upload", "file_upload": {"id": upload_id}, "caption": rich(caption)},
+        "type": "embed",
+        "embed": {"file_upload": {"id": upload_id}, "caption": rich(caption)},
     }
 
 
@@ -296,7 +297,8 @@ def shape(b):
         return [kind, value["table_width"], value["has_column_header"], value["has_row_header"]]
     if kind == "table_row":
         return [kind, [scalar({"rich_text": c}) for c in value["cells"]]]
-    if kind == "file":
+    if kind == "embed":
+        # 読み戻すと署名付きの一時URLになるため、キャプションだけを照合する。
         return [kind, scalar({"rich_text": value.get("caption", [])})]
     return [kind, scalar({"rich_text": value.get("rich_text", [])})]
 
@@ -312,7 +314,7 @@ def verify_blocks(client, actual, expected):
 
 
 def upload_attachment(client, attachment):
-    """HTMLレポートをNotionへ送り、ファイルブロックを返す。失敗しても本文の保存は止めない。"""
+    """HTMLレポートをNotionへ送り、埋め込みブロックを返す。失敗しても本文の保存は止めない。"""
     if attachment is None:
         return None, None
     path = Path(attachment)
@@ -325,7 +327,7 @@ def upload_attachment(client, attachment):
             "paragraph",
             "実装レポートHTMLは添付できませんでした。Slackの朝の報告を参照してください。",
         )
-    return file_block(upload_id, "実装レポート（HTML）：" + path.name), None
+    return html_block(upload_id, "実装レポート（HTML）：" + path.name), None
 
 
 def deliver(

@@ -192,8 +192,8 @@ class NotionHttpTests(unittest.TestCase):
     def test_daily_blocks_have_no_title_heading_or_hash(self):
         daily.build(self.store, day="2026-09-27")
         record = self.store.latest(daily.DAILY_PROJECT, "DAILY-2026-09-27")
-        blocks = report_blocks(record, attachment={"type": "file", "file": {}})
-        self.assertEqual(blocks[0]["type"], "file")
+        blocks = report_blocks(record, attachment={"type": "embed", "embed": {}})
+        self.assertEqual(blocks[0]["type"], "embed")
         text = json.dumps(blocks, ensure_ascii=False)
         self.assertNotIn("heading_1", text)
         self.assertNotIn(record["snapshot_hash"], text)
@@ -213,10 +213,11 @@ class NotionHttpTests(unittest.TestCase):
             html.write_text("<html>report</html>")
             self.assertEqual(self.send(attachment=html)["status"], "SUCCEEDED")
         self.assertEqual(self.client.uploads, [("job.html", "text/html", b"<html>report</html>")])
-        files = [b for b in self.report(self.client.page["id"]) if b["type"] == "file"]
-        self.assertEqual(len(files), 1)
-        self.assertEqual(files[0]["file"]["type"], "file_upload")
-        self.assertEqual(self.report(self.client.page["id"])[0], files[0])
+        # ファイル添付ではなく埋め込み（HTMLブロック）にして、ページ内で表示できるようにする。
+        embeds = [b for b in self.report(self.client.page["id"]) if b["type"] == "embed"]
+        self.assertEqual(len(embeds), 1)
+        self.assertIn("file_upload", embeds[0]["embed"])
+        self.assertEqual(self.report(self.client.page["id"])[0], embeds[0])
 
     def test_failed_upload_still_saves_report_with_note(self):
         self.client.fail_upload = True
