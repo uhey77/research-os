@@ -59,11 +59,13 @@ class FakeSlack:
     def post(self, channel, text, *, thread_ts=None, blocks=None):
         self.counter += 1
         ts = f"2000000000.{self.counter:06d}"
-        self.posts.append({"channel": channel, "text": text, "thread_ts": thread_ts, "ts": ts})
+        self.posts.append(
+            {"channel": channel, "text": text, "thread_ts": thread_ts, "ts": ts, "blocks": blocks}
+        )
         return ts
 
-    def update(self, channel, ts, text):
-        self.updates.append({"ts": ts, "text": text})
+    def update(self, channel, ts, text, *, blocks=None):
+        self.updates.append({"ts": ts, "text": text, "blocks": blocks})
 
     def upload(self, channel, path, *, thread_ts=None, title=None, comment=None):
         self.uploads = getattr(self, "uploads", [])
@@ -266,6 +268,21 @@ class SlackDailyTests(unittest.TestCase):
         self.assertEqual(self.slack.statuses[0][:2], ("1.1", slack_daily.THINKING))
         self.assertEqual([p["text"] for p in self.slack.posts], [f"<@{USER}> 答えです"])
         self.assertEqual(self.slack.updates, [])
+
+    def test_replies_are_rendered_as_markdown_blocks(self):
+        self.daily.slack = self.slack = StatusSlack()
+        self.replies = [{"reply": "**現在地**\n\n- 一つ目\n- 二つ目", "task": None}]
+        self.daily.accept(self.message("質問", "1.1"))
+        self.run_inbox()
+        # 本文は標準のMarkdownのままmarkdownブロックで送り、メンションは別のsectionに置く。
+        self.assertEqual(
+            self.slack.posts[0]["blocks"],
+            [
+                {"type": "section", "text": {"type": "mrkdwn", "text": f"<@{USER}>"}},
+                {"type": "markdown", "text": "**現在地**\n\n- 一つ目\n- 二つ目"},
+            ],
+        )
+        self.assertIn("箇条書きは行頭の`- `", self.daily.prompt("1.1"))
 
     def test_mentions_owner_once_per_response(self):
         self.daily.slack = self.slack = StatusSlack()
@@ -670,6 +687,10 @@ class SlackDailyTests(unittest.TestCase):
         text = self.slack.posts[0]["text"]
         self.assertTrue(text.startswith(f"<@{USER}> "))
         self.assertIsNone(self.slack.posts[0]["thread_ts"])
+        # 箇条書きは「•」ではなくMarkdownの「- 」で、markdownブロックとして描画する。
+        self.assertNotIn("•", text)
+        self.assertIn("- 実装した", text)
+        self.assertEqual(self.slack.posts[0]["blocks"][-1]["type"], "markdown")
         for fragment in (
             "task-001 rev 1（完了）",
             "実装した",
@@ -797,7 +818,7 @@ class SlackDailyTests(unittest.TestCase):
         self.daily.open_pr = open_pr
         ts = self.daily.morning()
         text = self.slack.posts[0]["text"]
-        self.assertIn("*PR*：https://g/pull/1", text)
+        self.assertIn("- **PR**：https://g/pull/1", text)
         self.assertIn("「マージ」と返信", text)
         self.assertNotIn("PR未作成", text)
         self.assertEqual(self.slack.uploads[0]["thread_ts"], ts)
@@ -831,7 +852,7 @@ class SlackDailyTests(unittest.TestCase):
         self.daily.morning()
         text = self.slack.posts[0]["text"]
         self.assertIn("変更ファイル（PR未作成）", text)
-        self.assertIn("PR*：作成できませんでした（pushに失敗しました）", text)
+        self.assertIn("- **PR**：作成できませんでした（pushに失敗しました）", text)
 
     def test_morning_defers_running_job_until_noon(self):
         self.add_job("RUNNING")
