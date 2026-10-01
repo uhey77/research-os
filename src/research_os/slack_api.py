@@ -131,8 +131,11 @@ class Client:
             payload["initial_comment"] = comment
         self.call("files.completeUploadExternal", payload, form=True)
 
-    def update(self, channel, ts, text):
-        self.call("chat.update", {"channel": channel, "ts": ts, "text": text})
+    def update(self, channel, ts, text, *, blocks=None):
+        payload = {"channel": channel, "ts": ts, "text": text}
+        if blocks:
+            payload["blocks"] = blocks
+        self.call("chat.update", payload)
 
     def set_status(self, channel, thread_ts, status, loading_messages=None):
         """スレッドに「考え中」の表示を出す。返信を投稿すると自動で消える。"""
@@ -173,6 +176,19 @@ def configure_tokens(store, team_id, *, bot=None, app=None, opener=None):
         atomic_write(path, value.encode())
         os.chmod(path, 0o600)
     return {"configured": True, "team_id": team_id, "bot_user_id": identity.get("user_id")}
+
+
+def markdown_blocks(text, mention=None):
+    """標準のMarkdown（`- `の箇条書き・`**太字**`・見出し）をSlackで描画するブロック。
+
+    markdownブロックはユーザーへのメンションに対応しないため、メンションは先頭の
+    mrkdwnのsectionに分けて置く。`text`引数は通知・非対応クライアント向けの代替文になる。
+    """
+    blocks = []
+    if mention:
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": f"<@{mention}>"}})
+    blocks.append({"type": "markdown", "text": text})
+    return blocks
 
 
 def split_text(text, limit=3500):

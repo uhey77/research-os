@@ -25,7 +25,7 @@ from . import cloud_bridge, codex_runner, intake, research_repo, settings, studi
 from .clock import JST, now
 from .nightly_jobs import ACTIVE, STATUS_LABELS, NightlyJobs
 from .research_repo import TASK_FIELDS
-from .slack_api import SlackError, split_text
+from .slack_api import SlackError, markdown_blocks, split_text
 from .store import atomic_write
 from .text import shorten
 from .validation import ResearchError, canonical, parse_json
@@ -193,12 +193,20 @@ class Daily:
         """本人へのメンションを先頭に付ける。会話履歴（Codexへの入力）には付けずに残す。"""
         return f"<@{self.config.user_id}> {text}"
 
+    def _post(self, text, *, thread=None, mention=False):
+        """Markdownの本文を投稿する。代替文（通知用）にもメンションを付ける。"""
+        return self.slack.post(
+            self.config.channel_id,
+            self._mention(text) if mention else text,
+            thread_ts=thread,
+            blocks=markdown_blocks(text, self.config.user_id if mention else None),
+        )
+
     def _say(self, thread, text, *, mention=True):
         """スレッドに投稿する。分割しても通知が重ならないよう、メンションは最初の1件だけ。"""
         last = None
         for i, chunk in enumerate(split_text(text)):
-            body = self._mention(chunk) if mention and i == 0 else chunk
-            last = self.slack.post(self.config.channel_id, body, thread_ts=thread)
+            last = self._post(chunk, thread=thread, mention=mention and i == 0)
             self._remember(last, thread, "assistant", chunk)
         return last
 
@@ -276,12 +284,16 @@ class Daily:
         chunks = split_text(answer["reply"])
         if placeholder:
             # 編集ではSlackは通知しない（「考え中」表示が使えない場合だけの経路）。
-            self.slack.update(channel, placeholder, self._mention(chunks[0]))
+            self.slack.update(
+                channel,
+                placeholder,
+                self._mention(chunks[0]),
+                blocks=markdown_blocks(chunks[0], self.config.user_id),
+            )
             self._remember(placeholder, thread, "assistant", chunks[0])
             chunks = chunks[1:]
         for i, chunk in enumerate(chunks):
-            body = self._mention(chunk) if i == 0 and not placeholder else chunk
-            ts = self.slack.post(channel, body, thread_ts=thread)
+            ts = self._post(chunk, thread=thread, mention=i == 0 and not placeholder)
             self._remember(ts, thread, "assistant", chunk)
         if answer["task"]:
             # 直前の応答でメンション済みなので、Task案では通知を重ねない。
@@ -304,10 +316,10 @@ class Daily:
         start, _ = self.window()
         self._say(
             thread,
-            "📝 *Task案*\n"
-            f"*目的*\n{task['objective']}\n\n"
-            f"*経緯*\n{task['rationale']}\n\n"
-            f"*完了条件*\n{task['acceptance_criteria']}\n\n"
+            "📝 **Task案**\n\n"
+            f"**目的**\n{task['objective']}\n\n"
+            f"**経緯**\n{task['rationale']}\n\n"
+            f"**完了条件**\n{task['acceptance_criteria']}\n\n"
             f"この内容で今夜（{start:%m/%d %H:%M}開始）に実行するなら「登録」と返信してください。"
             "直したい点があれば、そのまま返信してください。",
             mention=mention,
@@ -344,7 +356,10 @@ class Daily:
         return (
             "あなたは研究者本人と毎朝のDailyを行う研究パートナーです。Slackのスレッドで、"
             "昨夜の結果を踏まえて今日（今夜の夜間実行）のTaskを一緒に決めます。\n"
-            "- 日本語で、Slackで読みやすい短めの文章にしてください（見出しは*太字*、箇条書きは•）。\n"
+            "- 日本語で、Slackで読みやすい短めの文章にしてください。\n"
+            "- 書式は標準のMarkdownです。見出しは`**太字**`の行、箇条書きは行頭の`- `、"
+            "番号付きは`1. `、入れ子は半角スペース2つの字下げで書きます。"
+            "行頭の「•」「・」を箇条書きの記号に使わず、Slack独自の`*太字*`も使わないでください。\n"
             "- 研究リポジトリと下記の成果物を読んで、根拠を示して答えてください。推測は推測と明記します。\n"
             "- ファイルの変更・コマンドによる書き込み・外部通信はしないでください。読み取りだけです。\n"
             "- 本人の考えを整理し、論点・選択肢・懸念を返す壁打ち相手に徹してください。"
@@ -527,9 +542,9 @@ class Daily:
             if pull and self.pr_state(repository, pull["url"]) == "OPEN":
                 return (
                     f"昨夜のPRがまだマージされていません：{pull['url']}\n"
-                    "今夜のTaskはmainの上で実装するため、このままでは昨夜の変更を含みません。\n"
-                    "• 昨夜の変更を引き継ぐ：「マージ」→「登録」\n"
-                    "• 昨夜の変更を使わずに進める：「このまま登録」"
+                    "今夜のTaskはmainの上で実装するため、このままでは昨夜の変更を含みません。\n\n"
+                    "- 昨夜の変更を引き継ぐ：「マージ」→「登録」\n"
+                    "- 昨夜の変更を使わずに進める：「このまま登録」"
                 )
         if proposal["status"] == "PROPOSED":
             job_id, existing = self.tonight()
@@ -575,12 +590,12 @@ class Daily:
         end = datetime.fromisoformat(result["deadline"]).astimezone(JST)
         verb = "訂正" if result["action"] == "revise" else "登録"
         return (
-            f"✅ 今夜の枠に{verb}しました\n"
-            f"• Task：{proposal['task_id']} rev {proposal['task_revision']}\n"
-            f"• 予定：{start:%m/%d %H:%M}〜{end:%H:%M}\n"
-            f"• 研究リポジトリ main：{proposal['commit_sha'][:10]}\n"
+            f"✅ 今夜の枠に{verb}しました\n\n"
+            f"- Task：{proposal['task_id']} rev {proposal['task_revision']}\n"
+            f"- 予定：{start:%m/%d %H:%M}〜{end:%H:%M}\n"
+            f"- 研究リポジトリ main：{proposal['commit_sha'][:10]}\n\n"
             + local_note(self.refresh_local(force=True))
-            + "\nやめる場合は「取消」と返信してください（取消後、同じ夜に別のTaskは登録できません）。"
+            + "\n\nやめる場合は「取消」と返信してください（取消後、同じ夜に別のTaskは登録できません）。"
         )
 
     def cancel(self):
@@ -632,7 +647,7 @@ class Daily:
             except ResearchError as exc:
                 pr_error = str(exc)
         text = morning_text(day, job, notion_url, pull=pull, pr_error=pr_error)
-        ts = self.slack.post(self.config.channel_id, self._mention(text))
+        ts = self._post(text, mention=True)
         self._remember(ts, ts, "assistant", text)
         with self.store.connection() as db:
             db.execute(
@@ -701,19 +716,19 @@ def registered_in_daily(store, spec):
 
 def morning_text(day, job, notion_url=None, *, pull=None, pr_error=None):
     date = datetime.fromisoformat(day)
-    lines = [f"☀️ *朝の報告（{date:%m/%d}）*"]
+    lines = [f"☀️ **朝の報告（{date:%m/%d}）**", ""]
     if job is None:
         lines.append("昨夜は登録されたTaskがありませんでした。")
     else:
         spec, result = job["spec"], job["result"]
         brief = result.get("brief") or {}
         lines.append(
-            f"*昨夜のTask*：{spec['task_id']} rev {spec['task_revision']}"
+            f"- **昨夜のTask**：{spec['task_id']} rev {spec['task_revision']}"
             f"（{STATUS_LABELS.get(job['status'], job['status'])}）"
         )
-        lines.append(f"*目的*：{shorten(spec.get('objective', ''), 240)}")
+        lines.append(f"- **目的**：{shorten(spec.get('objective', ''), 240)}")
         if job["status"] != "COMPLETED":
-            lines.append(f"*状態*：{job['detail']}")
+            lines.append(f"- **状態**：{job['detail']}")
         sections = (
             ("やったこと", brief.get("findings")),
             ("検証", result.get("tests")),
@@ -722,33 +737,34 @@ def morning_text(day, job, notion_url=None, *, pull=None, pr_error=None):
         )
         for title, items in sections:
             if items:
-                lines.append(f"\n*{title}*")
-                lines.extend(f"• {shorten(item, 400)}" for item in items[:8])
+                lines += ["", f"**{title}**", ""]
+                lines.extend(f"- {shorten(item, 400)}" for item in items[:8])
         files = changed_files(result.get("directory"))
+        lines += ["", "**成果物**", ""]
         if files:
             shown = "、".join(files[:8]) + (f" ほか{len(files) - 8}件" if len(files) > 8 else "")
             if pull:
-                lines.append(f"\n*変更ファイル*：{shown}")
-                lines.append(f"*PR*：{pull['url']}（`{pull['branch']}`）")
+                lines.append(f"- **変更ファイル**：{shown}")
+                lines.append(f"- **PR**：{pull['url']}（`{pull['branch']}`）")
             else:
-                lines.append(f"\n*変更ファイル（PR未作成）*：{shown}")
-                lines.append(f"差分：`{Path(result['directory']) / 'changes.patch'}`")
+                lines.append(f"- **変更ファイル（PR未作成）**：{shown}")
+                lines.append(f"- **差分**：`{Path(result['directory']) / 'changes.patch'}`")
                 if pr_error:
-                    lines.append(f"*PR*：作成できませんでした（{shorten(pr_error, 200)}）")
+                    lines.append(f"- **PR**：作成できませんでした（{shorten(pr_error, 200)}）")
         experiments = result.get("experiments") or []
-        lines.append(f"*実験*：{len(experiments)}件" if experiments else "*実験*：なし")
+        lines.append(f"- **実験**：{len(experiments)}件" if experiments else "- **実験**：なし")
     if notion_url:
-        lines.append(f"Notion：{notion_url}")
+        lines.append(f"- **Notion**：{notion_url}")
     if pull:
         lines.append(
-            "\n――\nまずPRと添付の実装レポートを確認し、取り込むなら「マージ」と返信してください。"
+            "\n---\n\nまずPRと添付の実装レポートを確認し、取り込むなら「マージ」と返信してください。"
             "マージすると、今夜はその変更の上で実装します。\n"
             "今日のTaskもこのスレッドで決めましょう。返信すると一緒に考えます。"
             "内容が固まったら「登録」で今夜の枠に登録します。"
         )
     else:
         lines.append(
-            "\n――\n今日のTaskをこのスレッドで決めましょう。返信すると一緒に考えます。"
+            "\n---\n\n今日のTaskをこのスレッドで決めましょう。返信すると一緒に考えます。"
             "内容が固まったら「登録」で今夜の枠に登録します。"
         )
     return "\n".join(lines)
