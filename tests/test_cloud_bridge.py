@@ -221,7 +221,13 @@ class BridgeTests(unittest.TestCase):
     def test_heartbeat_loss_stops_real_synthetic_process(self):
 
         def quick_failure(monitor):
-            time.sleep(0.5)
+            # 固定待ちだと遅いCIでは起動前に止まり、実プロセス停止を検証できない。
+            # Codexの起動（pid記録）を待ってからハートビート喪失を起こす。
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and not monitor.stopped.is_set():
+                if "pid" in (NightlyJobs(self.store).get(self.job_id)["result"] or {}):
+                    break
+                time.sleep(0.05)
             monitor.failed.set()
 
         with patch.object(cloud_bridge.Monitor, "_loop", quick_failure):
