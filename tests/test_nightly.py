@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
 from research_os import codex_runner, vcs
@@ -41,6 +41,15 @@ args = sys.argv
 final = pathlib.Path(args[args.index("--output-last-message") + 1])
 prompt = sys.stdin.read()
 task = json.loads(prompt.splitlines()[-1])
+if "実験結果の記録だけを行ってください" in prompt:
+    if mode == "experiment_badwriteup":
+        print(json.dumps({"type": "turn.failed", "error": {"message": "synthetic writeup failure"}}))
+        sys.exit(2)
+    (work / "experiments/logbook").mkdir(parents=True, exist_ok=True)
+    (work / "experiments/logbook/writeup.md").write_text("合成実験のメモ\n")
+    final.write_text(json.dumps({"findings": ["実験後の考察"], "next_actions": ["次の実験"], "limitations": ["合成結果"], "tests": ["数値照合"], "experiment_specs": []}))
+    print(json.dumps({"type": "turn.completed"}))
+    sys.exit(0)
 if mode == "clean":
     final.write_text(json.dumps({"findings": ["変更なし"], "next_actions": ["なし"], "limitations": ["なし"], "tests": [], "experiment_specs": []}))
     print(json.dumps({"type": "turn.completed"}))
@@ -63,11 +72,12 @@ if mode == "missing":
     print(json.dumps({"type": "turn.completed"}))
     sys.exit(0)
 (work / "tracked.txt").write_text("synthetic change\n")
-(work / "research/reports").mkdir(parents=True, exist_ok=True)
-(work / "research/reports" / (task["job_id"] + ".html")).write_text("<html>夜間レポート</html>")
-final.write_text(json.dumps({"findings": ["架空データの検証"], "next_actions": ["本人が差分を確認"], "limitations": ["実研究ではない"], "tests": ["模擬Codex実行のみ"], "experiment_specs": ["experiment.json"] if mode == "experiment" else []}))
-if mode == "experiment":
-    (work / "experiment.json").write_text(json.dumps({"repository": str(work), "project_id": task["project_id"], "code_commit": task["code_commit"]}))
+(work / "experiments/reports/nightly").mkdir(parents=True, exist_ok=True)
+(work / "experiments/reports/nightly" / (task["job_id"] + ".html")).write_text("<html>夜間レポート</html>")
+final.write_text(json.dumps({"findings": ["架空データの検証"], "next_actions": ["本人が差分を確認"], "limitations": ["実研究ではない"], "tests": ["模擬Codex実行のみ"], "experiment_specs": ["experiment.json"] if mode.startswith("experiment") else []}))
+if mode.startswith("experiment"):
+    commit = {"experiment_head": "NIGHTLY_HEAD", "experiment_wrongcommit": "0" * 40}.get(mode, task["code_commit"])
+    (work / "experiment.json").write_text(json.dumps({"repository": str(work), "project_id": task["project_id"], "code_commit": commit}))
 print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}}))
 """
 
@@ -283,7 +293,7 @@ class NightlyTests(unittest.TestCase):
         self.assertEqual(self.git("log", "-1", "--format=%an", branch).strip(), "本人")
         self.assertEqual(
             self.git("diff", "--name-only", self.commit, branch).split(),
-            ["received.json", "research/reports/night-001.html", "tracked.txt"],
+            ["experiments/reports/nightly/night-001.html", "received.json", "tracked.txt"],
         )
         received = json.loads(self.git("show", branch + ":received.json"))
         self.assertIn("data/input.csv", received["files"])
@@ -420,7 +430,13 @@ class NightlyTests(unittest.TestCase):
             self.assertEqual(options["workspace_origin"], str(self.repo))
             self.assertFalse(options["cancelled"]())
             self.assertGreater(options["job_deadline"], time.time())
-            self.assertEqual(path.name, "experiment.json")
+            # 実験の後に結果をまとめる時間を、夜間期限の手前に残す。
+            self.assertLessEqual(
+                options["job_deadline"],
+                datetime.fromisoformat(self.spec["deadline"]).timestamp()
+                - codex_runner.WRITEUP_RESERVE_SECONDS,
+            )
+            self.assertEqual(path.name, "00-experiment.json")
             in_progress = self.jobs.get(self.spec["job_id"])
             self.assertEqual(in_progress["result"]["experiments"][0]["status"], "STARTING")
             return {"status": "COMPLETED", "attempt_id": "synthetic-attempt"}
@@ -429,6 +445,77 @@ class NightlyTests(unittest.TestCase):
             result = self.run_job("experiment", run_experiments=True)
         self.assertEqual(result["status"], "REPORT_PENDING", result)
         self.assertEqual(result["result"]["experiments"][0]["attempt_id"], "synthetic-attempt")
+
+    def test_experiment_uses_tonight_commit_and_is_written_up(self):
+        seen = {}
+
+        def execute(store, path, **options):
+            spec = json.loads(path.read_text())
+            seen["commit"] = spec["code_commit"]
+            # 実験の時点で、今夜の実装が夜間用ブランチへcommitされている。
+            self.assertEqual(self.git("rev-parse", "HEAD").strip(), spec["code_commit"])
+            self.assertEqual(
+                self.git("show", spec["code_commit"] + ":tracked.txt"), "synthetic change\n"
+            )
+            return {"status": "COMPLETED", "attempt_id": "synthetic-attempt"}
+
+        with patch.object(codex_runner.autonomy, "execute", side_effect=execute):
+            result = self.run_job("experiment_head", run_experiments=True)
+        self.assertEqual(result["status"], "REPORT_PENDING", result)
+        self.assertEqual(result["result"]["head_commit"], seen["commit"])
+        self.assertEqual(result["result"]["analysis"]["findings"], ["実験後の考察"])
+        self.assertEqual(result["result"]["analysis_tests"], ["数値照合"])
+        directory = Path(result["result"]["directory"])
+        prompt = (directory / "writeup-prompt.txt").read_text()
+        # 研究リポジトリの文章の決まり（用語の説明・仕上げの手順）にも従わせる。
+        self.assertIn("文章の書き方の決まり", prompt)
+        self.assertIn("文章の書き方の決まり", (directory / "prompt.txt").read_text())
+        self.assertIn(str(self.store.root / "execution" / "synthetic-attempt" / "output"), prompt)
+        branch = codex_runner.branch_name(self.spec["job_id"])
+        self.assertEqual(
+            self.git("log", "--format=%s", f"{self.commit}..{branch}").splitlines(),
+            [
+                "nightly: task-001 rev 1の実験結果の記録（night-001）",
+                "nightly: task-001 rev 1の実装（night-001）",
+            ],
+        )
+        self.assertEqual(
+            self.git("show", f"{branch}:experiments/logbook/writeup.md"), "合成実験のメモ\n"
+        )
+        report = codex_runner.report(self.store, self.spec["job_id"])
+        summary = self.store.records()[0]["summary"]
+        self.assertTrue(summary["analysis_performed"])
+        self.assertEqual(summary["findings"], ["実験後の考察"])
+        self.assertIn("実験後の考察", Path(report["result"]["daily"]["report"]).read_text())
+
+    def test_writeup_failure_keeps_experiment_results_reportable(self):
+        with patch.object(
+            codex_runner.autonomy,
+            "execute",
+            return_value={"status": "COMPLETED", "attempt_id": "synthetic-attempt"},
+        ):
+            result = self.run_job("experiment_badwriteup", run_experiments=True)
+        self.assertEqual(result["status"], "REPORT_PENDING", result)
+        self.assertNotIn("analysis", result["result"])
+        self.assertIn("analysis_error", result["result"])
+        codex_runner.report(self.store, self.spec["job_id"])
+        summary = self.store.records()[0]["summary"]
+        self.assertFalse(summary["analysis_performed"])
+        self.assertIn("まとめに失敗", summary["findings"][0])
+
+    def test_experiment_with_unrelated_commit_is_not_launched(self):
+        with patch.object(codex_runner.autonomy, "execute") as execute:
+            result = self.run_job("experiment_wrongcommit", run_experiments=True)
+        execute.assert_not_called()
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertIn("NIGHTLY_HEAD", result["detail"])
+
+    def test_keep_awake_is_released_after_job(self):
+        awake = Mock()
+        with patch.object(codex_runner, "keep_awake", return_value=awake):
+            result = self.run_job()
+        self.assertEqual(result["status"], "REPORT_PENDING", result)
+        awake.terminate.assert_called_once()
 
     def test_uncertain_experiment_never_completes_job(self):
         with patch.object(

@@ -162,6 +162,41 @@ def nightly_sections(store, job, records):
                 facts.append("21件目以降の条件は実験レポートを参照してください。")
     if not job["result"].get("experiments"):
         facts.append("今回は実験を実行していません。")
+    analysis = job["result"].get("analysis")
+    if analysis:
+        # 実験後にCodexが出力を読んでまとめた考察。数値は上の検証済み結果を正とする。
+        written = {
+            "analysis_performed": True,
+            "findings": analysis["findings"],
+            "next_actions": analysis["next_actions"],
+            "limitations": [
+                "実験後の考察は、実験の出力を読んだCodexがまとめたものです。"
+                "数値は上の検証済み結果を正としてください。",
+                *analysis["limitations"][:9],
+            ],
+        }
+    elif job["result"].get("analysis_error"):
+        written = {
+            "analysis_performed": False,
+            "findings": [
+                "実験後の結果のまとめに失敗しました（"
+                + job["result"]["analysis_error"][:200]
+                + "）。実験の結果は上の実行状態を確認してください。"
+            ],
+            "next_actions": ["上記の実行状態・検証済み結果を確認し、実験メモを作成してください。"],
+            "limitations": [
+                "以下の実験前メモは過去の判断です。実験後の考察や現在の実行指示ではありません。"
+            ],
+        }
+    else:
+        written = {
+            "analysis_performed": False,
+            "findings": ["実験後の結果に基づくAI考察は未実施です。"],
+            "next_actions": ["上記の実行状態・検証済み結果を確認し、次のTaskを判断してください。"],
+            "limitations": [
+                "以下の実験前メモは過去の判断です。実験後の考察や現在の実行指示ではありません。"
+            ],
+        }
     return {
         "planning": {
             "job_id": job["job_id"],
@@ -174,10 +209,5 @@ def nightly_sections(store, job, records):
             "tests": job["result"].get("tests", []),
         },
         "execution_observations": facts,
-        "analysis_performed": False,
-        "findings": ["実験後の結果に基づくAI考察は未実施です。"],
-        "next_actions": ["上記の実行状態・検証済み結果を確認し、次のTaskを判断してください。"],
-        "limitations": [
-            "以下の実験前メモは過去の判断です。実験後の考察や現在の実行指示ではありません。"
-        ],
+        **written,
     }

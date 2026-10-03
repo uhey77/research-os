@@ -92,8 +92,8 @@ push後に受付APIへの登録で失敗しても、もう一度`登録`と返�
 
 ### 実装レポートのHTML
 
-- 夜間Codexへの指示に、`research/reports/<job_id>.html`へ実装レポート（目的・変更点・検証・未完了・次の候補）を作ることを加えた。研究リポジトリの`AGENTS.md`や`.agents/skills/experiment-html-report`の構成・見た目に従い、出力先だけこのパスにする。CSS内蔵・外部読み込みなしの単一ファイル。
-- このHTMLは変更と一緒にPRへcommitされる（研究リポジトリの`artifacts/reports/`はGit管理外だが、こちらは管理対象）。
+- 夜間Codexへの指示に、`experiments/reports/nightly/<job_id>.html`へ実装レポート（目的・変更点・検証・未完了・次の候補）を作ることを加えた。研究リポジトリの`AGENTS.md`や`.agents/skills/experiment-html-report`の構成・見た目に従い、出力先だけこのパスにする。CSS内蔵・外部読み込みなしの単一ファイル。
+- このHTMLは変更と一緒にPRへcommitされる。研究リポジトリではHTMLレポートの置き場所を`experiments/reports/`に統一しており、夜間の実装レポートはその`nightly/`に置く（2026-10-03に`research/reports/`から変更）。
 - 朝の報告のスレッドにHTMLファイルを添付する（`files.getUploadURLExternal`→送信→`files.completeUploadExternal`）。Botに`files:write`がない場合は、スレッドにその旨を返し、PRのファイルから確認するよう案内する。
 - 添付するのは、ランナーが元のブランチへ戻す前に記録ディレクトリへ写した`report.html`。Codexが作らなかった夜は、添付せずPRだけにする。20MBを超えるもの・symlinkは扱わない。
 

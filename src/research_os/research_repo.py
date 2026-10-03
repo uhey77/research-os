@@ -156,6 +156,7 @@ def push_task(repository, project_id, task_id, revision, body, *, branch="main")
 def pr_body(job, html_path):
     spec, result = job["spec"], job["result"]
     brief = result.get("brief") or {}
+    analysis = result.get("analysis") or {}
     lines = [
         f"Research OSの夜間ジョブ `{job['job_id']}` でCodexが実装した変更です。"
         "内容を確認してからマージしてください。",
@@ -173,6 +174,8 @@ def pr_body(job, html_path):
         ("検証", result.get("tests")),
         ("未完了・注意点", brief.get("limitations")),
         ("次の候補", brief.get("next_actions")),
+        ("実験結果から分かったこと", analysis.get("findings")),
+        ("実験結果の限界", analysis.get("limitations")),
     )
     for title, items in sections:
         if items:
