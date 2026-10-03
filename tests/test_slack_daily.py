@@ -676,6 +676,29 @@ class SlackDailyTests(unittest.TestCase):
             )
             db.commit()
 
+    def test_morning_shows_post_experiment_analysis(self):
+        self.add_job(
+            "COMPLETED",
+            analysis={
+                "findings": ["実験で差が確認できた"],
+                "limitations": ["1回分の結果"],
+                "next_actions": ["条件を広げる"],
+            },
+        )
+        self.now = datetime(2099, 1, 1, 8, 0, tzinfo=JST)
+        self.daily.morning()
+        text = self.slack.posts[0]["text"]
+        for fragment in ("実験結果から分かったこと", "実験で差が確認できた", "1回分の結果"):
+            self.assertIn(fragment, text)
+
+    def test_pull_request_body_includes_post_experiment_analysis(self):
+        self.add_job(
+            "COMPLETED", analysis={"findings": ["差が確認できた"], "limitations": ["1回分"]}
+        )
+        body = research_repo.pr_body(NightlyJobs(self.store).get("synthetic-20990101"), None)
+        self.assertIn("## 実験結果から分かったこと\n\n- 差が確認できた", body)
+        self.assertIn("## 実験結果の限界\n\n- 1回分", body)
+
     def test_morning_waits_for_time_and_posts_once(self):
         self.add_job("COMPLETED")
         self.now = datetime(2099, 1, 1, 7, 59, tzinfo=JST)
@@ -744,7 +767,7 @@ class SlackDailyTests(unittest.TestCase):
         directory, branch = self.nightly_branch(
             {
                 "src.py": "print('夜間の実装')\n",
-                "research/reports/synthetic-20990101.html": "<html>実装レポート</html>",
+                "experiments/reports/nightly/synthetic-20990101.html": "<html>実装レポート</html>",
             },
             report="<html>実装レポート</html>",
         )
@@ -760,11 +783,11 @@ class SlackDailyTests(unittest.TestCase):
         self.assertEqual(git(self.origin, "rev-parse", branch).strip(), pull["commit"])
         self.assertEqual(git(self.origin, "rev-parse", branch + "^").strip(), self.head)
         files = git(self.origin, "diff", "--name-only", self.head, branch).split()
-        self.assertEqual(files, ["research/reports/synthetic-20990101.html", "src.py"])
+        self.assertEqual(files, ["experiments/reports/nightly/synthetic-20990101.html", "src.py"])
         calls = log.read_text()
         self.assertIn("pr create --base main --head research-os/synthetic-20990101", calls)
         body = (self.root / "pr-body.md").read_text()
-        for fragment in ("task-001", "実装した", "112件成功", "research/reports/"):
+        for fragment in ("task-001", "実装した", "112件成功", "experiments/reports/nightly/"):
             self.assertIn(fragment, body)
         # 作り直しても同じブランチ・既存PRを使う。
         gh, log = self.fake_gh(existing="https://github.com/example/research/pull/7")

@@ -343,6 +343,7 @@ class Daily:
                     "status": latest["status"],
                     "task": latest["spec"],
                     "brief": latest["result"].get("brief"),
+                    "analysis": latest["result"].get("analysis"),
                     "tests": latest["result"].get("tests"),
                     "artifacts": latest["result"].get("directory"),
                     "pull_request": self.pull_context(latest),
@@ -722,6 +723,7 @@ def morning_text(day, job, notion_url=None, *, pull=None, pr_error=None):
     else:
         spec, result = job["spec"], job["result"]
         brief = result.get("brief") or {}
+        analysis = result.get("analysis") or {}
         lines.append(
             f"- **昨夜のTask**：{spec['task_id']} rev {spec['task_revision']}"
             f"（{STATUS_LABELS.get(job['status'], job['status'])}）"
@@ -734,6 +736,8 @@ def morning_text(day, job, notion_url=None, *, pull=None, pr_error=None):
             ("検証", result.get("tests")),
             ("未完了・注意点", brief.get("limitations")),
             ("次の候補", brief.get("next_actions")),
+            ("実験結果から分かったこと", analysis.get("findings")),
+            ("実験結果の限界", analysis.get("limitations")),
         )
         for title, items in sections:
             if items:
