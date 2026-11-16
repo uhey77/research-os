@@ -54,6 +54,8 @@ def model_arguments(model):
 NIGHTLY_HEAD = "NIGHTLY_HEAD"
 # 実験の後に結果をまとめるCodexのため、夜間期限の手前に残しておく時間。
 WRITEUP_RESERVE_SECONDS = 30 * 60
+# 終了を確認できていない実験の状態。ジョブ側では結果を確定させずUNKNOWNとして扱う。
+UNSETTLED_EXPERIMENT = frozenset({"UNKNOWN", "COLLECTING", "RUNNING", "STARTING"})
 MAX_REPORT_BYTES = 20 * 1024 * 1024
 # 実装レポートHTMLの写し。研究リポジトリを元のブランチへ戻した後も朝の報告で添付できるようにする。
 REPORT_COPY = "report.html"
@@ -505,6 +507,18 @@ def save_review(workspace, directory, commit, before=frozenset()):
     atomic_write(directory / "worktree-status.txt", git(workspace, "status", "--short", timeout=10))
 
 
+def log_limit_exceeded(logs):
+    return sum(path.stat().st_size for path in logs) > MAX_LOG_BYTES
+
+
+def stop_keep_awake(awake):
+    awake.terminate()
+    try:
+        awake.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        awake.kill()
+
+
 def run(
     store,
     job_id,
@@ -530,9 +544,10 @@ def run(
     token, spec = job["attempt_token"], job["spec"]
     directory = store.root / "nightly" / job_id / token
     directory.mkdir(parents=True, mode=0o700)
+    experiments = []
     result = {
         "directory": str(directory),
-        "experiments": [],
+        "experiments": experiments,
         "credit_settings": "operator_confirmed",
         "usage_remaining": "unavailable",
         "model": model.model_dump() if model else "codex-default",
@@ -589,7 +604,7 @@ def run(
                     return jobs.update(
                         job_id, token, "CANCELLED", "取消または夜間期限により停止", result
                     )
-                if sum(p.stat().st_size for p in logs) > MAX_LOG_BYTES:
+                if log_limit_exceeded(logs):
                     stop_group(process)
                     result[f"{prefix}exit_code"] = process.returncode
                     return jobs.update(job_id, token, "HELD", "ログ容量上限により停止", result)
@@ -604,8 +619,54 @@ def run(
             return jobs.update(
                 job_id, token, "CANCELLED", "Codex終了時に取消または期限超過", result
             )
-        if sum(p.stat().st_size for p in logs) > MAX_LOG_BYTES:
+        if log_limit_exceeded(logs):
             return jobs.update(job_id, token, "HELD", "ログ容量上限超過", result)
+        return None
+
+    def run_experiment(resolved_dir, index, relative, completed):
+        """実験を1件実行して結果を記録する。ジョブを止めた場合は更新後のジョブ、続行ならNoneを返す。"""
+        if interrupted():
+            return jobs.update(job_id, token, "CANCELLED", "実験前に取消または期限超過", result)
+        execution_spec = resolve_experiment(workspace, relative, spec, result["head_commit"])
+        spec_path = resolved_dir / f"{index:02d}-{Path(relative).name}"
+        atomic_write(spec_path, canonical(execution_spec).encode())
+        # The fixed spec links the job even if the process dies before execute returns.
+        link = {
+            "spec_hash": digest(canonical(execution_spec).encode()),
+            "status": "STARTING",
+        }
+        experiments.append(link)
+        jobs.update(job_id, token, "RUNNING", "固定仕様を実験ハーネスへ引継ぎ", result)
+
+        next_experiment_heartbeat = 0
+
+        def cancel_experiment():
+            nonlocal next_experiment_heartbeat
+            if time.monotonic() >= next_experiment_heartbeat:
+                jobs.heartbeat(job_id, token)
+                next_experiment_heartbeat = time.monotonic() + 10
+            return interrupted()
+
+        execution = autonomy.execute(
+            store,
+            spec_path,
+            workspace_origin=spec["repository"],
+            cancelled=cancel_experiment,
+            # 実験の後に結果をまとめる時間を残す。
+            job_deadline=timestamp(spec["deadline"]) - WRITEUP_RESERVE_SECONDS,
+        )
+        link.update({"attempt_id": execution["attempt_id"], "status": execution["status"]})
+        if interrupted() and execution["status"] not in UNSETTLED_EXPERIMENT:
+            return jobs.update(
+                job_id, token, "CANCELLED", "実験停止・終了後に取消または期限超過", result
+            )
+        jobs.update(job_id, token, "RUNNING", "実験結果を記録", result)
+        if execution["status"] != "COMPLETED":
+            state = (
+                "UNKNOWN" if execution["status"] in UNSETTLED_EXPERIMENT else execution["status"]
+            )
+            return jobs.update(job_id, token, state, "実験の未完了・失敗を確認してください", result)
+        completed.append((execution_spec, execution))
         return None
 
     try:
@@ -649,61 +710,9 @@ def run(
             resolved_dir = directory / "experiment-specs"
             resolved_dir.mkdir(mode=0o700)
             for index, relative in enumerate(final["experiment_specs"]):
-                if interrupted():
-                    return jobs.update(
-                        job_id, token, "CANCELLED", "実験前に取消または期限超過", result
-                    )
-                execution_spec = resolve_experiment(
-                    workspace, relative, spec, result["head_commit"]
-                )
-                spec_path = resolved_dir / f"{index:02d}-{Path(relative).name}"
-                atomic_write(spec_path, canonical(execution_spec).encode())
-                # The fixed spec links the job even if the process dies before execute returns.
-                link = {
-                    "spec_hash": digest(canonical(execution_spec).encode()),
-                    "status": "STARTING",
-                }
-                result["experiments"].append(link)
-                jobs.update(job_id, token, "RUNNING", "固定仕様を実験ハーネスへ引継ぎ", result)
-
-                next_experiment_heartbeat = 0
-
-                def cancel_experiment():
-                    nonlocal next_experiment_heartbeat
-                    if time.monotonic() >= next_experiment_heartbeat:
-                        jobs.heartbeat(job_id, token)
-                        next_experiment_heartbeat = time.monotonic() + 10
-                    return interrupted()
-
-                execution = autonomy.execute(
-                    store,
-                    spec_path,
-                    workspace_origin=spec["repository"],
-                    cancelled=cancel_experiment,
-                    # 実験の後に結果をまとめる時間を残す。
-                    job_deadline=timestamp(spec["deadline"]) - WRITEUP_RESERVE_SECONDS,
-                )
-                link.update({"attempt_id": execution["attempt_id"], "status": execution["status"]})
-                if interrupted() and execution["status"] not in {
-                    "UNKNOWN",
-                    "COLLECTING",
-                    "RUNNING",
-                    "STARTING",
-                }:
-                    return jobs.update(
-                        job_id, token, "CANCELLED", "実験停止・終了後に取消または期限超過", result
-                    )
-                jobs.update(job_id, token, "RUNNING", "実験結果を記録", result)
-                if execution["status"] != "COMPLETED":
-                    state = (
-                        "UNKNOWN"
-                        if execution["status"] in {"UNKNOWN", "COLLECTING", "RUNNING", "STARTING"}
-                        else execution["status"]
-                    )
-                    return jobs.update(
-                        job_id, token, state, "実験の未完了・失敗を確認してください", result
-                    )
-                completed.append((execution_spec, execution))
+                stopped = run_experiment(resolved_dir, index, relative, completed)
+                if stopped is not None:
+                    return stopped
         if completed:
             stopped = codex_pass(
                 "writeup-",
@@ -786,11 +795,7 @@ def run(
                     ).encode(),
                 )
         if awake is not None:
-            awake.terminate()
-            try:
-                awake.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                awake.kill()
+            stop_keep_awake(awake)
 
 
 def report(store, job_id, *, publish=False, refresh=False):
