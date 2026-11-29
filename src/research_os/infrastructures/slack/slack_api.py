@@ -4,6 +4,7 @@ Incoming Webhook（slack.py）は送信専用で、返信を受け取れない�
 Socket Modeで本人の返信を受け、Bot名義でスレッドに投稿する。
 """
 
+import getpass
 import http.client
 import json
 import os
@@ -16,6 +17,7 @@ from pathlib import Path
 from research_os.domain.models.errors import ResearchError
 from research_os.infrastructures import net
 from research_os.infrastructures.config import credentials
+from research_os.infrastructures.files import atomic_write
 
 API = "https://slack.com/api/"
 TOKEN_PATTERNS = {"bot": r"xoxb-[A-Za-z0-9-]{10,256}", "app": r"xapp-[A-Za-z0-9-]{10,256}"}
@@ -154,10 +156,6 @@ class Client:
 
 def configure_tokens(store, team_id, *, bot=None, app=None, opener=None):
     """Bot・Appトークンを非表示入力で受け取り、疎通確認後に0600で保存する。"""
-    import getpass
-
-    from research_os.infrastructures.files import atomic_write
-
     bot = (
         bot if bot is not None else getpass.getpass("Bot User OAuth Token（xoxb-、非表示）: ")
     ).strip()

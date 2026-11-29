@@ -1,4 +1,5 @@
 import json
+import shutil
 import tempfile
 import time
 import unittest
@@ -7,9 +8,11 @@ from unittest.mock import patch
 
 import test_experiments
 from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.record_import import load_import
 from research_os.domain.models.validation import canonical, digest
 from research_os.domain.services.reports import render_report
 from research_os.infrastructures.docker.docker_runner import DockerAdapter
+from research_os.infrastructures.git.nightly_branch import git
 from research_os.infrastructures.notion.notion_export import export_notion
 from research_os.infrastructures.slack.slack import message
 from research_os.infrastructures.sqlite.store import Store
@@ -126,8 +129,6 @@ class AutonomousTests(unittest.TestCase):
         self.assertEqual(autonomy.status(self.store)["reservations"], [])
 
     def test_nightly_rejects_repository_other_than_configured(self):
-        from research_os.infrastructures.git.nightly_branch import git
-
         clone = self.root / "clone"
         git(self.repo, "clone", "--no-local", "--", str(self.repo), str(clone))
         self.spec["repository"] = str(clone)
@@ -290,10 +291,6 @@ class AutonomousTests(unittest.TestCase):
 
 class ConditionalAggregationTests(unittest.TestCase):
     def test_none_does_not_average_conditions(self):
-        import shutil
-
-        from research_os.domain.models.record_import import load_import
-
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             for source in Path("examples/historical").glob("*.json"):

@@ -6,6 +6,7 @@ Slackには受信直後に応答（ack）し、処理の完了を待たない。
 してから処理するため、再起動しても未処理の投稿は失われない。
 """
 
+import argparse
 import json
 import signal
 import threading
@@ -19,6 +20,7 @@ from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.cloudflare.cloudflare_client import token_file
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.slack import slack_api
+from research_os.infrastructures.slack.websocket import Closed, WebSocket
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.daily import slack_daily
 from research_os.usecase.daily.daily_notion import notion_daily
@@ -86,8 +88,6 @@ class Service:
         return True
 
     def listen(self, connect=None):
-        from research_os.infrastructures.slack.websocket import Closed, WebSocket
-
         backoff = 1
         while not self.stopping.is_set():
             ws = None
@@ -135,8 +135,6 @@ def build(args):
 
 
 def main(argv=None):
-    import argparse
-
     parser = argparse.ArgumentParser(description="Slack Dailyの常駐処理")
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--config", type=Path, required=True)

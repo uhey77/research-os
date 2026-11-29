@@ -32,6 +32,7 @@ from research_os.infrastructures.git.nightly_branch import (
     saved_report,
 )
 from research_os.usecase.daily import daily
+from research_os.usecase.delivery import sync
 from research_os.usecase.experiments import autonomy
 from research_os.usecase.nightly.nightly_jobs import NightlyJobs
 
@@ -469,9 +470,7 @@ def report(store, job_id, *, publish=False, refresh=False):
         ]
         if len(records) != 1:
             raise ResearchError("作成済みDailyを照合できません")
-        from research_os.usecase.delivery.sync import after_import
-
-        saved["sync"] = after_import(
+        saved["sync"] = sync.after_import(
             store, records[0], attachment=saved_report(job["result"].get("directory"))
         )
         return jobs.save_report(job_id, job["status"], saved)

@@ -23,7 +23,7 @@ line-length = 100
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I", "B", "UP", "TID252"]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP", "TID252", "PLC0415"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 # import は research_os. から始まる絶対参照に統一する

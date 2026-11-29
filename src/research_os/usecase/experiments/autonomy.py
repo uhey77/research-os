@@ -16,9 +16,12 @@ from research_os.domain.models.validation import (
     parse_json,
     require_text,
 )
+from research_os.domain.services.reports import render_report
+from research_os.infrastructures.docker import docker_runner
 from research_os.infrastructures.docker.docker_runner import DockerAdapter, image_id
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git.experiment_sources import git, verify_sources
+from research_os.usecase.daily.daily import build
 from research_os.usecase.delivery.sync import after_import
 from research_os.usecase.experiments.runner import Coordinator
 
@@ -151,8 +154,6 @@ def execute(store, spec_path, *, workspace_origin=None, cancelled=lambda: False,
                         (fingerprint,),
                     )
                     db.commit()
-            from research_os.usecase.daily.daily import build
-
             build(store, publish=True)
         except Exception:
             pass  # Preserve the original execution error and durable UNKNOWN state.
@@ -165,8 +166,6 @@ def execute(store, spec_path, *, workspace_origin=None, cancelled=lambda: False,
             )
             db.commit()
     if result["status"] in {"FAILED", "CANCELLED", "UNKNOWN"} and "sync" not in result:
-        from research_os.usecase.daily.daily import build
-
         result["notification"] = build(store, publish=True)
     return result
 
@@ -242,8 +241,6 @@ def collect(store, attempt_id):
                 raise ResearchError("ログを含む自動収集の上限を超えました")
             blobs["logs/" + log.name] = log.read_bytes()
     snapshot = digest(canonical({k: digest(v) for k, v in blobs.items()}).encode())
-    from research_os.domain.services.reports import render_report
-
     record, _ = store.save_import(imported_spec, summary, blobs, snapshot, execution=receipt)
     public_output = Path(spec["output_directory"])
     expected_output = (
@@ -278,8 +275,6 @@ def collect(store, attempt_id):
 
 def reconcile(store, attempt_id):
     """Inspect recorded container identities; never start or repeat an experiment."""
-    from research_os.infrastructures.docker.docker_runner import docker
-
     coordinator = Coordinator(store)
     attempt = next((r for r in coordinator.list() if r["attempt_id"] == attempt_id), None)
     if not attempt or attempt["status"] != "UNKNOWN":
@@ -298,11 +293,13 @@ def reconcile(store, attempt_id):
         name = parse_json(identity.read_bytes())["name"]
         if not re.fullmatch(r"research-os-[a-f0-9]{32}", name):
             raise ResearchError("コンテナ識別子が不正です")
-        state = parse_json(docker("inspect", "--format", "{{json .State}}", name))
+        state = parse_json(docker_runner.docker("inspect", "--format", "{{json .State}}", name))
         if state["Running"] or state["Status"] not in {"created", "exited", "dead"}:
             raise ResearchError("まだ稼働中または状態不明です。再投入しません")
         if state["Status"] == "exited":
-            atomic_write(workspace / (run["key"] + ".log"), docker("logs", name).encode())
+            atomic_write(
+                workspace / (run["key"] + ".log"), docker_runner.docker("logs", name).encode()
+            )
         states.append(state)
     completed = len(states) == len(spec["runs"]) and all(
         s["Status"] == "exited" and s["ExitCode"] == 0 for s in states

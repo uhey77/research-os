@@ -1,11 +1,15 @@
 """Prepare connected Notion delivery and gate Slack on its matching receipt."""
 
+import json
 from uuid import UUID
 
 from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.validation import canonical
 from research_os.domain.services.reports import supports_sync
+from research_os.infrastructures.files import atomic_write
+from research_os.infrastructures.notion import notion_http
 from research_os.infrastructures.notion.notion_export import export_notion
-from research_os.infrastructures.slack.slack import send_one
+from research_os.infrastructures.slack.slack import _secret_path, send_one
 from research_os.infrastructures.sqlite.outbox import Outbox
 
 
@@ -92,16 +96,9 @@ def notify(store, slack_event_id, notion_destination):
 def configure_immediate(
     store, notion_destination, data_source_id, research_page_id, slack_destination
 ):
-    import json
-
-    from research_os.domain.models.validation import canonical
-    from research_os.infrastructures.files import atomic_write
-    from research_os.infrastructures.notion.notion_http import client_for
-    from research_os.infrastructures.slack.slack import _secret_path
-
     source = str(UUID(data_source_id))
     research = str(UUID(research_page_id))
-    client = client_for(store)
+    client = notion_http.client_for(store)
     client.call("GET", f"data_sources/{source}")
     client.call("GET", f"pages/{research}")
     if not _secret_path(store, slack_destination).exists():
@@ -126,8 +123,6 @@ def configure_immediate(
 
 def immediate_config(store):
     """登録直後同期の設定。未設定、または研究ページ未指定の旧形式ならNone。"""
-    import json
-
     path = store.root / "immediate-sync.json"
     if not path.exists():
         return None
@@ -136,15 +131,13 @@ def immediate_config(store):
 
 
 def after_import(store, record, attachment=None):
-    from research_os.infrastructures.notion.notion_http import deliver
-
     config = immediate_config(store)
     if config is None:
         return {"status": "NOT_CONFIGURED"}
     if not supports_sync(record):
         return {"status": "UNSUPPORTED_FORMAT"}
     spec = record["spec"]
-    result = deliver(
+    result = notion_http.deliver(
         store,
         spec["project_id"],
         spec["experiment_id"],

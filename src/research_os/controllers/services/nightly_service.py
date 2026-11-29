@@ -1,21 +1,19 @@
 """夜間の定期取得の常駐処理（launchd から起動する）。"""
 
+import argparse
 import signal
 from pathlib import Path
 
 from research_os.domain.models.clock import now
+from research_os.domain.models.validation import canonical
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.cloudflare.cloudflare_client import token_file
 from research_os.infrastructures.files import atomic_write
+from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.nightly.cloud_poll import poll
 
 
 def main(argv=None):
-    import argparse
-
-    from research_os.domain.models.validation import canonical
-    from research_os.infrastructures.sqlite.store import Store
-
     parser = argparse.ArgumentParser(description="launchd用の1回分の取得処理")
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--config", type=Path, required=True)

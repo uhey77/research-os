@@ -1,7 +1,9 @@
+import subprocess
 import unittest
 
 import test_experiments
 from research_os.domain.models.errors import ResearchError
+from research_os.infrastructures.git.experiment_sources import git
 from research_os.usecase.experiments.runner import Coordinator, quarantine_restored_runs, stage
 
 
@@ -103,10 +105,6 @@ class RunnerTests(unittest.TestCase):
 
 class StagingLinkTests(unittest.TestCase):
     def test_only_internal_links_are_allowed(self):
-        import subprocess
-
-        from research_os.infrastructures.git.experiment_sources import git
-
         fixture = test_experiments.ProposalTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)

@@ -10,6 +10,7 @@ from research_os.domain.models.validation import canonical, digest, parse_json
 from research_os.infrastructures.sqlite.outbox import Outbox
 from research_os.usecase.delivery.sync import after_import
 from research_os.usecase.experiments.runner import Coordinator
+from research_os.usecase.nightly.nightly_jobs import NightlyJobs
 
 # Dailyは研究横断の記録として、この固定のproject_idに保存する。
 DAILY_PROJECT = "research-daily"
@@ -63,8 +64,6 @@ def build(store, brief=None, *, publish=False, day=None, nightly_job_id=None):
             observations.append(
                 f"未完了の配送：{item['experiment_id']} → {item['destination']}（{item['status']}）"
             )
-    from research_os.usecase.nightly.nightly_jobs import NightlyJobs
-
     night_jobs = NightlyJobs(store).list()
     night_observations = [
         f"夜間ジョブ {job['job_id']}（Task {job['spec']['task_id']}）："

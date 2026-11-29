@@ -1,4 +1,6 @@
+import contextlib
 import copy
+import io
 import json
 import tempfile
 import unittest
@@ -7,8 +9,15 @@ from typing import Any
 from unittest.mock import patch
 from uuid import uuid4
 
+import test_dcld_unit_comparison
 import test_notion_export
-from research_os.infrastructures.notion.notion_http import NotionFailure, deliver, report_blocks
+from research_os.controllers.cli import main
+from research_os.infrastructures.notion.notion_http import (
+    Client,
+    NotionFailure,
+    deliver,
+    report_blocks,
+)
 from research_os.infrastructures.sqlite.outbox import Outbox
 from research_os.research.multilingual_embedding_geometry.dcld_unit_comparison import (
     load_dcld_unit_comparison,
@@ -270,11 +279,6 @@ class NotionHttpTests(unittest.TestCase):
         self.assertEqual(Outbox(self.store).list(), [])
 
     def test_import_cli_invokes_sync_after_local_commit(self):
-        import contextlib
-        import io
-
-        from research_os.controllers.cli import main
-
         def check(store, record):
             self.assertTrue(
                 any(r["snapshot_hash"] == record["snapshot_hash"] for r in store.records())
@@ -282,8 +286,6 @@ class NotionHttpTests(unittest.TestCase):
             return {"status": "NOTION_PENDING"}
 
         # An unchanged import still provides an explicit opportunity to finish pending delivery.
-        import test_dcld_unit_comparison
-
         fixture = test_dcld_unit_comparison.DcldUnitComparisonTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
@@ -305,8 +307,6 @@ class NotionHttpTests(unittest.TestCase):
         self.assertEqual(len(fixture.store.records()), 1)
 
     def test_token_not_exposed_on_transport_error(self):
-        from research_os.infrastructures.notion.notion_http import Client
-
         with patch("urllib.request.OpenerDirector.open", side_effect=OSError("ntn_testsecret")):
             with self.assertRaises(NotionFailure) as error:
                 Client("ntn_testsecret").call("GET", "users/me")
