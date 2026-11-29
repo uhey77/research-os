@@ -10,13 +10,16 @@ from zoneinfo import ZoneInfo
 from check_autonomy import PROGRAM
 from check_live_nightly import check
 
-from research_os import autonomy, codex_runner
-from research_os.docker_runner import docker
-from research_os.nightly_jobs import NightlyJobs
-from research_os.outbox import Outbox
-from research_os.runner import Coordinator
-from research_os.store import Store, atomic_write
-from research_os.validation import canonical, digest
+from research_os.domain.models.validation import canonical, digest
+from research_os.infrastructures.docker.docker_runner import docker
+from research_os.infrastructures.files import atomic_write
+from research_os.infrastructures.git import nightly_branch
+from research_os.infrastructures.sqlite.nightly_jobs import NightlyJobs
+from research_os.infrastructures.sqlite.outbox import Outbox
+from research_os.infrastructures.sqlite.store import Store
+from research_os.usecase.experiments import autonomy
+from research_os.usecase.experiments.runner import Coordinator
+from research_os.usecase.nightly import codex_runner
 
 PREPARE = """import hashlib, json, subprocess
 from pathlib import Path
@@ -89,7 +92,7 @@ def main():
         "README.md": "# Synthetic Docker handoff\n合成検証専用。main.pyはDockerランナーだけが実行する。\n",
     }.items():
         atomic_write(source / name, data.encode())
-    git = codex_runner.git
+    git = nightly_branch.git
     git(source, "init", "-q")
     git(source, "add", ".")
     git(

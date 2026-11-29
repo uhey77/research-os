@@ -66,7 +66,7 @@ flowchart LR
 - Codexが終わっても、要求された実験の状態を確認するまで夜間ジョブを報告待ちにしない。
 - 夜間台帳とログ・差分のバックアップ。復元後の未完了ジョブはUNKNOWNにする。
 
-入口となるコードは`nightly_jobs.py`・`codex_runner.py`、検証は`test_nightly.py`です。CLIと既存autonomy・Daily・backupへ接続しています。
+入口となるコードは`infrastructures/sqlite/nightly_jobs.py`・`usecase/nightly/codex_runner.py`、検証は`test_nightly.py`です。CLIと既存autonomy・Daily・backupへ接続しています。
 
 ## まだ有効にしていないもの
 

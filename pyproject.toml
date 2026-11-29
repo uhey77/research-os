@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.scripts]
-researchctl = "research_os.cli:main"
+researchctl = "research_os.controllers.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

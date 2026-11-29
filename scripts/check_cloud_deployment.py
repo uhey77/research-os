@@ -12,9 +12,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 import test_nightly  # noqa: E402
-from research_os import cloud_bridge, nightly_service, task_refs  # noqa: E402
-from research_os.cli import main  # noqa: E402
-from research_os.validation import canonical  # noqa: E402
+from research_os.controllers.cli import main  # noqa: E402
+from research_os.domain.models import task_refs  # noqa: E402
+from research_os.domain.models.validation import canonical  # noqa: E402
+from research_os.infrastructures.cloudflare import cloudflare_client
+from research_os.usecase.nightly import cloud_bridge, cloud_poll
 from test_cloud_bridge import install_task  # noqa: E402
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -47,7 +49,7 @@ try:
         "projects": {"synthetic": {"repository": str(fixture.repo), "code_commit": fixture.commit}},
     }
     config_path.write_text(canonical(settings))
-    cloud_bridge.configuration(config_path)
+    cloudflare_client.configuration(config_path)
     ref_path = fixture.root / "reference.json"
 
     def command(action, target):
@@ -77,7 +79,7 @@ try:
     config_path.write_text(canonical(settings))
     ref_path.write_text(canonical(task_refs.reference(fixture.spec)))
     results["revise"] = command("cloud-revise", ref_path)
-    results["run"] = nightly_service.poll(
+    results["run"] = cloud_poll.poll(
         fixture.store,
         config_path,
         executable=str(fixture.fake()),

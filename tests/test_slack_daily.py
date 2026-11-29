@@ -17,22 +17,20 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from research_os import (
-    cloud_bridge,
-    codex_runner,
-    research_repo,
-    settings,
-    slack_api,
-    slack_daily,
-    studies,
-    websocket,
-)
-from research_os.clock import JST
-from research_os.nightly_jobs import NightlyJobs
-from research_os.slack_api import SlackError, split_text
-from research_os.slack_daily_service import Service
-from research_os.store import Store
-from research_os.validation import ResearchError, canonical
+from research_os import research
+from research_os.controllers.services.slack_daily_service import Service
+from research_os.domain.models.clock import JST
+from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.validation import canonical
+from research_os.infrastructures.cloudflare import cloudflare_client
+from research_os.infrastructures.codex import codex_process
+from research_os.infrastructures.config import settings
+from research_os.infrastructures.git import nightly_branch, research_repo
+from research_os.infrastructures.slack import slack_api, websocket
+from research_os.infrastructures.slack.slack_api import SlackError, split_text
+from research_os.infrastructures.sqlite.nightly_jobs import NightlyJobs
+from research_os.infrastructures.sqlite.store import Store
+from research_os.usecase.daily import slack_daily
 
 CHANNEL, USER = "C0TEST", "U0OWNER"
 GIT_IDENTITY = {
@@ -107,7 +105,7 @@ class FakeIntake:
         elif payload is not None:
             self.remote = payload
         elif not self.remote:
-            raise cloud_bridge.HTTPStatusError(404)
+            raise cloudflare_client.HTTPStatusError(404)
         return {
             "job": {"spec": self.remote, "status": self.status, "cancel_requested": self.cancelled}
         }
@@ -199,7 +197,7 @@ class SlackDailyTests(unittest.TestCase):
     def test_prompt_lists_the_study_references(self):
         # 研究固有の定義がないprojectは既定の資料を示す。
         prompt = self.daily.prompt("1.1")
-        self.assertIn("主な資料: " + ", ".join(studies.DEFAULT_DAILY_REFERENCES), prompt)
+        self.assertIn("主な資料: " + ", ".join(research.DEFAULT_DAILY_REFERENCES), prompt)
         self.assertNotIn("resarch_plan.md", prompt)
 
     # ---- 受信 ---------------------------------------------------------------
@@ -354,7 +352,7 @@ class SlackDailyTests(unittest.TestCase):
             def poll(self):
                 return next(self.polls)
 
-        with patch("research_os.slack_daily.time.sleep"):
+        with patch("research_os.usecase.daily.slack_daily.time.sleep"):
             self.daily.follow(Process(), events, "1.1")
         shown = self.slack.statuses[-1][2]
         self.assertEqual(shown, ["計画を読みます", "読んでいます：plan.md、b.py"])
@@ -731,7 +729,7 @@ class SlackDailyTests(unittest.TestCase):
         """夜間ジョブの結果を再現する（研究リポジトリの夜間用ブランチへcommitし、mainへ戻す）。"""
         directory = self.root / "state" / "nightly" / "job" / "token"
         directory.mkdir(parents=True)
-        branch = codex_runner.branch_name("synthetic-20990101")
+        branch = nightly_branch.branch_name("synthetic-20990101")
         git(self.repo, "checkout", "-q", "-b", branch, self.head)
         for name, text in (files or {}).items():
             (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
@@ -744,7 +742,7 @@ class SlackDailyTests(unittest.TestCase):
         )
         git(self.repo, "checkout", "-q", "main")
         if report is not None:
-            (directory / codex_runner.REPORT_COPY).write_text(report)
+            (directory / nightly_branch.REPORT_COPY).write_text(report)
         return directory, branch
 
     def fake_gh(self, existing=""):
@@ -777,7 +775,7 @@ class SlackDailyTests(unittest.TestCase):
         pull = research_repo.open_pull_request(self.repo, job, gh=gh)
         self.assertEqual(pull["branch"], "research-os/synthetic-20990101")
         self.assertEqual(pull["url"], "https://github.com/example/research/pull/7")
-        self.assertEqual(pull["html"], str(directory / codex_runner.REPORT_COPY))
+        self.assertEqual(pull["html"], str(directory / nightly_branch.REPORT_COPY))
         # mainには入れず、登録したTaskのcommitの上に積んだ夜間用ブランチをそのままpushする。
         self.assertEqual(git(self.origin, "rev-parse", "main").strip(), self.head)
         self.assertEqual(git(self.origin, "rev-parse", branch).strip(), pull["commit"])
@@ -816,7 +814,7 @@ class SlackDailyTests(unittest.TestCase):
             research_repo.open_pull_request(self.repo, job, gh=gh)
 
     def test_rewritten_history_is_not_pushed(self):
-        branch = codex_runner.branch_name("synthetic-20990101")
+        branch = nightly_branch.branch_name("synthetic-20990101")
         git(self.repo, "checkout", "-q", "--orphan", branch)
         (self.repo / "src.py").write_text("x\n")
         git(self.repo, "add", "src.py")
@@ -845,7 +843,7 @@ class SlackDailyTests(unittest.TestCase):
         self.assertIn("「マージ」と返信", text)
         self.assertNotIn("PR未作成", text)
         self.assertEqual(self.slack.uploads[0]["thread_ts"], ts)
-        self.assertEqual(self.slack.uploads[0]["path"], str(directory / codex_runner.REPORT_COPY))
+        self.assertEqual(self.slack.uploads[0]["path"], str(directory / nightly_branch.REPORT_COPY))
         # 2回目以降は記録したPRを使い、作り直さない。
         self.daily.pull_request(NightlyJobs(self.store).get("synthetic-20990101"))
         self.assertEqual(opened, ["synthetic-20990101"])
@@ -1096,7 +1094,7 @@ class SocketModeTests(unittest.TestCase):
                 service.stopping.set()
                 raise OSError("no more") from None
 
-        with patch("research_os.slack_daily_service.time.sleep"):
+        with patch("research_os.controllers.services.slack_daily_service.time.sleep"):
             service.listen(connect=connect)
         thread.join(5)
         server.close()
@@ -1114,10 +1112,9 @@ class ModelSettingsTests(unittest.TestCase):
     """Codexのモデル・推論レベルは設定どおりに起動引数へ渡し、不正値は拒否する。"""
 
     def test_nightly_and_chat_commands_pin_model(self):
-        from research_os import codex_runner
 
         sol = {"model": "gpt-5.6-sol", "reasoning_effort": "high"}
-        nightly = codex_runner.command("codex", Path("/w"), Path("/d"), sol)
+        nightly = codex_process.command("codex", Path("/w"), Path("/d"), sol)
         self.assertIn('model="gpt-5.6-sol"', nightly)
         self.assertIn('model_reasoning_effort="high"', nightly)
         self.assertLess(nightly.index('model="gpt-5.6-sol"'), nightly.index("--cd"))
@@ -1125,10 +1122,9 @@ class ModelSettingsTests(unittest.TestCase):
             "codex", Path("/r"), Path("/d"), {"model": "gpt-6-astra", "reasoning_effort": "medium"}
         )
         self.assertIn('model="gpt-6-astra"', chat)
-        self.assertNotIn("model=", " ".join(codex_runner.command("codex", Path("/w"), Path("/d"))))
+        self.assertNotIn("model=", " ".join(codex_process.command("codex", Path("/w"), Path("/d"))))
 
     def test_invalid_settings_are_rejected(self):
-        from research_os import codex_runner
 
         for bad in (
             {"model": "gpt-5.6-sol"},
@@ -1136,7 +1132,7 @@ class ModelSettingsTests(unittest.TestCase):
             {"model": "gpt-5.6-sol", "reasoning_effort": "extreme"},
         ):
             with self.assertRaises(ResearchError):
-                codex_runner.model_settings(bad)
+                codex_process.model_settings(bad)
 
     def test_bridge_configuration_accepts_optional_codex(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1149,11 +1145,11 @@ class ModelSettingsTests(unittest.TestCase):
             path.write_text(
                 json.dumps({**base, "codex": {"model": "gpt-5.6-sol", "reasoning_effort": "xhigh"}})
             )
-            codex = cloud_bridge.configuration(path).codex
+            codex = cloudflare_client.configuration(path).codex
             self.assertEqual(codex and codex.reasoning_effort, "xhigh")
             path.write_text(json.dumps({**base, "codex": {"model": "gpt-5.6-sol"}}))
             with self.assertRaises(ResearchError):
-                cloud_bridge.configuration(path)
+                cloudflare_client.configuration(path)
 
 
 class UploadTests(unittest.TestCase):

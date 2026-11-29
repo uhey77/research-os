@@ -63,6 +63,38 @@ launchctl print "gui/$(id -u)/com.research-os.nightly"
 launchctl bootout "gui/$(id -u)/com.research-os.nightly"
 ```
 
+## モジュール移動後の切り替え（2026-11-29のリファクタ）
+
+コードを層ごとのディレクトリへ移したため、常駐処理の起動モジュールが変わった。plistには起動モジュールが書かれているので、更新を取り込む前にplistを直す必要がある。
+
+| LaunchAgent | 旧 | 新 |
+|---|---|---|
+| `com.research-os.nightly` | `research_os.nightly_service` | `research_os.controllers.services.nightly_service` |
+| `com.research-os.slack-daily` | `research_os.slack_daily_service` | `research_os.controllers.services.slack_daily_service` |
+
+先にpullすると、夜間の定期取得は次の60秒周期から、Slack Dailyは次の再起動から起動できなくなる。必ず次の順で行う。夜間の枠（01:00〜06:00）は避け、実行中の夜間ジョブがないことを確かめてから停止する（実行中に停止するとUNKNOWNになる）。
+
+```sh
+cd ~/Desktop/Develop/research-os
+launchctl bootout "gui/$(id -u)/com.research-os.nightly"
+launchctl bootout "gui/$(id -u)/com.research-os.slack-daily"
+git pull && uv sync --locked
+
+# ProgramArgumentsの3番目（0始まりで2）が起動モジュール。他の引数は変えない
+/usr/libexec/PlistBuddy -c "Print :ProgramArguments:2" ~/Library/LaunchAgents/com.research-os.nightly.plist
+/usr/libexec/PlistBuddy -c "Set :ProgramArguments:2 research_os.controllers.services.nightly_service" ~/Library/LaunchAgents/com.research-os.nightly.plist
+/usr/libexec/PlistBuddy -c "Print :ProgramArguments:2" ~/Library/LaunchAgents/com.research-os.slack-daily.plist
+/usr/libexec/PlistBuddy -c "Set :ProgramArguments:2 research_os.controllers.services.slack_daily_service" ~/Library/LaunchAgents/com.research-os.slack-daily.plist
+plutil -lint ~/Library/LaunchAgents/com.research-os.nightly.plist ~/Library/LaunchAgents/com.research-os.slack-daily.plist
+
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.research-os.nightly.plist
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.research-os.slack-daily.plist
+launchctl print "gui/$(id -u)/com.research-os.nightly" | grep -E "state|last exit"
+launchctl print "gui/$(id -u)/com.research-os.slack-daily" | grep -E "state|last exit"
+```
+
+plistを作り直さず起動モジュールだけを書き換えるのは、`--publish-daily`を外すなど手で変えた引数を残すため。
+
 bootout時のSIGTERMは既存ランナーの中断処理に渡し、プロセス停止・台帳記録を試みる。強制終了、Mac電源断、停止タイムアウトでは停止を保証できない。UNKNOWNの照合手順は[Mac接続CLI](mac-cloud-bridge.md)を参照。
 
 状態は`STATE/service-status.json`に時刻とともに上書き保存する。IDLE、ACK、FINISH_PENDING、UNKNOWN、BLOCKED、ERRORを確認できる。詳細な実行結果は`nightly show JOB_ID`。通常の空振りではログを追記しない。Python起動前の問題は`STATE/service-logs/launchd.err.log`とlaunchctlの終了コードで確認する。

@@ -2,9 +2,9 @@ import unittest
 from unittest.mock import patch
 
 import test_notion_export
-from research_os.outbox import Outbox
-from research_os.sync import notify, prepare
-from research_os.validation import ResearchError
+from research_os.domain.models.errors import ResearchError
+from research_os.infrastructures.sqlite.outbox import Outbox
+from research_os.usecase.delivery.sync import notify, prepare
 
 
 class SyncTests(unittest.TestCase):
@@ -31,7 +31,7 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(self.prepare()["action"], "NOTION_DELIVERY_REQUIRED")
         self.assertEqual(len(self.ledger.list()), 1)
         slack = self.ledger.enqueue("dclg", "DCLG-2026-09-20-UNIT-COMPARISON", "slack:test")
-        with patch("research_os.sync.send_one") as send:
+        with patch("research_os.usecase.delivery.sync.send_one") as send:
             with self.assertRaises(ResearchError):
                 notify(self.store, slack["event_id"], "notion:test")
             send.assert_not_called()
@@ -41,7 +41,7 @@ class SyncTests(unittest.TestCase):
         item = self.prepare()
         self.assertEqual(item["action"], "SLACK_DELIVERY_REQUIRED")
         self.assertEqual(item, self.prepare())
-        with patch("research_os.sync.send_one") as send:
+        with patch("research_os.usecase.delivery.sync.send_one") as send:
             notify(self.store, item["slack_event_id"], "notion:test")
             self.assertEqual(send.call_args.kwargs["event_id"], item["slack_event_id"])
             self.assertEqual(

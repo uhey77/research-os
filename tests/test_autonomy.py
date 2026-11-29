@@ -6,14 +6,16 @@ from pathlib import Path
 from unittest.mock import patch
 
 import test_experiments
-from research_os import autonomy, daily
-from research_os.docker_runner import DockerAdapter
-from research_os.notion_export import export_notion
-from research_os.reports import render_report
-from research_os.runner import Coordinator
-from research_os.slack import message
-from research_os.store import Store
-from research_os.validation import ResearchError, canonical, digest
+from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.validation import canonical, digest
+from research_os.domain.services.reports import render_report
+from research_os.infrastructures.docker.docker_runner import DockerAdapter
+from research_os.infrastructures.notion.notion_export import export_notion
+from research_os.infrastructures.slack.slack import message
+from research_os.infrastructures.sqlite.store import Store
+from research_os.usecase.daily import daily
+from research_os.usecase.experiments import autonomy
+from research_os.usecase.experiments.runner import Coordinator
 
 IMAGE = "sha256:" + "a" * 64
 
@@ -58,7 +60,9 @@ class DailyTests(unittest.TestCase):
         self.assertFalse(daily.build(self.store, brief, day="2026-09-22")["created"])
 
     def test_publish_uses_receipt_gated_sync(self):
-        with patch("research_os.daily.after_import", return_value={"status": "DONE"}) as sync:
+        with patch(
+            "research_os.usecase.daily.daily.after_import", return_value={"status": "DONE"}
+        ) as sync:
             daily.build(self.store, publish=False)
             sync.assert_not_called()
             daily.build(self.store, publish=True)
@@ -122,7 +126,7 @@ class AutonomousTests(unittest.TestCase):
         self.assertEqual(autonomy.status(self.store)["reservations"], [])
 
     def test_nightly_rejects_repository_other_than_configured(self):
-        from research_os.codex_runner import git
+        from research_os.infrastructures.git.nightly_branch import git
 
         clone = self.root / "clone"
         git(self.repo, "clone", "--no-local", "--", str(self.repo), str(clone))
@@ -141,7 +145,7 @@ class AutonomousTests(unittest.TestCase):
             return {"status": "CANCELLED"}
 
         with (
-            patch("research_os.docker_runner.image_id"),
+            patch("research_os.infrastructures.docker.docker_runner.image_id"),
             patch.object(Coordinator, "execute", autospec=True, side_effect=run),
         ):
             result = autonomy.execute(self.store, self.path, workspace_origin=str(self.repo))
@@ -154,7 +158,7 @@ class AutonomousTests(unittest.TestCase):
 
     def test_budget_and_duplicate_reservation_block_launch(self):
         with (
-            patch("research_os.docker_runner.image_id"),
+            patch("research_os.infrastructures.docker.docker_runner.image_id"),
             patch.object(Coordinator, "execute", return_value={"status": "FAILED"}) as execute,
         ):
             autonomy.execute(self.store, self.path)
@@ -172,7 +176,7 @@ class AutonomousTests(unittest.TestCase):
 
     def test_failure_before_any_attempt_keeps_charge_without_blocking_forever(self):
         with (
-            patch("research_os.docker_runner.image_id"),
+            patch("research_os.infrastructures.docker.docker_runner.image_id"),
             patch.object(Coordinator, "execute", side_effect=OSError("crash")),
         ):
             with self.assertRaises(OSError):
@@ -198,7 +202,9 @@ class AutonomousTests(unittest.TestCase):
                 return Process()
 
         result = Coordinator(self.store, Adapter()).execute(self.spec)
-        with patch("research_os.autonomy.after_import", return_value={"status": "DONE"}):
+        with patch(
+            "research_os.usecase.experiments.autonomy.after_import", return_value={"status": "DONE"}
+        ):
             collected = autonomy.collect(self.store, result["attempt_id"])
             self.assertEqual(collected["status"], "COMPLETED")
             again = autonomy.collect(self.store, result["attempt_id"])
@@ -237,14 +243,14 @@ class AutonomousTests(unittest.TestCase):
             coordinator.execute(self.spec)
         attempt = coordinator.list()[0]
         with patch(
-            "research_os.docker_runner.docker",
+            "research_os.infrastructures.docker.docker_runner.docker",
             return_value=canonical({"Status": "running", "Running": True}),
         ):
             with self.assertRaises(ResearchError):
                 autonomy.reconcile(self.store, attempt["attempt_id"])
         self.assertEqual(coordinator.list()[0]["status"], "UNKNOWN")
         with patch(
-            "research_os.docker_runner.docker",
+            "research_os.infrastructures.docker.docker_runner.docker",
             return_value=canonical({"Status": "created", "Running": False, "ExitCode": 128}),
         ) as calls:
             result = autonomy.reconcile(self.store, attempt["attempt_id"])
@@ -255,7 +261,9 @@ class AutonomousTests(unittest.TestCase):
         workspace = self.root / "workspace"
         (workspace / "output").mkdir(parents=True)
         adapter = DockerAdapter(self.policy, "hash", 10**12)
-        with patch("research_os.docker_runner.docker", return_value="id") as call:
+        with patch(
+            "research_os.infrastructures.docker.docker_runner.docker", return_value="id"
+        ) as call:
             adapter.spawn(self.spec, self.spec["runs"][0], workspace)
         args = call.call_args_list[0].args
         self.assertEqual(args[args.index("--network") + 1], "none")
@@ -284,7 +292,7 @@ class ConditionalAggregationTests(unittest.TestCase):
     def test_none_does_not_average_conditions(self):
         import shutil
 
-        from research_os.validation import load_import
+        from research_os.domain.models.record_import import load_import
 
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

@@ -9,10 +9,12 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import test_cloud_bridge
-from research_os import cloud_bridge, nightly_service
-from research_os.clock import JST
-from research_os.nightly_jobs import NightlyJobs
-from research_os.validation import ResearchError
+from research_os.controllers.services import nightly_service
+from research_os.domain.models.clock import JST
+from research_os.domain.models.errors import ResearchError
+from research_os.infrastructures.cloudflare import bridge_journal, cloudflare_client
+from research_os.infrastructures.sqlite.nightly_jobs import NightlyJobs
+from research_os.usecase.nightly import cloud_bridge, cloud_poll, nightly_launchd
 
 
 def register_in_daily(store, spec):
@@ -55,7 +57,7 @@ class ServiceTests(unittest.TestCase):
         register_in_daily(self.store, spec)
 
     def poll(self):
-        return nightly_service.poll(
+        return cloud_poll.poll(
             self.store,
             self.config,
             executable=str(self.fixture.fake()),
@@ -144,7 +146,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_active_bridge_lock_is_not_quarantined(self):
-        with cloud_bridge.exclusive(self.store):
+        with bridge_journal.exclusive(self.store):
             with self.assertRaises(ResearchError):
                 self.poll()
         self.assertEqual(self.calls, [])
@@ -170,7 +172,7 @@ class ServiceTests(unittest.TestCase):
         token.write_text(secret)
         token.chmod(0o600)
         output = self.fixture.root / "test.plist"
-        result = nightly_service.launchd_write(
+        result = nightly_launchd.launchd_write(
             self.store,
             self.config,
             token,
@@ -187,7 +189,7 @@ class ServiceTests(unittest.TestCase):
         self.assertIn(str(token), data["ProgramArguments"])
         self.assertNotIn("--publish-daily", data["ProgramArguments"])
         published = self.fixture.root / "publish.plist"
-        nightly_service.launchd_write(
+        nightly_launchd.launchd_write(
             self.store,
             self.config,
             token,
@@ -198,7 +200,7 @@ class ServiceTests(unittest.TestCase):
         )
         self.assertIn("--publish-daily", plistlib.loads(published.read_bytes())["ProgramArguments"])
         with self.assertRaises(ResearchError):
-            nightly_service.launchd_write(
+            nightly_launchd.launchd_write(
                 self.store,
                 self.config,
                 token,
@@ -212,13 +214,13 @@ class ServiceTests(unittest.TestCase):
         token.write_text("synthetic-only-" * 4)
         token.chmod(0o644)
         with self.assertRaises(ResearchError):
-            nightly_service.token_file(token)
+            cloudflare_client.token_file(token)
         token.chmod(0o600)
         link = self.fixture.root / "token-link"
         link.symlink_to(token)
         with self.assertRaises(ResearchError):
-            nightly_service.token_file(link)
-        self.assertTrue(nightly_service.token_file(token))
+            cloudflare_client.token_file(link)
+        self.assertTrue(cloudflare_client.token_file(token))
 
     def test_entrypoint_records_idle_without_exporting_secret(self):
         token = self.fixture.root / "token"

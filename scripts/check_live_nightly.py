@@ -6,10 +6,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from research_os import codex_runner
-from research_os.nightly_jobs import NightlyJobs
-from research_os.store import Store, atomic_write
-from research_os.validation import canonical, digest
+from research_os.domain.models.validation import canonical, digest
+from research_os.infrastructures.files import atomic_write
+from research_os.infrastructures.git import nightly_branch
+from research_os.infrastructures.sqlite.nightly_jobs import NightlyJobs
+from research_os.infrastructures.sqlite.store import Store
+from research_os.usecase.nightly import codex_runner
 
 BASE = "# Synthetic nightly check\n\nThis repository contains synthetic data only.\n"
 ADDITION = "\n## 動作確認\n\n夜間ランナーの合成TaskでREADMEを更新しました。\n"
@@ -29,7 +31,7 @@ def main():
     root.mkdir(parents=True, exist_ok=False)
     source = root / "source"
     source.mkdir()
-    git = codex_runner.git
+    git = nightly_branch.git
     git(source, "init", "-q")
     (source / "README.md").write_text(BASE)
     (source / "verify_readme.py").write_text(

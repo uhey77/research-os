@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from research_os import credentials
-from research_os.validation import ResearchError
+from research_os.domain.models.errors import ResearchError
+from research_os.infrastructures.config import credentials
 
 
 class ReadSecretTests(unittest.TestCase):

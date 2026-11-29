@@ -9,11 +9,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
 
-from research_os.backup import create_backup, restore_backup
-from research_os.cli import main
-from research_os.outbox import Outbox
-from research_os.store import Store
-from research_os.validation import ResearchError
+from research_os.controllers.cli import main
+from research_os.domain.models.errors import ResearchError
+from research_os.infrastructures.sqlite.outbox import Outbox
+from research_os.infrastructures.sqlite.store import Store
+from research_os.usecase.records.backup import create_backup, restore_backup
 
 
 class OutboxTests(unittest.TestCase):

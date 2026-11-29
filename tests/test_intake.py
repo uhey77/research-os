@@ -6,12 +6,18 @@ import io
 import json
 import unittest
 import urllib.error
+from datetime import datetime
 from unittest.mock import patch
 
 import test_cloud_bridge
-from research_os import intake, task_refs
-from research_os.cli import main
-from research_os.validation import ResearchError, canonical
+from research_os.controllers.cli import main
+from research_os.domain.models import nightly_job, task_refs
+from research_os.domain.models.clock import JST
+from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.validation import canonical
+from research_os.infrastructures.cloudflare import cloudflare_client
+from research_os.infrastructures.git import task_repository
+from research_os.usecase.nightly import intake
 
 
 class IntakeTests(unittest.TestCase):
@@ -110,7 +116,9 @@ class IntakeTests(unittest.TestCase):
         with patch.dict(
             "os.environ", {"RESEARCH_OS_INTAKE_TOKEN": "i" * 40, "RESEARCH_OS_MAC_TOKEN": "m" * 40}
         ):
-            with patch("research_os.intake.cloud_bridge.Client", return_value=self) as client:
+            with patch(
+                "research_os.usecase.nightly.intake.cloudflare_client.Client", return_value=self
+            ) as client:
                 output = io.StringIO()
                 with contextlib.redirect_stdout(output):
                     code = main(
@@ -140,7 +148,7 @@ class IntakeTests(unittest.TestCase):
             self.manage("show")
 
     def test_http_error_does_not_echo_remote_secret(self):
-        client = intake.cloud_bridge.Client("https://example.invalid", "i" * 40)
+        client = cloudflare_client.Client("https://example.invalid", "i" * 40)
         body = io.BytesIO(b"private remote error")
         error = urllib.error.HTTPError(
             "https://example.invalid", 409, "private", email.message.Message(), body
@@ -169,13 +177,13 @@ class EnqueueTests(unittest.TestCase):
         self.task = self.fixture.spec["task_id"]
         self.remote = None
         self.calls = []
-        self.morning = intake.datetime(2099, 1, 1, 8, 30, tzinfo=intake.JST)
+        self.morning = datetime(2099, 1, 1, 8, 30, tzinfo=JST)
 
     def request(self, path, payload=None):
         self.calls.append((path, payload))
         if payload is None:
             if self.remote is None:
-                raise intake.cloud_bridge.HTTPStatusError(404)
+                raise cloudflare_client.HTTPStatusError(404)
         elif not path.endswith("/cancel"):
             self.remote = payload
         return {"job": {"spec": self.remote, "status": "PENDING", "cancel_requested": False}}
@@ -193,12 +201,12 @@ class EnqueueTests(unittest.TestCase):
         )
 
     def test_night_window_is_next_start(self):
-        start, end = intake.night_window("01:00", "06:00", self.morning)
+        start, end = nightly_job.night_window("01:00", "06:00", self.morning)
         self.assertEqual(start.isoformat(), "2099-01-02T01:00:00+09:00")
         self.assertEqual(end.isoformat(), "2099-01-02T06:00:00+09:00")
         early = self.morning.replace(hour=0, minute=30)
-        self.assertEqual(intake.night_window("01:00", "06:00", early)[0].day, 1)
-        start, end = intake.night_window("23:00", "05:00", self.morning)
+        self.assertEqual(nightly_job.night_window("01:00", "06:00", early)[0].day, 1)
+        start, end = nightly_job.night_window("23:00", "05:00", self.morning)
         self.assertEqual((start.day, end.day), (1, 2))
 
     def test_register_then_replay(self):
@@ -269,7 +277,7 @@ class EnqueueTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_resolve_commit_from_local_ref(self):
-        commit = intake.resolve_commit(self.fixture.repo, "HEAD", fetch=False)
+        commit = task_repository.resolve_commit(self.fixture.repo, "HEAD", fetch=False)
         self.assertEqual(commit, self.fixture.commit)
         with self.assertRaises(ResearchError):
-            intake.resolve_commit(self.fixture.repo, "no-such-ref", fetch=False)
+            task_repository.resolve_commit(self.fixture.repo, "no-such-ref", fetch=False)

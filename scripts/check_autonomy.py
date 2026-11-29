@@ -6,10 +6,11 @@ import os
 import subprocess
 from pathlib import Path
 
-from research_os.autonomy import configure, execute
-from research_os.docker_runner import docker
-from research_os.store import Store, atomic_write
-from research_os.validation import canonical, digest
+from research_os.domain.models.validation import canonical, digest
+from research_os.infrastructures.docker.docker_runner import docker
+from research_os.infrastructures.files import atomic_write
+from research_os.infrastructures.sqlite.store import Store
+from research_os.usecase.experiments.autonomy import configure, execute
 
 PROGRAM = """import json, os, socket
 from pathlib import Path

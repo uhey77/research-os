@@ -8,8 +8,8 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from research_os import settings
-from research_os.validation import ResearchError
+from research_os.domain.models.errors import ResearchError
+from research_os.infrastructures.config import settings
 
 STUDY = {
     "channel_id": "C0TEST",

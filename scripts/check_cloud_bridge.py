@@ -9,10 +9,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 import test_nightly  # noqa: E402
-from research_os import cloud_bridge, nightly_service, task_refs  # noqa: E402
-from research_os.cli import main  # noqa: E402
-from research_os.nightly_jobs import NightlyJobs  # noqa: E402
-from research_os.validation import canonical  # noqa: E402
+from research_os.controllers.cli import main  # noqa: E402
+from research_os.domain.models import task_refs  # noqa: E402
+from research_os.domain.models.validation import canonical  # noqa: E402
+from research_os.infrastructures.sqlite.nightly_jobs import NightlyJobs  # noqa: E402
+from research_os.usecase.nightly import cloud_bridge, cloud_poll
 from test_cloud_bridge import install_task  # noqa: E402
 from test_nightly_service import register_in_daily  # noqa: E402
 
@@ -78,7 +79,7 @@ try:
         sys.exit(0)
     # 夜間ジョブはSlack Dailyで登録したTaskだけを実行する。
     register_in_daily(fixture.store, spec)
-    result = nightly_service.poll(
+    result = cloud_poll.poll(
         fixture.store,
         config,
         executable=str(fixture.fake()),

@@ -8,13 +8,13 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import test_notion_export
-from research_os import daily
-from research_os.notion_http import NotionFailure, deliver, report_blocks
-from research_os.outbox import Outbox
-from research_os.studies.multilingual_embedding_geometry.dcld_unit_comparison import (
+from research_os.infrastructures.notion.notion_http import NotionFailure, deliver, report_blocks
+from research_os.infrastructures.sqlite.outbox import Outbox
+from research_os.research.multilingual_embedding_geometry.dcld_unit_comparison import (
     load_dcld_unit_comparison,
 )
-from research_os.sync import after_import
+from research_os.usecase.daily import daily
+from research_os.usecase.delivery.sync import after_import
 
 
 class FakeNotion:
@@ -246,7 +246,7 @@ class NotionHttpTests(unittest.TestCase):
         self.assertNotIn(str(self.store.root), json.dumps(blocks))
 
     def test_disabled_hook_has_no_network(self):
-        with patch("research_os.notion_http.deliver") as send:
+        with patch("research_os.infrastructures.notion.notion_http.deliver") as send:
             self.assertEqual(after_import(self.store, self.record)["status"], "NOT_CONFIGURED")
             send.assert_not_called()
 
@@ -259,8 +259,11 @@ class NotionHttpTests(unittest.TestCase):
         }
         (self.store.root / "immediate-sync.json").write_text(json.dumps(config))
         with (
-            patch("research_os.notion_http.deliver", return_value={"status": "UNKNOWN"}),
-            patch("research_os.sync.notify") as notify,
+            patch(
+                "research_os.infrastructures.notion.notion_http.deliver",
+                return_value={"status": "UNKNOWN"},
+            ),
+            patch("research_os.usecase.delivery.sync.notify") as notify,
         ):
             self.assertEqual(after_import(self.store, self.record)["status"], "NOTION_PENDING")
             notify.assert_not_called()
@@ -270,7 +273,7 @@ class NotionHttpTests(unittest.TestCase):
         import contextlib
         import io
 
-        from research_os.cli import main
+        from research_os.controllers.cli import main
 
         def check(store, record):
             self.assertTrue(
@@ -285,7 +288,7 @@ class NotionHttpTests(unittest.TestCase):
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         with (
-            patch("research_os.cli.after_import", side_effect=check),
+            patch("research_os.controllers.cli.after_import", side_effect=check),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             code = main(
@@ -302,7 +305,7 @@ class NotionHttpTests(unittest.TestCase):
         self.assertEqual(len(fixture.store.records()), 1)
 
     def test_token_not_exposed_on_transport_error(self):
-        from research_os.notion_http import Client
+        from research_os.infrastructures.notion.notion_http import Client
 
         with patch("urllib.request.OpenerDirector.open", side_effect=OSError("ntn_testsecret")):
             with self.assertRaises(NotionFailure) as error:

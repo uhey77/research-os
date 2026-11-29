@@ -48,24 +48,38 @@ Workerのテストはリポジトリ直下の `.venv` のPythonを使うため�
 同じ検査はGitHub Actions（`.github/workflows/ci.yml`）でpush・PRごとに実行します。実Codex・実Docker・秘密情報が必要な `scripts/check_live_*` はCIでは実行しません。
 設定の参照：[ruff公式](https://docs.astral.sh/ruff/configuration/)、[ty公式](https://docs.astral.sh/ty/reference/configuration/)。
 
+## コードの構成
+
+`src/research_os/` の下を層ごとに分け、各層の中を機能（`nightly`・`daily`・`delivery`・`experiments`・`records`）で分けています。
+
+| ディレクトリ | 置くもの |
+|---|---|
+| `controllers/` | CLI（`cli.py`）と常駐サービスの起動口（`services/`）。依存の組み立てもここで行う |
+| `usecase/<機能>/` | ユースケース。夜間ジョブの実行、Daily、Notion・Slackへの配送、実験、バックアップなど |
+| `domain/models/`・`domain/services/` | 業務のルール。夜間ジョブの状態、Task参照、実験仕様、記録種別、レポートなど |
+| `infrastructures/` | SQLite・Cloudflare・Codex・Docker・Git・Slack・Notion・launchd・設定ファイルの実装 |
+| `research/<研究>/` | 研究固有の処理（下記） |
+
+依存してよい向きは controllers → usecase → domain、infrastructures → domain です。`tests/test_architecture.py` が検査します。リファクタの途中のため、usecase がインフラを直接使う既知の違反は `KNOWN_VIOLATIONS` に載せてあり、新しい違反だけを落とします。違反を解消したら一覧から消してください。import はすべて `research_os.` から始まる絶対参照で書きます。
+
 ## 研究固有の処理を追加するとき
 
 共通モジュール（レポート・Notion・Slack・CLI）は研究名で分岐しません。
-研究固有の取り込み・レポートは `src/research_os/studies/<研究>/` に置き、project IDで識別します。
+研究固有の取り込み・レポートは `src/research_os/research/<研究>/` に置き、project IDで識別します。
 project IDはCloudflareの受付API（`ALLOWED_PROJECTS`）・Macの接続設定（`projects`）・Git内Taskと共通です。
-現在は `studies/multilingual_embedding_geometry/`（project ID `multilingual-embedding-geometry`）があります。
+現在は `research/multilingual_embedding_geometry/`（project ID `multilingual-embedding-geometry`）があります。
 
-研究ごとに `STUDY = studies.base.Study(...)` を1つ定義し、`studies/__init__.py` の `_STUDIES` に加えます。
+研究ごとに `STUDY = research.base.Study(...)` を1つ定義し、`research/__init__.py` の `_STUDIES` に加えます。
 
 - `project_id`・`title`：CLIの `researchctl study <project_id> ...` とヘルプに使います。
-- `kinds`：`summary.kind` の値と記録種別（`kinds.RecordKind` の派生）の対応。レポート本文・研究の現在地・Notion項目・同期対象かどうかを定義します。project ID・記録種別の重複は読み込み時に拒否します。
-- `commands`：`studies.base.StudyCommand` の並び。`researchctl study <project_id> <コマンド>` で呼び出します。`imports_result=True` の場合、保存・登録直後の同期・終了コードは `import-results` と同じ処理を使います。
+- `kinds`：`summary.kind` の値と記録種別（`domain/models/kinds.py` の `RecordKind` の派生）の対応。レポート本文・研究の現在地・Notion項目・同期対象かどうかを定義します。project ID・記録種別の重複は読み込み時に拒否します。
+- `commands`：`research.base.StudyCommand` の並び。`researchctl study <project_id> <コマンド>` で呼び出します。`imports_result=True` の場合、保存・登録直後の同期・終了コードは `import-results` と同じ処理を使います。
 - `daily_references`：Slack Dailyの壁打ちでCodexに最初に示す、研究リポジトリ内の資料（相対パス・glob）。省略時は `AGENTS.md`・`README.md`・`research/tasks/` です。
 
 研究の進め方・レポートの流儀など、研究固有の指示は研究リポジトリの `AGENTS.md` に置きます。夜間のCodexはそれに従います。
 
 正規化した取り込み形式（`import-results`）で表せる結果は、研究固有のコードを追加せずに取り込めます。
-テーブル定義は `schema.py`、Git操作は `vcs.git`（本人の認証情報を使う操作は `vcs.user_git`）、設定ファイルの型とparseは `settings`（Pydantic。strict・不変・未知項目の拒否・エラーに入力値を出さない）、研究リポジトリへのTaskのpush・PR作成は `research_repo`、認証情報ファイルの読み込みは `credentials.read_secret`、LaunchAgentの生成は `launchd`、外部HTTPのリダイレクト禁止は `net.opener` に集約しています。
+テーブル定義は `infrastructures/sqlite/schema.py`、Git操作は `infrastructures/git/vcs.py` の `git`（本人の認証情報を使う操作は `user_git`）、設定ファイルの型とparseは `infrastructures/config/settings.py`（Pydantic。strict・不変・未知項目の拒否・エラーに入力値を出さない）、研究リポジトリへのTaskのpush・PR作成は `infrastructures/git/research_repo.py`、認証情報ファイルの読み込みは `infrastructures/config/credentials.py` の `read_secret`、LaunchAgentの生成は `infrastructures/launchd/launchd.py`、外部HTTPのリダイレクト禁止は `infrastructures/net.py` の `opener` に集約しています。
 
 ## 合成データでの確認
 

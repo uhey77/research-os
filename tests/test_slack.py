@@ -6,10 +6,10 @@ from email.message import Message
 from unittest.mock import patch
 
 import test_outbox
-from research_os.backup import create_backup
-from research_os.net import NoRedirect
-from research_os.slack import configure, post, send_one
-from research_os.validation import ResearchError
+from research_os.domain.models.errors import ResearchError
+from research_os.infrastructures.net import NoRedirect
+from research_os.infrastructures.slack.slack import configure, post, send_one
+from research_os.usecase.records.backup import create_backup
 
 URL = "https://hooks.slack.com/services/T123/B123/secret"
 
@@ -25,7 +25,8 @@ class SlackTests(unittest.TestCase):
     def test_once_and_no_invented_id(self):
         self.fixture.enqueue("slack:test")
         with patch(
-            "research_os.slack.post", return_value=("SUCCEEDED", "HTTP 200 / ok", 0)
+            "research_os.infrastructures.slack.slack.post",
+            return_value=("SUCCEEDED", "HTTP 200 / ok", 0),
         ) as send:
             self.assertEqual(send_one(self.store, "slack:test")["status"], "SUCCEEDED")
             self.assertFalse(send_one(self.store, "slack:test")["sent"])
@@ -37,7 +38,9 @@ class SlackTests(unittest.TestCase):
 
     def test_unknown_never_retried(self):
         self.fixture.enqueue("slack:test")
-        with patch("research_os.slack.post", return_value=("UNKNOWN", "timeout", 0)) as send:
+        with patch(
+            "research_os.infrastructures.slack.slack.post", return_value=("UNKNOWN", "timeout", 0)
+        ) as send:
             self.assertEqual(send_one(self.store, "slack:test")["status"], "UNKNOWN")
             self.assertFalse(send_one(self.store, "slack:test")["sent"])
             send.assert_called_once()

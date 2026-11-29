@@ -6,9 +6,13 @@ import unittest
 from unittest.mock import patch
 
 import test_nightly
-from research_os import cloud_bridge, task_refs, vcs
-from research_os.nightly_jobs import NightlyJobs
-from research_os.validation import ResearchError, canonical
+from research_os.domain.models import task_refs
+from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.validation import canonical
+from research_os.infrastructures.cloudflare import bridge_journal, cloudflare_client
+from research_os.infrastructures.git import vcs
+from research_os.infrastructures.sqlite.nightly_jobs import NightlyJobs
+from research_os.usecase.nightly import cloud_bridge
 
 
 def install_task(fixture):
@@ -201,17 +205,17 @@ class BridgeTests(unittest.TestCase):
     def test_bridge_record_prevents_direct_local_execution(self):
         jobs = NightlyJobs(self.store)
         jobs.register(self.fixture.spec_file)
-        journal = cloud_bridge.Journal(self.store)
+        journal = bridge_journal.Journal(self.store)
         journal.reserve(self.job_id, "http://127.0.0.1:8787", self.fixture.spec)
         with self.assertRaises(ResearchError):
             jobs.claim(self.job_id)
-        with cloud_bridge.exclusive(self.store):
+        with bridge_journal.exclusive(self.store):
             with self.assertRaises(ResearchError):
-                with cloud_bridge.exclusive(self.store):
+                with bridge_journal.exclusive(self.store):
                     self.fail("second process acquired lock")
 
     def test_restart_at_reserved_or_running_never_executes(self):
-        journal = cloud_bridge.Journal(self.store)
+        journal = bridge_journal.Journal(self.store)
         journal.reserve(self.job_id, "http://127.0.0.1:8787", self.fixture.spec)
         with patch.object(cloud_bridge.codex_runner, "run") as runner:
             self.assertEqual(self.run_bridge()["status"], "UNKNOWN")
@@ -258,7 +262,7 @@ class BridgeTests(unittest.TestCase):
             data["base_url"] = url
             self.config.write_text(canonical(data))
             with self.assertRaises(ResearchError):
-                cloud_bridge.configuration(self.config)
+                cloudflare_client.configuration(self.config)
 
     def test_manual_resolution_requires_both_ledgers_terminal(self):
         self.client.drop = "start"
@@ -303,7 +307,7 @@ class BridgeTests(unittest.TestCase):
             self.job_id,
             "a" * 64,
             self.fixture.spec,
-            cloud_bridge.configuration(self.config),
+            cloudflare_client.configuration(self.config),
         )
         monitor.beat()
         self.assertFalse(monitor.cancelled())

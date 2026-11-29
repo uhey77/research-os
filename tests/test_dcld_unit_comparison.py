@@ -9,10 +9,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from research_os.backup import create_backup, restore_backup
-from research_os.reports import render_context
-from research_os.store import Store
-from research_os.studies.multilingual_embedding_geometry.dcld_unit_comparison import (
+from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.validation import digest
+from research_os.domain.services.reports import render_context
+from research_os.infrastructures.sqlite.store import Store
+from research_os.research.multilingual_embedding_geometry.dcld_unit_comparison import (
     ASSETS,
     CONDITIONS,
     DATASET,
@@ -20,7 +21,7 @@ from research_os.studies.multilingual_embedding_geometry.dcld_unit_comparison im
     LOGBOOK,
     load_dcld_unit_comparison,
 )
-from research_os.validation import ResearchError, digest
+from research_os.usecase.records.backup import create_backup, restore_backup
 
 
 class DcldUnitComparisonTests(unittest.TestCase):
@@ -303,7 +304,7 @@ class DcldUnitComparisonTests(unittest.TestCase):
     def test_recorded_code_restored_from_git_without_executing_it(self):
         self.write("src/dclg/dcld_external_validation.py", b"changed current code")
         with patch(
-            "research_os.studies.multilingual_embedding_geometry.dcld_unit_comparison.git"
+            "research_os.research.multilingual_embedding_geometry.dcld_unit_comparison.git"
         ) as run:
             run.return_value = self.code
             _, summary, blobs, _ = load_dcld_unit_comparison(self.repo)
