@@ -29,7 +29,7 @@ uv run researchctl doctor
 uv run python -m unittest discover -s tests -v
 ```
 
-`uv sync --locked` は開発用のruff・tyもインストールします。バージョンはpyproject.tomlとuv.lockで固定しています。
+`uv sync --locked` は開発用のruff・ty・import-linterもインストールします。バージョンはpyproject.tomlとuv.lockで固定しています。
 ビルド時にはsetuptoolsの取得が必要です。
 
 ## 開発時の検証
@@ -38,6 +38,7 @@ uv run python -m unittest discover -s tests -v
 uv run ruff format --check src tests scripts
 uv run ruff check src tests scripts
 uv run ty check
+uv run lint-imports
 uv run python -m unittest discover -s tests -v
 (cd cloudflare/intake && npm ci && npm test)
 ```
@@ -60,7 +61,7 @@ Workerのテストはリポジトリ直下の `.venv` のPythonを使うため�
 | `infrastructures/` | SQLite・Cloudflare・Codex・Docker・Git・Slack・Notion・launchd・設定ファイルの実装 |
 | `research/<研究>/` | 研究固有の処理（下記） |
 
-依存してよい向きは controllers → usecase → domain、infrastructures → domain です。`tests/test_architecture.py` が検査します。リファクタの途中のため、usecase がインフラを直接使う既知の違反は `KNOWN_VIOLATIONS` に載せてあり、新しい違反だけを落とします。違反を解消したら一覧から消してください。import はすべて `research_os.` から始まる絶対参照で書きます。
+依存してよい向きは controllers → usecase・infrastructures → research → domain です。usecase と infrastructures は互いに import しません。[import-linter](https://import-linter.readthedocs.io/)（`uv run lint-imports`）が `pyproject.toml` の `[tool.importlinter]` に従って検査します。リファクタの途中のため、usecase がインフラを直接使う既知の違反は `ignore_imports` に載せてあり、新しい違反だけを落とします。違反を解消したら一覧から消してください（消し忘れると `lint-imports` が失敗します）。import はすべて `research_os.` から始まる絶対参照で書きます（ruff の `TID252` で検査）。
 
 ## 研究固有の処理を追加するとき
 

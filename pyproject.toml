@@ -23,7 +23,11 @@ line-length = 100
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I", "B", "UP"]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP", "TID252"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+# import は research_os. から始まる絶対参照に統一する
+ban-relative-imports = "all"
 
 [tool.ty.environment]
 python-version = "3.14"
@@ -31,8 +35,80 @@ python-version = "3.14"
 [tool.ty.src]
 include = ["src", "tests"]
 
+[tool.importlinter]
+root_package = "research_os"
+
+# 依存してよい向きは上から下だけ。usecase と infrastructures は互いに import しない。
+[[tool.importlinter.contracts]]
+name = "層の依存方向"
+type = "layers"
+layers = [
+    "research_os.controllers",
+    "research_os.usecase | research_os.infrastructures",
+    "research_os.research",
+    "research_os.domain",
+]
+# リファクタ段階1の時点で残っている違反。段階2・3で減らし、最後に空にする。
+# 解消した違反が残っていると lint-imports が失敗するので、直したら消す。
+ignore_imports = [
+    "research_os.domain.services.reports -> research_os.research",
+    "research_os.research.multilingual_embedding_geometry.dcld_unit_comparison -> research_os.infrastructures.git.vcs",
+    "research_os.usecase.daily.daily -> research_os.infrastructures.sqlite.nightly_jobs",
+    "research_os.usecase.daily.daily -> research_os.infrastructures.sqlite.outbox",
+    "research_os.usecase.daily.daily_launchd -> research_os.infrastructures.cloudflare.cloudflare_client",
+    "research_os.usecase.daily.daily_launchd -> research_os.infrastructures.launchd.launchd",
+    "research_os.usecase.daily.daily_launchd -> research_os.infrastructures.slack.slack_api",
+    "research_os.usecase.daily.daily_notion -> research_os.infrastructures.git.nightly_branch",
+    "research_os.usecase.daily.daily_notion -> research_os.infrastructures.notion.notion_http",
+    "research_os.usecase.daily.daily_notion -> research_os.infrastructures.sqlite.outbox",
+    "research_os.usecase.daily.slack_daily -> research_os.infrastructures.cloudflare.cloudflare_client",
+    "research_os.usecase.daily.slack_daily -> research_os.infrastructures.codex.codex_process",
+    "research_os.usecase.daily.slack_daily -> research_os.infrastructures.config.settings",
+    "research_os.usecase.daily.slack_daily -> research_os.infrastructures.files",
+    "research_os.usecase.daily.slack_daily -> research_os.infrastructures.git.nightly_branch",
+    "research_os.usecase.daily.slack_daily -> research_os.infrastructures.git.research_repo",
+    "research_os.usecase.daily.slack_daily -> research_os.infrastructures.git.vcs",
+    "research_os.usecase.daily.slack_daily -> research_os.infrastructures.slack.slack_api",
+    "research_os.usecase.daily.slack_daily -> research_os.infrastructures.sqlite.nightly_jobs",
+    "research_os.usecase.delivery.sync -> research_os.infrastructures.files",
+    "research_os.usecase.delivery.sync -> research_os.infrastructures.notion.notion_export",
+    "research_os.usecase.delivery.sync -> research_os.infrastructures.notion.notion_http",
+    "research_os.usecase.delivery.sync -> research_os.infrastructures.slack.slack",
+    "research_os.usecase.delivery.sync -> research_os.infrastructures.sqlite.outbox",
+    "research_os.usecase.experiments.autonomy -> research_os.infrastructures.docker.docker_runner",
+    "research_os.usecase.experiments.autonomy -> research_os.infrastructures.files",
+    "research_os.usecase.experiments.autonomy -> research_os.infrastructures.git.experiment_sources",
+    "research_os.usecase.experiments.runner -> research_os.infrastructures.files",
+    "research_os.usecase.experiments.runner -> research_os.infrastructures.git.experiment_sources",
+    "research_os.usecase.nightly.cloud_bridge -> research_os.infrastructures.cloudflare.bridge_journal",
+    "research_os.usecase.nightly.cloud_bridge -> research_os.infrastructures.cloudflare.cloudflare_client",
+    "research_os.usecase.nightly.cloud_bridge -> research_os.infrastructures.config.settings",
+    "research_os.usecase.nightly.cloud_bridge -> research_os.infrastructures.files",
+    "research_os.usecase.nightly.cloud_bridge -> research_os.infrastructures.git.task_repository",
+    "research_os.usecase.nightly.cloud_bridge -> research_os.infrastructures.sqlite.nightly_jobs",
+    "research_os.usecase.nightly.cloud_poll -> research_os.infrastructures.cloudflare.bridge_journal",
+    "research_os.usecase.nightly.cloud_poll -> research_os.infrastructures.cloudflare.cloudflare_client",
+    "research_os.usecase.nightly.cloud_poll -> research_os.infrastructures.sqlite.nightly_jobs",
+    "research_os.usecase.nightly.codex_runner -> research_os.infrastructures.codex.codex_process",
+    "research_os.usecase.nightly.codex_runner -> research_os.infrastructures.files",
+    "research_os.usecase.nightly.codex_runner -> research_os.infrastructures.git.nightly_branch",
+    "research_os.usecase.nightly.codex_runner -> research_os.infrastructures.git.vcs",
+    "research_os.usecase.nightly.codex_runner -> research_os.infrastructures.sqlite.nightly_jobs",
+    "research_os.usecase.nightly.intake -> research_os.infrastructures.cloudflare.cloudflare_client",
+    "research_os.usecase.nightly.intake -> research_os.infrastructures.config.settings",
+    "research_os.usecase.nightly.intake -> research_os.infrastructures.files",
+    "research_os.usecase.nightly.intake -> research_os.infrastructures.git.task_repository",
+    "research_os.usecase.nightly.nightly_launchd -> research_os.infrastructures.cloudflare.cloudflare_client",
+    "research_os.usecase.nightly.nightly_launchd -> research_os.infrastructures.launchd.launchd",
+    "research_os.usecase.records.backup -> research_os.infrastructures.files",
+    "research_os.usecase.records.backup -> research_os.infrastructures.sqlite.nightly_jobs",
+    "research_os.usecase.records.backup -> research_os.infrastructures.sqlite.outbox",
+    "research_os.usecase.records.backup -> research_os.infrastructures.sqlite.schema",
+]
+
 [dependency-groups]
 dev = [
+    "import-linter==2.16",
     "ruff==0.16.8",
     "ty==0.0.82",
 ]
