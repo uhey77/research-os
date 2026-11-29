@@ -9,9 +9,9 @@ from zoneinfo import ZoneInfo
 from research_os.domain.models.validation import canonical, digest
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git import nightly_branch
-from research_os.infrastructures.sqlite.nightly_jobs import NightlyJobs
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.nightly import codex_runner
+from research_os.usecase.nightly.nightly_jobs import NightlyJobs
 
 BASE = "# Synthetic nightly check\n\nThis repository contains synthetic data only.\n"
 ADDITION = "\n## 動作確認\n\n夜間ランナーの合成TaskでREADMEを更新しました。\n"

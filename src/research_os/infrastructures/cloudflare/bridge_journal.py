@@ -78,14 +78,3 @@ def exclusive(store):
             yield
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
-
-
-def quarantine(jobs, job_id):
-    # No process restart. A local pending import must not escape through nightly run.
-    with jobs.store.connection() as db:
-        db.execute(
-            "UPDATE nightly_jobs SET status='UNKNOWN',detail=?,updated_at=? "
-            "WHERE job_id=? AND status IN ('PENDING','CLAIMED','RUNNING','REPORT_PENDING')",
-            ("クラウド接続中断。元のプロセスと両台帳を照合してください", now(), job_id),
-        )
-        db.commit()

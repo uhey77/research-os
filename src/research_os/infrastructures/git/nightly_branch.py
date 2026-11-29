@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 from research_os.domain.models.errors import ResearchError
-from research_os.domain.models.nightly_job import remaining_timeout, timestamp
+from research_os.domain.models.nightly_job.spec import remaining_timeout, timestamp
 from research_os.domain.models.validation import canonical
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git import vcs

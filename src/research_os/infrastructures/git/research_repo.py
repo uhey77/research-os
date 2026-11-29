@@ -13,7 +13,7 @@ from pathlib import Path
 
 from research_os.domain.models import task_refs
 from research_os.domain.models.errors import ResearchError
-from research_os.domain.models.nightly_job import STATUS_LABELS
+from research_os.domain.models.nightly_job.status import STATUS_LABELS
 from research_os.domain.models.text import shorten
 from research_os.domain.models.validation import identifier
 from research_os.infrastructures.git import nightly_branch

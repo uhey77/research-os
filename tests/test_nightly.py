@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 from research_os.controllers.cli import main
 from research_os.domain.models.errors import ResearchError
-from research_os.domain.models.nightly_job import validate
+from research_os.domain.models.nightly_job.spec import validate
 from research_os.domain.models.record_import import load_import
 from research_os.domain.models.validation import canonical, digest
 from research_os.domain.services.reports import render_report
@@ -26,10 +26,10 @@ from research_os.infrastructures.codex import codex_process
 from research_os.infrastructures.git import nightly_branch, vcs
 from research_os.infrastructures.notion.notion_export import export_notion
 from research_os.infrastructures.notion.notion_http import report_blocks, shape
-from research_os.infrastructures.sqlite.nightly_jobs import NightlyJobs
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.experiments.runner import Coordinator
 from research_os.usecase.nightly import codex_runner
+from research_os.usecase.nightly.nightly_jobs import NightlyJobs
 from research_os.usecase.records.backup import create_backup, restore_backup
 
 FAKE = r"""

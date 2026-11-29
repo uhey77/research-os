@@ -6,7 +6,7 @@ from pathlib import Path
 
 from research_os.domain.models import task_refs
 from research_os.domain.models.errors import ResearchError
-from research_os.domain.models.nightly_job import night_window
+from research_os.domain.models.nightly_job.spec import night_window
 from research_os.domain.models.validation import canonical, identifier, parse_json
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.config.settings import BridgeConfig

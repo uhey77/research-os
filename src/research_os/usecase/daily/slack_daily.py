@@ -22,10 +22,10 @@ from datetime import time as clock_time
 from pathlib import Path
 
 from research_os import research
-from research_os.domain.models import nightly_job
 from research_os.domain.models.clock import JST, now
 from research_os.domain.models.errors import ResearchError
-from research_os.domain.models.nightly_job import ACTIVE, STATUS_LABELS
+from research_os.domain.models.nightly_job.spec import night_window
+from research_os.domain.models.nightly_job.status import ACTIVE, STATUS_LABELS
 from research_os.domain.models.text import shorten
 from research_os.domain.models.validation import canonical, parse_json
 from research_os.infrastructures.cloudflare import cloudflare_client
@@ -35,8 +35,8 @@ from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git import nightly_branch, research_repo, vcs
 from research_os.infrastructures.git.research_repo import TASK_FIELDS
 from research_os.infrastructures.slack.slack_api import SlackError, markdown_blocks, split_text
-from research_os.infrastructures.sqlite.nightly_jobs import NightlyJobs
 from research_os.usecase.nightly import intake
+from research_os.usecase.nightly.nightly_jobs import NightlyJobs
 
 REGISTER = re.compile(r"(登録|登録して|登録する|これで登録|登録お願いします)(ください)?[。!！]?")
 CANCEL = re.compile(r"(取消|取り消し|取り消して|今夜は取消)(ください)?[。!！]?")
@@ -334,9 +334,7 @@ class Daily:
         )
 
     def window(self):
-        return nightly_job.night_window(
-            self.config.night_start, self.config.night_deadline, self.clock()
-        )
+        return night_window(self.config.night_start, self.config.night_deadline, self.clock())
 
     def prompt(self, thread, git_state=None):
         project = self.config.project_id

@@ -11,9 +11,10 @@ from unittest.mock import patch
 
 import test_cloud_bridge
 from research_os.controllers.cli import main
-from research_os.domain.models import nightly_job, task_refs
+from research_os.domain.models import task_refs
 from research_os.domain.models.clock import JST
 from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.nightly_job.spec import night_window
 from research_os.domain.models.validation import canonical
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.git import task_repository
@@ -201,12 +202,12 @@ class EnqueueTests(unittest.TestCase):
         )
 
     def test_night_window_is_next_start(self):
-        start, end = nightly_job.night_window("01:00", "06:00", self.morning)
+        start, end = night_window("01:00", "06:00", self.morning)
         self.assertEqual(start.isoformat(), "2099-01-02T01:00:00+09:00")
         self.assertEqual(end.isoformat(), "2099-01-02T06:00:00+09:00")
         early = self.morning.replace(hour=0, minute=30)
-        self.assertEqual(nightly_job.night_window("01:00", "06:00", early)[0].day, 1)
-        start, end = nightly_job.night_window("23:00", "05:00", self.morning)
+        self.assertEqual(night_window("01:00", "06:00", early)[0].day, 1)
+        start, end = night_window("23:00", "05:00", self.morning)
         self.assertEqual((start.day, end.day), (1, 2))
 
     def test_register_then_replay(self):

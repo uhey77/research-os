@@ -28,9 +28,9 @@ from research_os.infrastructures.config import settings
 from research_os.infrastructures.git import nightly_branch, research_repo
 from research_os.infrastructures.slack import slack_api, websocket
 from research_os.infrastructures.slack.slack_api import SlackError, split_text
-from research_os.infrastructures.sqlite.nightly_jobs import NightlyJobs
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.daily import slack_daily
+from research_os.usecase.nightly.nightly_jobs import NightlyJobs
 
 CHANNEL, USER = "C0TEST", "U0OWNER"
 GIT_IDENTITY = {

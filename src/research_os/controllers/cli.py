@@ -22,7 +22,6 @@ from research_os.infrastructures.notion.notion_export import export_notion
 from research_os.infrastructures.notion.notion_http import configure as configure_notion
 from research_os.infrastructures.slack import slack_api
 from research_os.infrastructures.slack.slack import configure, send_one
-from research_os.infrastructures.sqlite.nightly_jobs import NightlyJobs
 from research_os.infrastructures.sqlite.outbox import Outbox
 from research_os.infrastructures.sqlite.proposals import Proposals
 from research_os.infrastructures.sqlite.store import Store
@@ -36,6 +35,7 @@ from research_os.usecase.nightly import (
     intake,
     nightly_launchd,
 )
+from research_os.usecase.nightly.nightly_jobs import NightlyJobs
 from research_os.usecase.records.backup import create_backup, restore_backup
 
 # 長時間の処理（自動実験・Daily・夜間ジョブ）で「完了していない」とみなす状態。

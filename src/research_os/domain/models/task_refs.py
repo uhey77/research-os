@@ -1,7 +1,7 @@
 """Task bodies live in research repositories; the queue receives references only."""
 
 from research_os.domain.models.errors import ResearchError
-from research_os.domain.models.nightly_job import validate
+from research_os.domain.models.nightly_job.spec import validate
 from research_os.domain.models.validation import identifier
 
 BODY_FIELDS = {

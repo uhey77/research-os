@@ -11,8 +11,8 @@ from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.validation import canonical
 from research_os.infrastructures.cloudflare import bridge_journal, cloudflare_client
 from research_os.infrastructures.git import vcs
-from research_os.infrastructures.sqlite.nightly_jobs import NightlyJobs
 from research_os.usecase.nightly import cloud_bridge
+from research_os.usecase.nightly.nightly_jobs import NightlyJobs
 
 
 def install_task(fixture):

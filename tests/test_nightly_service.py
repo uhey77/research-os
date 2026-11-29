@@ -13,8 +13,8 @@ from research_os.controllers.services import nightly_service
 from research_os.domain.models.clock import JST
 from research_os.domain.models.errors import ResearchError
 from research_os.infrastructures.cloudflare import bridge_journal, cloudflare_client
-from research_os.infrastructures.sqlite.nightly_jobs import NightlyJobs
 from research_os.usecase.nightly import cloud_bridge, cloud_poll, nightly_launchd
+from research_os.usecase.nightly.nightly_jobs import NightlyJobs
 
 
 def register_in_daily(store, spec):

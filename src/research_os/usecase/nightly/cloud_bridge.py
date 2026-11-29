@@ -8,15 +8,15 @@ from uuid import uuid4
 
 from research_os.domain.models import task_refs
 from research_os.domain.models.errors import ResearchError
-from research_os.domain.models.nightly_job import timestamp
+from research_os.domain.models.nightly_job.spec import timestamp
 from research_os.domain.models.validation import canonical, digest, identifier
-from research_os.infrastructures.cloudflare.bridge_journal import Journal, exclusive, quarantine
+from research_os.infrastructures.cloudflare.bridge_journal import Journal, exclusive
 from research_os.infrastructures.cloudflare.cloudflare_client import Client, configuration
 from research_os.infrastructures.config import settings
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git import task_repository
-from research_os.infrastructures.sqlite.nightly_jobs import NightlyJobs
 from research_os.usecase.nightly import codex_runner
+from research_os.usecase.nightly.nightly_jobs import NightlyJobs
 
 
 def check_remote(
@@ -200,7 +200,7 @@ def _run(
             if previous["phase"] == "FINISH_PENDING":
                 return deliver(client, journal, previous)
             if previous["phase"] != "ACK":
-                quarantine(jobs, job_id)
+                jobs.quarantine(job_id)
                 journal.save(
                     job_id,
                     "UNKNOWN",
@@ -272,7 +272,7 @@ def _run(
                 result = codex_runner.report(store, job_id)
             monitor.close()
             if monitor.cancelled():
-                quarantine(jobs, job_id)
+                jobs.quarantine(job_id)
                 outcome = "UNKNOWN"
             else:
                 outcome = result["status"]
@@ -297,7 +297,7 @@ def _run(
         except BaseException as exc:
             if monitor:
                 monitor.close()
-            quarantine(jobs, job_id)
+            jobs.quarantine(job_id)
             journal.save(job_id, "UNKNOWN", detail="通信・状態不一致または中断。自動再実行なし")
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise

@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 from research_os.domain.models.errors import ResearchError
-from research_os.domain.models.nightly_job import timestamp
+from research_os.domain.models.nightly_job.spec import timestamp
 from research_os.domain.models.validation import canonical, digest, parse_json
 from research_os.infrastructures.codex.codex_process import (
     FINAL_SCHEMA,
@@ -31,9 +31,9 @@ from research_os.infrastructures.git.nightly_branch import (
     save_review,
     saved_report,
 )
-from research_os.infrastructures.sqlite.nightly_jobs import NightlyJobs
 from research_os.usecase.daily import daily
 from research_os.usecase.experiments import autonomy
+from research_os.usecase.nightly.nightly_jobs import NightlyJobs
 
 # 実験の後に結果をまとめるCodexのため、夜間期限の手前に残しておく時間。
 WRITEUP_RESERVE_SECONDS = 30 * 60

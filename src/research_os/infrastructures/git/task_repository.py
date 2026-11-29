@@ -8,7 +8,7 @@ from pathlib import Path
 
 from research_os.domain.models.clock import JST
 from research_os.domain.models.errors import ResearchError
-from research_os.domain.models.nightly_job import validate
+from research_os.domain.models.nightly_job.spec import validate
 from research_os.domain.models.task_refs import (
     BODY_FIELDS,
     TEXT_FIELDS,

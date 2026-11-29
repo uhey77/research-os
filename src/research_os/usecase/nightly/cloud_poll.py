@@ -7,12 +7,13 @@ from urllib.parse import urlencode
 from research_os.domain.models import task_refs
 from research_os.domain.models.clock import JST
 from research_os.domain.models.errors import ResearchError
-from research_os.domain.models.nightly_job import ACTIVE, timestamp
+from research_os.domain.models.nightly_job.spec import timestamp
+from research_os.domain.models.nightly_job.status import ACTIVE
 from research_os.domain.models.validation import identifier
 from research_os.infrastructures.cloudflare import bridge_journal, cloudflare_client
-from research_os.infrastructures.sqlite.nightly_jobs import NightlyJobs
 from research_os.usecase.daily import slack_daily
 from research_os.usecase.nightly import cloud_bridge
+from research_os.usecase.nightly.nightly_jobs import NightlyJobs
 
 MAX_PAGES = 10
 

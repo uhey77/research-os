@@ -1,4 +1,4 @@
-"""夜間ジョブの状態・仕様の検査・日時の扱い。"""
+"""夜間ジョブの仕様（spec）の検査と、開始・期限の日時の扱い。"""
 
 import re
 import time
@@ -16,23 +16,6 @@ def remaining_timeout(deadline, maximum=30):
     if remaining <= 0:
         raise ResearchError("夜間ジョブの期限を超えました")
     return min(maximum, remaining)
-
-
-ACTIVE = {"CLAIMED", "RUNNING", "REPORT_PENDING", "UNKNOWN"}
-
-
-# 夜間ジョブの状態の表示名（朝の報告・PR本文）。
-STATUS_LABELS = {
-    "COMPLETED": "完了",
-    "FAILED": "失敗",
-    "HELD": "保留（認証・利用枠など）",
-    "CANCELLED": "取消",
-    "UNKNOWN": "要確認",
-    "PENDING": "実行待ち",
-    "CLAIMED": "取得済み",
-    "RUNNING": "実行中",
-    "REPORT_PENDING": "報告待ち",
-}
 
 
 def timestamp(value):

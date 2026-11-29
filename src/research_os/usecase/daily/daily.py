@@ -63,7 +63,7 @@ def build(store, brief=None, *, publish=False, day=None, nightly_job_id=None):
             observations.append(
                 f"未完了の配送：{item['experiment_id']} → {item['destination']}（{item['status']}）"
             )
-    from research_os.infrastructures.sqlite.nightly_jobs import NightlyJobs
+    from research_os.usecase.nightly.nightly_jobs import NightlyJobs
 
     night_jobs = NightlyJobs(store).list()
     night_observations = [

@@ -1,0 +1,22 @@
+"""書き込みのトランザクション境界（Unit of Work）の抽象。"""
+
+from abc import ABC, abstractmethod
+
+from research_os.domain.models.cloud_bridge.repository import ICloudBridgeRepository
+from research_os.domain.models.nightly_job.repository import INightlyJobRepository
+
+
+class IUnitOfWork(ABC):
+    """with の間を1つのトランザクションにする。commit しないまま抜けると取り消す。"""
+
+    nightly_jobs: INightlyJobRepository
+    cloud_bridge: ICloudBridgeRepository
+
+    @abstractmethod
+    def __enter__(self) -> IUnitOfWork: ...
+
+    @abstractmethod
+    def __exit__(self, exc_type, exc, traceback) -> None: ...
+
+    @abstractmethod
+    def commit(self) -> None: ...
