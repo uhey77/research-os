@@ -5,6 +5,7 @@ from pathlib import Path
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.experiment.spec import sha
 from research_os.domain.models.validation import digest, parse_json, require_text
+from research_os.domain.services.experiment_sources import IExperimentSources
 from research_os.infrastructures.git import vcs
 
 
@@ -49,3 +50,11 @@ def verify_sources(spec):
         "environment_lock_verified": True,
         "input_files_verified": len(seen),
     }
+
+
+class GitExperimentSources(IExperimentSources):
+    def verify(self, spec):
+        return verify_sources(spec)
+
+    def repository_root(self, repository):
+        return Path(git(repository, "rev-parse", "--show-toplevel").decode().strip()).resolve()

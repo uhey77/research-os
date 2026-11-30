@@ -4,30 +4,19 @@ import os
 from pathlib import Path
 
 from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.nightly_job.branch import (
+    REPORT_COPY,
+    branch_name,
+    commit_message,
+    report_path,
+)
 from research_os.domain.models.nightly_job.spec import remaining_timeout, timestamp
 from research_os.domain.models.validation import canonical
+from research_os.domain.services.nightly_branch import INightlyBranch
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git import vcs
 
-# 夜間Codexが実験仕様のcode_commitに書く目印。実装をcommitした後、ランナーが実際のcommitへ置き換える。
-NIGHTLY_HEAD = "NIGHTLY_HEAD"
-
-
 MAX_REPORT_BYTES = 20 * 1024 * 1024
-
-
-# 実装レポートHTMLの写し。研究リポジトリを元のブランチへ戻した後も朝の報告で添付できるようにする。
-REPORT_COPY = "report.html"
-
-
-def branch_name(job_id):
-    """夜間ジョブが研究リポジトリに作るブランチ名。朝のPRのheadにもなる。"""
-    return f"research-os/{job_id}"
-
-
-def report_path(job_id):
-    """夜間Codexが作る実装レポートHTMLの、研究リポジトリ内の相対パス。"""
-    return f"experiments/reports/nightly/{job_id}.html"
 
 
 def report_html(workspace, job_id):
@@ -177,10 +166,6 @@ def commit_changes(repository, directory, before, message):
     return git(repository, "rev-parse", "HEAD").decode().strip()
 
 
-def commit_message(spec, stage="実装"):
-    return f"nightly: {spec['task_id']} rev {spec['task_revision']}の{stage}（{spec['job_id']}）"
-
-
 def finish_branch(repository, directory, spec, state, before, stage="実装"):
     """夜間の変更を夜間用ブランチへcommitし、研究リポジトリを元のブランチへ戻す。
 
@@ -208,3 +193,23 @@ def save_review(workspace, directory, commit, before=frozenset()):
         directory / "changes.patch", git(workspace, "diff", "--binary", commit, timeout=10)
     )
     atomic_write(directory / "worktree-status.txt", git(workspace, "status", "--short", timeout=10))
+
+
+class GitNightlyBranch(INightlyBranch):
+    def prepare(self, spec, directory):
+        return prepare_branch(spec, directory)
+
+    def head_commit(self, workspace):
+        return git(workspace, "rev-parse", "HEAD").decode().strip()
+
+    def commit(self, workspace, directory, before, message):
+        return commit_changes(workspace, directory, before, message)
+
+    def save_review(self, workspace, directory, commit, before=frozenset()):
+        save_review(workspace, directory, commit, before)
+
+    def finish(self, workspace, directory, spec, branch, before, stage="実装"):
+        finish_branch(workspace, directory, spec, branch, before, stage)
+
+    def saved_report(self, directory):
+        return saved_report(directory)

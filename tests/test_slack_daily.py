@@ -24,13 +24,14 @@ from research_os.controllers.services.slack_daily_service import Service
 from research_os.domain.models import settings
 from research_os.domain.models.clock import JST
 from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.nightly_job import branch as nightly_job_branch
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.validation import canonical
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.codex import codex_process
 from research_os.infrastructures.config.config_files import load_slack_daily_config
 from research_os.infrastructures.files import AtomicFileWriter
-from research_os.infrastructures.git import nightly_branch, research_repo
+from research_os.infrastructures.git import research_repo
 from research_os.infrastructures.slack import slack_api, websocket
 from research_os.infrastructures.slack.slack_api import SlackError, split_text
 from research_os.infrastructures.sqlite.store import Store
@@ -793,7 +794,7 @@ class SlackDailyTests(unittest.TestCase):
         """夜間ジョブの結果を再現する（研究リポジトリの夜間用ブランチへcommitし、mainへ戻す）。"""
         directory = self.root / "state" / "nightly" / "job" / "token"
         directory.mkdir(parents=True)
-        branch = nightly_branch.branch_name("synthetic-20990101")
+        branch = nightly_job_branch.branch_name("synthetic-20990101")
         git(self.repo, "checkout", "-q", "-b", branch, self.head)
         for name, text in (files or {}).items():
             (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
@@ -806,7 +807,7 @@ class SlackDailyTests(unittest.TestCase):
         )
         git(self.repo, "checkout", "-q", "main")
         if report is not None:
-            (directory / nightly_branch.REPORT_COPY).write_text(report)
+            (directory / nightly_job_branch.REPORT_COPY).write_text(report)
         return directory, branch
 
     def fake_gh(self, existing=""):
@@ -839,7 +840,7 @@ class SlackDailyTests(unittest.TestCase):
         pull = research_repo.open_pull_request(self.repo, job, gh=gh)
         self.assertEqual(pull["branch"], "research-os/synthetic-20990101")
         self.assertEqual(pull["url"], "https://github.com/example/research/pull/7")
-        self.assertEqual(pull["html"], str(directory / nightly_branch.REPORT_COPY))
+        self.assertEqual(pull["html"], str(directory / nightly_job_branch.REPORT_COPY))
         # mainには入れず、登録したTaskのcommitの上に積んだ夜間用ブランチをそのままpushする。
         self.assertEqual(git(self.origin, "rev-parse", "main").strip(), self.head)
         self.assertEqual(git(self.origin, "rev-parse", branch).strip(), pull["commit"])
@@ -878,7 +879,7 @@ class SlackDailyTests(unittest.TestCase):
             research_repo.open_pull_request(self.repo, job, gh=gh)
 
     def test_rewritten_history_is_not_pushed(self):
-        branch = nightly_branch.branch_name("synthetic-20990101")
+        branch = nightly_job_branch.branch_name("synthetic-20990101")
         git(self.repo, "checkout", "-q", "--orphan", branch)
         (self.repo / "src.py").write_text("x\n")
         git(self.repo, "add", "src.py")
@@ -907,7 +908,9 @@ class SlackDailyTests(unittest.TestCase):
         self.assertIn("「マージ」と返信", text)
         self.assertNotIn("PR未作成", text)
         self.assertEqual(self.slack.uploads[0]["thread_ts"], ts)
-        self.assertEqual(self.slack.uploads[0]["path"], str(directory / nightly_branch.REPORT_COPY))
+        self.assertEqual(
+            self.slack.uploads[0]["path"], str(directory / nightly_job_branch.REPORT_COPY)
+        )
         # 2回目以降は記録したPRを使い、作り直さない。
         self.daily.pull_request(NightlyJobs(self.store).get("synthetic-20990101"))
         self.assertEqual(opened, ["synthetic-20990101"])

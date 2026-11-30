@@ -15,9 +15,9 @@ from research_os.domain.models.nightly_job.spec import timestamp
 from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.validation import canonical, digest, identifier
 from research_os.domain.services.file_writer import IFileWriter
+from research_os.domain.services.task_repository import ITaskRepository
 from research_os.infrastructures.cloudflare.bridge_journal import Journal, exclusive
 from research_os.infrastructures.cloudflare.cloudflare_client import Client, configuration
-from research_os.infrastructures.git import task_repository
 from research_os.usecase.nightly.claim_nightly_job import ClaimNightlyJob
 from research_os.usecase.nightly.codex_runner import ReportNightlyJob, RunNightlyJob
 from research_os.usecase.nightly.quarantine_nightly_job import QuarantineNightlyJob
@@ -179,7 +179,9 @@ class RunCloudJob:
         report: ReportNightlyJob,
         publish_daily: PublishNightlyDaily,
         files: IFileWriter,
+        tasks: ITaskRepository,
     ):
+        self.tasks = tasks
         self.files = files
         self.store = store
         self.jobs = jobs
@@ -252,7 +254,7 @@ class RunCloudJob:
                 raise ResearchError("Taskの形式が不正です")
             if expected_spec is not None and cloud_spec != expected_spec:
                 raise ResearchError("一覧取得後にTaskが変更されました。次回の取得で再確認します")
-            spec = task_repository.materialize(cloud_spec, config)
+            spec = self.tasks.materialize(cloud_spec, config)
             if (
                 spec["job_id"] != job_id
                 or remote.get("status") != "PENDING"

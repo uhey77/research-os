@@ -20,12 +20,14 @@ from ledgers import NightlyJobs
 from research_os.controllers.cli import main
 from research_os.controllers.container import build_container
 from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.nightly_job import branch as nightly_job_branch
 from research_os.domain.models.nightly_job.spec import validate
 from research_os.domain.models.record_import import load_import
 from research_os.domain.models.validation import canonical, digest
 from research_os.domain.services.reports import render_report
 from research_os.infrastructures.codex import codex_process
 from research_os.infrastructures.git import nightly_branch, vcs
+from research_os.infrastructures.git.nightly_branch import GitNightlyBranch
 from research_os.infrastructures.notion.notion_http import report_blocks, shape
 from research_os.infrastructures.sqlite.backup import create_backup, restore_backup
 from research_os.infrastructures.sqlite.store import Store
@@ -262,7 +264,7 @@ class NightlyTests(unittest.TestCase):
         self.assertEqual(self.jobs.get(self.spec["job_id"])["status"], "PENDING")
 
     def branch(self):
-        return nightly_branch.branch_name(self.spec["job_id"])
+        return nightly_job_branch.branch_name(self.spec["job_id"])
 
     def test_dirty_tracked_work_is_held_before_codex(self):
         (self.repo / "tracked.txt").write_text("user's uncommitted work\n")
@@ -338,7 +340,7 @@ class NightlyTests(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD").strip(), self.commit)
 
     def test_existing_nightly_branch_is_held_before_codex(self):
-        self.git("branch", nightly_branch.branch_name(self.spec["job_id"]))
+        self.git("branch", nightly_job_branch.branch_name(self.spec["job_id"]))
         result = self.run_job()
         self.assertEqual(result["status"], "HELD", result)
         self.assertNotIn("pid", result["result"])
@@ -494,7 +496,7 @@ class NightlyTests(unittest.TestCase):
         self.assertIn("文章の書き方の決まり", prompt)
         self.assertIn("文章の書き方の決まり", (directory / "prompt.txt").read_text())
         self.assertIn(str(self.store.root / "execution" / "synthetic-attempt" / "output"), prompt)
-        branch = nightly_branch.branch_name(self.spec["job_id"])
+        branch = nightly_job_branch.branch_name(self.spec["job_id"])
         self.assertEqual(
             self.git("log", "--format=%s", f"{self.commit}..{branch}").splitlines(),
             [
@@ -618,7 +620,7 @@ class NightlyTests(unittest.TestCase):
         backup = self.root / "backup"
         create_backup(self.store, backup)
         self.assertTrue((backup / relative / "events.jsonl").exists())
-        self.assertTrue((backup / relative / nightly_branch.REPORT_COPY).exists())
+        self.assertTrue((backup / relative / nightly_job_branch.REPORT_COPY).exists())
         restored = self.root / "restored"
         restore_backup(backup, restored)
         job = NightlyJobs(Store(restored)).get(self.spec["job_id"])
@@ -657,7 +659,7 @@ class NightlyTests(unittest.TestCase):
 
     def test_review_failure_does_not_mark_report_ready(self):
         with patch.object(
-            codex_runner, "save_review", side_effect=ResearchError("synthetic diff failure")
+            GitNightlyBranch, "save_review", side_effect=ResearchError("synthetic diff failure")
         ):
             result = self.run_job()
         self.assertEqual(result["status"], "UNKNOWN")

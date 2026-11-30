@@ -7,8 +7,9 @@ from research_os.domain.models.errors import ResearchError
 from research_os.infrastructures.clock import CallableClock
 from research_os.infrastructures.files import AtomicFileWriter
 from research_os.infrastructures.git.experiment_sources import git
+from research_os.infrastructures.git.experiment_workspace import stage
 from research_os.infrastructures.sqlite.experiment_repository import quarantine_restored_runs
-from research_os.usecase.experiments.runner import Coordinator, stage
+from research_os.usecase.experiments.runner import Coordinator
 
 
 class FakeProcess:

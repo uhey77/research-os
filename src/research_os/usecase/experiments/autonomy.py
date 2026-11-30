@@ -23,11 +23,11 @@ from research_os.domain.models.validation import (
     parse_json,
     require_text,
 )
+from research_os.domain.services.experiment_sources import IExperimentSources
 from research_os.domain.services.file_writer import IFileWriter
 from research_os.domain.services.reports import render_report
 from research_os.infrastructures.docker import docker_runner
 from research_os.infrastructures.docker.docker_runner import DockerAdapter, image_id
-from research_os.infrastructures.git.experiment_sources import git, verify_sources
 from research_os.usecase.daily.daily import BuildDaily
 from research_os.usecase.delivery.sync import SyncAfterImport
 from research_os.usecase.experiments.reserve_experiment_time import ReserveExperimentTime
@@ -39,18 +39,16 @@ class ConfigureAutonomy:
     """自動実行を許可する研究リポジトリ・Dockerイメージ・日次の時間予算を設定する。"""
 
     @inject
-    def __init__(self, store: IStateStore, files: IFileWriter):
+    def __init__(self, store: IStateStore, files: IFileWriter, sources: IExperimentSources):
         self.files = files
+        self.sources = sources
         self.store = store
 
     def execute(self, repository, project_id, image, daily_seconds, cpus=2, memory="2g"):
         store = self.store
         repository = Path(repository).resolve(strict=True)
         identifier(project_id, "project_id")
-        if (
-            Path(git(repository, "rev-parse", "--show-toplevel").decode().strip()).resolve()
-            != repository
-        ):
+        if self.sources.repository_root(repository) != repository:
             raise ResearchError("研究リポジトリのGitルートを指定してください")
         integer(daily_seconds, "daily_seconds", 10)
         integer(cpus, "cpus")
@@ -221,7 +219,9 @@ class ExecuteExperiment:
         settle: SettleReservation,
         collect: CollectExperiment,
         build_daily: BuildDaily,
+        sources: IExperimentSources,
     ):
+        self.sources = sources
         self.store = store
         self.coordinator = coordinator
         self.reserve = reserve
@@ -251,7 +251,7 @@ class ExecuteExperiment:
         # IDの形式はvalidateで検査済み。条件値にはプレースホルダーを残さない。
         for run in spec["runs"]:
             require_text(canonical(run["parameters"]), "run parameters")
-        verify_sources(spec)
+        self.sources.verify(spec)
         expected_output = (
             store.root
             / "results"

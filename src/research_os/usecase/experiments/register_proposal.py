@@ -9,17 +9,18 @@ from research_os.domain.models.experiment.proposal import ExperimentProposal
 from research_os.domain.models.experiment.spec import validate
 from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 from research_os.domain.models.validation import parse_json
-from research_os.infrastructures.git.experiment_sources import verify_sources
+from research_os.domain.services.experiment_sources import IExperimentSources
 
 
 class RegisterProposal:
     @inject
-    def __init__(self, uow: IUnitOfWorkFactory):
+    def __init__(self, uow: IUnitOfWorkFactory, sources: IExperimentSources):
+        self.sources = sources
         self.uow = uow
 
     def execute(self, path):
         spec = validate(parse_json(Path(path).read_bytes()))
-        checks = verify_sources(spec)
+        checks = self.sources.verify(spec)
         proposal = ExperimentProposal.from_spec(spec, now())
         with self.uow() as uow:
             registered = uow.proposals.find_by_key(*proposal.key)

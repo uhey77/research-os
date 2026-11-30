@@ -17,7 +17,10 @@ from research_os.domain.models.experiment.repository import (
 )
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
+from research_os.domain.services.experiment_sources import IExperimentSources, IExperimentWorkspace
 from research_os.domain.services.file_writer import IFileWriter
+from research_os.domain.services.nightly_branch import INightlyBranch
+from research_os.domain.services.task_repository import ITaskRepository
 from research_os.infrastructures.clock import CallableClock
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.daily.daily import BuildDaily
@@ -113,6 +116,10 @@ USECASES = [
     SaveNightlyReport,
 ]
 PORTS = [
+    IExperimentSources,
+    IExperimentWorkspace,
+    INightlyBranch,
+    ITaskRepository,
     IFileWriter,
     IClock,
     IUnitOfWorkFactory,

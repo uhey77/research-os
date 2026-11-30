@@ -17,6 +17,7 @@ from research_os.domain.models.task_refs import (
     validate_reference,
 )
 from research_os.domain.models.validation import identifier, parse_json
+from research_os.domain.services.task_repository import ITaskRepository
 from research_os.infrastructures.git.vcs import git
 
 
@@ -116,3 +117,8 @@ def build(config: BridgeConfig, project_id, task_id, job_id, not_before, deadlin
     }
     materialize(spec, config)
     return spec
+
+
+class GitTaskRepository(ITaskRepository):
+    def materialize(self, value, config):
+        return materialize(value, config)

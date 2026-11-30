@@ -6,7 +6,7 @@ from injector import inject
 
 from research_os.domain.models.delivery.repository import IDeliveryQueryService
 from research_os.domain.models.state_store import IStateStore
-from research_os.infrastructures.git import nightly_branch
+from research_os.domain.services.nightly_branch import INightlyBranch
 from research_os.usecase.daily.daily import DAILY_PROJECT
 from research_os.usecase.delivery.deliver_to_notion import DeliverToNotion
 from research_os.usecase.delivery.sync import immediate_config
@@ -21,7 +21,9 @@ class PublishDailyToNotion:
         report: ReportNightlyJob,
         deliver: DeliverToNotion,
         deliveries: IDeliveryQueryService,
+        branch: INightlyBranch,
     ):
+        self.branch = branch
         self.store = store
         self.report = report
         self.deliver = deliver
@@ -42,7 +44,7 @@ class PublishDailyToNotion:
             config["data_source_id"],
             config["research_page_id"],
             # 夜間Codexの実装レポートHTMLがあればDailyページに添付する。
-            attachment=nightly_branch.saved_report(job["result"].get("directory")),
+            attachment=self.branch.saved_report(job["result"].get("directory")),
         )
         if result["status"] != "SUCCEEDED":
             return None

@@ -7,11 +7,13 @@ from pathlib import Path
 from injector import inject
 
 from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.nightly_job.branch import NIGHTLY_HEAD, commit_message, report_path
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.nightly_job.spec import timestamp
 from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.validation import canonical, digest, parse_json
 from research_os.domain.services.file_writer import IFileWriter
+from research_os.domain.services.nightly_branch import INightlyBranch
 from research_os.infrastructures.codex.codex_process import (
     FINAL_SCHEMA,
     command,
@@ -24,17 +26,6 @@ from research_os.infrastructures.codex.codex_process import (
     stop_keep_awake,
 )
 from research_os.infrastructures.git import vcs
-from research_os.infrastructures.git.nightly_branch import (
-    NIGHTLY_HEAD,
-    commit_changes,
-    commit_message,
-    finish_branch,
-    git,
-    prepare_branch,
-    report_path,
-    save_review,
-    saved_report,
-)
 from research_os.usecase.daily.daily import BuildDaily
 from research_os.usecase.delivery.sync import SyncAfterImport
 from research_os.usecase.experiments.autonomy import ExecuteExperiment
@@ -195,7 +186,9 @@ class RunNightlyJob:
         heartbeat: HeartbeatNightlyJob,
         execute_experiment: ExecuteExperiment,
         files: IFileWriter,
+        branch: INightlyBranch,
     ):
+        self.branch = branch
         self.files = files
         self.store = store
         self.jobs = jobs
@@ -373,14 +366,14 @@ class RunNightlyJob:
             self.heartbeat.execute(job_id, token)
             if interrupted():
                 return advance_job(job_id, token, "CANCELLED", "起動前に取消または期限超過", result)
-            workspace, branch, before = prepare_branch(spec, directory)
+            workspace, branch, before = self.branch.prepare(spec, directory)
             result["branch"] = branch["branch"]
             self.files.write(directory / "output-schema.json", canonical(FINAL_SCHEMA).encode())
             stopped = codex_pass("", implementation_prompt(store, spec, branch), "")
             if stopped is not None:
                 return stopped
             outcome = classify(directory, result["exit_code"])
-            result["head_commit"] = git(workspace, "rev-parse", "HEAD").decode().strip()
+            result["head_commit"] = self.branch.head_commit(workspace)
             if outcome != "REPORT_PENDING":
                 return advance_job(
                     job_id,
@@ -402,7 +395,7 @@ class RunNightlyJob:
             completed = []
             if final["experiment_specs"] and run_experiments:
                 # 今夜の実装を実験で使えるよう、実験の前に夜間用ブランチへcommitする。
-                result["head_commit"] = commit_changes(
+                result["head_commit"] = self.branch.commit(
                     workspace, directory, before, commit_message(spec)
                 )
                 stage = "実験結果の記録"
@@ -435,9 +428,9 @@ class RunNightlyJob:
                     result["analysis_error"] = str(exc)[:1000]
             if interrupted():
                 return advance_job(job_id, token, "CANCELLED", "報告前に取消または期限超過", result)
-            save_review(workspace, directory, spec["code_commit"], before)
+            self.branch.save_review(workspace, directory, spec["code_commit"], before)
             review_saved = True
-            finish_branch(workspace, directory, spec, branch, before, stage)
+            self.branch.finish(workspace, directory, spec, branch, before, stage)
             finished = True
             self.files.write(directory / "review.json", canonical(result).encode())
             return advance_job(
@@ -472,7 +465,7 @@ class RunNightlyJob:
             # Cancellation and malformed events must leave partial code review evidence too.
             if workspace is not None and not review_saved:
                 try:
-                    save_review(workspace, directory, spec["code_commit"], before)
+                    self.branch.save_review(workspace, directory, spec["code_commit"], before)
                 except (OSError, ResearchError, subprocess.SubprocessError) as exc:
                     self.files.write(
                         directory / "review-error.txt",
@@ -484,7 +477,7 @@ class RunNightlyJob:
             # 途中で止まっても、変更を夜間用ブランチへ残して研究リポジトリを元のブランチへ戻す。
             if branch is not None and not finished:
                 try:
-                    finish_branch(workspace, directory, spec, branch, before, stage)
+                    self.branch.finish(workspace, directory, spec, branch, before, stage)
                 except (OSError, ResearchError, subprocess.SubprocessError) as exc:
                     self.files.write(
                         directory / "branch-error.txt",
@@ -510,7 +503,9 @@ class ReportNightlyJob:
         sync_after_import: SyncAfterImport,
         build_daily: BuildDaily,
         files: IFileWriter,
+        branch: INightlyBranch,
     ):
+        self.branch = branch
         self.files = files
         self.store = store
         self.jobs = jobs
@@ -543,7 +538,7 @@ class ReportNightlyJob:
             if len(records) != 1:
                 raise ResearchError("作成済みDailyを照合できません")
             saved["sync"] = self.sync_after_import.execute(
-                records[0], attachment=saved_report(job["result"].get("directory"))
+                records[0], attachment=self.branch.saved_report(job["result"].get("directory"))
             )
             return save_daily(job_id, job["status"], saved)
         result = job["result"]
