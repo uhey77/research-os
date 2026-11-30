@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from research_os.domain.models.kinds import RecordKind
+from research_os.domain.services.git_reader import IGitReader
 
 # 研究固有の定義がないproject（汎用JSONの取り込みのみ）でも、Dailyの壁打ちで読む資料。
 DEFAULT_DAILY_REFERENCES = (
@@ -17,11 +18,18 @@ DEFAULT_DAILY_REFERENCES = (
 
 
 @dataclass(frozen=True)
+class StudyPorts:
+    """研究固有の処理が使う外部接続。controllers が実装を詰めて渡す。"""
+
+    git: IGitReader
+
+
+@dataclass(frozen=True)
 class StudyCommand:
     name: str
     help: str
     add_arguments: Callable[[argparse.ArgumentParser], None]
-    run: Callable[[argparse.Namespace], Any]
+    run: Callable[[argparse.Namespace, StudyPorts], Any]
     # Trueのとき run は (spec, summary, blobs, snapshot) を返し、
     # 保存・登録直後の同期・終了コードの判定は import-results と同じ処理に任せる。
     imports_result: bool = False

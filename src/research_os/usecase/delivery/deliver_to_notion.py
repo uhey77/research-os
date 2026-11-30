@@ -9,7 +9,7 @@ from injector import inject
 
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.state_store import IStateStore
-from research_os.infrastructures.notion import notion_http
+from research_os.domain.services.notion import INotion
 from research_os.usecase.delivery.claim_delivery import ClaimDelivery
 from research_os.usecase.delivery.export_to_notion import ExportToNotion
 from research_os.usecase.delivery.finish_delivery import FinishDelivery
@@ -23,7 +23,9 @@ class DeliverToNotion:
         export: ExportToNotion,
         claim: ClaimDelivery,
         finish: FinishDelivery,
+        notion: INotion,
     ):
+        self.notion = notion
         self.store = store
         self.export = export
         self.claim = claim
@@ -37,8 +39,8 @@ class DeliverToNotion:
         exported = self.export.execute(project, experiment, destination, source, research_page)
         if exported["status"] == "SUCCEEDED":
             return {"status": "SUCCEEDED", "event_id": exported["event_id"]}
-        client = client or notion_http.client_for(store)
-        schema = client.call("GET", f"data_sources/{source}")["properties"]
+        client = client or self.notion.connect()
+        schema = self.notion.schema(client, source)
         event = self.claim.execute(destination, lease_seconds=1800, event_id=exported["event_id"])
         if event is None:
             return {"status": "BLOCKED", "event_id": exported["event_id"]}
@@ -52,37 +54,15 @@ class DeliverToNotion:
                 and r["spec"]["revision"] == event["revision"]
             )
             store.verify(record)
-            # 同じ実験のページは台帳の外部IDで特定する（Notion側に照合用の項目は持たない）。
-            page = None
-            if event["target_external_id"]:
-                page = client.call("GET", f"pages/{UUID(event['target_external_id'])}")
-                if str(UUID(page["parent"]["data_source_id"])) != source or page.get("in_trash"):
-                    raise ResearchError("Notionページの保存先または削除状態が一致しません")
-            props = notion_http.properties(
-                exported["request"]["pages"][0]["properties"], schema, initial=page is None
+            page_id = self.notion.save_page(
+                client,
+                source=source,
+                schema=schema,
+                exported_properties=exported["request"]["pages"][0]["properties"],
+                existing_page_id=event["target_external_id"],
+                record=record,
+                attachment=attachment,
             )
-            attached, note = notion_http.upload_attachment(client, attachment)
-            children = notion_http.report_blocks(record, attached or note)
-            if page is None:
-                page = client.call(
-                    "POST",
-                    "pages",
-                    {
-                        "parent": {"type": "data_source_id", "data_source_id": source},
-                        "properties": props,
-                        "children": [notion_http.DIVIDER],
-                    },
-                )
-            page_id = str(UUID(page["id"]))
-            # 自動レポート部分だけを最新版に置き換える。区切り線より下には触れない。
-            notion_http.replace_report(store, client, page_id, children)
-            client.call("PATCH", f"pages/{page_id}", {"properties": props})
-            saved = client.call("GET", f"pages/{page_id}")
-            if str(UUID(saved["parent"]["data_source_id"])) != source:
-                raise ResearchError("Notionの保存先が一致しません")
-            for name, wanted in props.items():
-                if notion_http.scalar(saved["properties"][name]) != notion_http.scalar(wanted):
-                    raise ResearchError("Notionの保存内容が一致しません: " + name)
             return self.finish.execute(
                 event["event_id"],
                 event["attempt_token"],

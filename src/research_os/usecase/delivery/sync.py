@@ -13,9 +13,9 @@ from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.validation import canonical
 from research_os.domain.services.file_writer import IFileWriter
+from research_os.domain.services.notion import INotion
 from research_os.domain.services.reports import supports_sync
-from research_os.infrastructures.notion import notion_http
-from research_os.infrastructures.slack.slack import webhook_secret_path
+from research_os.domain.services.slack_webhook import ISlackWebhook
 from research_os.usecase.delivery.deliver_to_notion import DeliverToNotion
 from research_os.usecase.delivery.enqueue_delivery import EnqueueDelivery
 from research_os.usecase.delivery.export_to_notion import ExportToNotion
@@ -138,8 +138,15 @@ class ConfigureImmediateSync:
 
     @inject
     def __init__(
-        self, store: IStateStore, bindings: IDestinationBindingQueryRepository, files: IFileWriter
+        self,
+        store: IStateStore,
+        bindings: IDestinationBindingQueryRepository,
+        files: IFileWriter,
+        notion: INotion,
+        webhook: ISlackWebhook,
     ):
+        self.notion = notion
+        self.webhook = webhook
         self.files = files
         self.store = store
         self.bindings = bindings
@@ -148,10 +155,10 @@ class ConfigureImmediateSync:
         store = self.store
         source = str(UUID(data_source_id))
         research = str(UUID(research_page_id))
-        client = notion_http.client_for(store)
+        client = self.notion.connect()
         client.call("GET", f"data_sources/{source}")
         client.call("GET", f"pages/{research}")
-        if not webhook_secret_path(store, slack_destination).exists():
+        if not self.webhook.configured(slack_destination):
             raise ResearchError("SlackのWebhookを先に設定してください")
         binding = self.bindings.find_config(notion_destination)
         expected = {"service": "notion", "data_source_id": source, "research_page_id": research}

@@ -23,11 +23,10 @@ from research_os.domain.models.validation import (
     parse_json,
     require_text,
 )
+from research_os.domain.services.container_runtime import IContainerRuntime
 from research_os.domain.services.experiment_sources import IExperimentSources
 from research_os.domain.services.file_writer import IFileWriter
 from research_os.domain.services.reports import render_report
-from research_os.infrastructures.docker import docker_runner
-from research_os.infrastructures.docker.docker_runner import DockerAdapter, image_id
 from research_os.usecase.daily.daily import BuildDaily
 from research_os.usecase.delivery.sync import SyncAfterImport
 from research_os.usecase.experiments.reserve_experiment_time import ReserveExperimentTime
@@ -39,7 +38,14 @@ class ConfigureAutonomy:
     """自動実行を許可する研究リポジトリ・Dockerイメージ・日次の時間予算を設定する。"""
 
     @inject
-    def __init__(self, store: IStateStore, files: IFileWriter, sources: IExperimentSources):
+    def __init__(
+        self,
+        store: IStateStore,
+        files: IFileWriter,
+        sources: IExperimentSources,
+        runtime: IContainerRuntime,
+    ):
+        self.runtime = runtime
         self.files = files
         self.sources = sources
         self.store = store
@@ -57,7 +63,7 @@ class ConfigureAutonomy:
         policy = {
             "repository": str(repository),
             "project_id": project_id,
-            "image": image_id(image),
+            "image": self.runtime.image_id(image),
             "daily_seconds": daily_seconds,
             "cpus": cpus,
             "memory": memory,
@@ -220,7 +226,9 @@ class ExecuteExperiment:
         collect: CollectExperiment,
         build_daily: BuildDaily,
         sources: IExperimentSources,
+        runtime: IContainerRuntime,
     ):
+        self.runtime = runtime
         self.sources = sources
         self.store = store
         self.coordinator = coordinator
@@ -277,7 +285,7 @@ class ExecuteExperiment:
             raise ResearchError("実験の上限時間が夜間ジョブの残り時間を超えます")
         if cancelled():
             raise ResearchError("実験の開始前に取消または期限超過")
-        adapter = DockerAdapter(policy, fingerprint, deadline)
+        adapter = self.runtime.adapter(policy, fingerprint, deadline)
         adapter.authorize(fingerprint, spec)
         self.reserve.execute(
             spec_hash=fingerprint, day=day, seconds=allowance, daily_seconds=policy["daily_seconds"]
@@ -323,7 +331,9 @@ class ReconcileExperiment:
         settle: SettleReservation,
         collect: CollectExperiment,
         files: IFileWriter,
+        runtime: IContainerRuntime,
     ):
+        self.runtime = runtime
         self.files = files
         self.store = store
         self.coordinator = coordinator
@@ -350,12 +360,12 @@ class ReconcileExperiment:
             name = parse_json(identity.read_bytes())["name"]
             if not re.fullmatch(r"research-os-[a-f0-9]{32}", name):
                 raise ResearchError("コンテナ識別子が不正です")
-            state = parse_json(docker_runner.docker("inspect", "--format", "{{json .State}}", name))
+            state = self.runtime.inspect(name)
             if state["Running"] or state["Status"] not in {"created", "exited", "dead"}:
                 raise ResearchError("まだ稼働中または状態不明です。再投入しません")
             if state["Status"] == "exited":
                 self.files.write(
-                    workspace / (run["key"] + ".log"), docker_runner.docker("logs", name).encode()
+                    workspace / (run["key"] + ".log"), self.runtime.logs(name).encode()
                 )
             states.append(state)
         completed = len(states) == len(spec["runs"]) and all(

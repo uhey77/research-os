@@ -14,6 +14,7 @@ import test_notion_export
 from ledgers import Outbox
 from research_os.controllers.cli import main
 from research_os.controllers.container import build_container
+from research_os.infrastructures.git.vcs import GitReader
 from research_os.infrastructures.notion.notion_http import (
     Client,
     NotionFailure,
@@ -166,7 +167,7 @@ class NotionHttpTests(unittest.TestCase):
         self.client.blocks[pid].append(note)
         page["properties"]["Title"] = {"title": [{"text": {"content": "本人のタイトル"}}]}
         page["properties"]["Explanation"] = {"select": {"name": "参考"}}
-        self.store.save_import(*load_dcld_unit_comparison(self.repo, revision=2))
+        self.store.save_import(*load_dcld_unit_comparison(self.repo, revision=2, git=GitReader()))
         self.assertEqual(self.send()["status"], "SUCCEEDED")
         self.assertEqual(len(self.client.pages), 1)
         self.assertEqual(self.client.blocks[pid][-1], note)
@@ -197,7 +198,7 @@ class NotionHttpTests(unittest.TestCase):
         pid = self.client.page["id"]
         note = self.note("レポートの間に書いたメモ")
         self.client.blocks[pid].insert(1, note)
-        self.store.save_import(*load_dcld_unit_comparison(self.repo, revision=2))
+        self.store.save_import(*load_dcld_unit_comparison(self.repo, revision=2, git=GitReader()))
         self.assertEqual(self.send()["status"], "UNKNOWN")
         self.assertIn(note, self.client.blocks[pid])
         self.assertFalse(any(method == "DELETE" for method, _, _ in self.client.writes))
@@ -217,7 +218,7 @@ class NotionHttpTests(unittest.TestCase):
         self.assertEqual(self.send()["status"], "SUCCEEDED")
         pid = self.client.page["id"]
         self.client.blocks[pid] = [b for b in self.client.blocks[pid] if b["type"] != "divider"]
-        self.store.save_import(*load_dcld_unit_comparison(self.repo, revision=2))
+        self.store.save_import(*load_dcld_unit_comparison(self.repo, revision=2, git=GitReader()))
         self.assertEqual(self.send()["status"], "UNKNOWN")
 
     def test_html_report_is_attached_first(self):

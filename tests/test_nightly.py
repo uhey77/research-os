@@ -226,7 +226,7 @@ class NightlyTests(unittest.TestCase):
         self.jobs.register(self.spec_file)
         self.assertEqual(self.jobs.cancel(self.spec["job_id"])["status"], "CANCELLED")
         with (
-            patch.object(codex_runner.subprocess, "Popen") as spawn,
+            patch.object(codex_process.subprocess, "Popen") as spawn,
             self.assertRaises(ResearchError),
         ):
             build_container(self.store).get(codex_runner.RunNightlyJob).execute(
@@ -541,7 +541,7 @@ class NightlyTests(unittest.TestCase):
 
     def test_keep_awake_is_released_after_job(self):
         awake = Mock()
-        with patch.object(codex_runner, "keep_awake", return_value=awake):
+        with patch.object(codex_process, "keep_awake", return_value=awake):
             result = self.run_job()
         self.assertEqual(result["status"], "REPORT_PENDING", result)
         awake.terminate.assert_called_once()

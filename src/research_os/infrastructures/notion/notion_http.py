@@ -14,6 +14,7 @@ from uuid import UUID
 
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.validation import canonical
+from research_os.domain.services.notion import INotion, INotionClient
 from research_os.domain.services.notion_report import notion_report_text
 from research_os.domain.services.reports import kind_for
 from research_os.infrastructures import net
@@ -29,7 +30,7 @@ class NotionFailure(ResearchError):
     pass
 
 
-class Client:
+class Client(INotionClient):
     def __init__(self, token):
         self.token = token
 
@@ -329,3 +330,48 @@ def upload_attachment(client, attachment):
             "実装レポートHTMLは添付できませんでした。Slackの朝の報告を参照してください。",
         )
     return html_block(upload_id, "実装レポート（HTML）：" + path.name), None
+
+
+class NotionPages(INotion):
+    def __init__(self, store):
+        self.store = store
+
+    def connect(self):
+        return client_for(self.store)
+
+    def schema(self, client, source):
+        return client.call("GET", f"data_sources/{source}")["properties"]
+
+    def save_page(
+        self, client, *, source, schema, exported_properties, existing_page_id, record, attachment
+    ):
+        # 同じ実験のページは台帳の外部IDで特定する（Notion側に照合用の項目は持たない）。
+        page = None
+        if existing_page_id:
+            page = client.call("GET", f"pages/{UUID(existing_page_id)}")
+            if str(UUID(page["parent"]["data_source_id"])) != source or page.get("in_trash"):
+                raise ResearchError("Notionページの保存先または削除状態が一致しません")
+        props = properties(exported_properties, schema, initial=page is None)
+        attached, note = upload_attachment(client, attachment)
+        children = report_blocks(record, attached or note)
+        if page is None:
+            page = client.call(
+                "POST",
+                "pages",
+                {
+                    "parent": {"type": "data_source_id", "data_source_id": source},
+                    "properties": props,
+                    "children": [DIVIDER],
+                },
+            )
+        page_id = str(UUID(page["id"]))
+        # 自動レポート部分だけを最新版に置き換える。区切り線より下には触れない。
+        replace_report(self.store, client, page_id, children)
+        client.call("PATCH", f"pages/{page_id}", {"properties": props})
+        saved = client.call("GET", f"pages/{page_id}")
+        if str(UUID(saved["parent"]["data_source_id"])) != source:
+            raise ResearchError("Notionの保存先が一致しません")
+        for name, wanted in props.items():
+            if scalar(saved["properties"][name]) != scalar(wanted):
+                raise ResearchError("Notionの保存内容が一致しません: " + name)
+        return page_id

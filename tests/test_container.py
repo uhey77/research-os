@@ -18,10 +18,15 @@ from research_os.domain.models.experiment.repository import (
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 from research_os.domain.services.bridge_journal import IBridgeJournal
+from research_os.domain.services.codex_process import ICodexProcess
+from research_os.domain.services.container_runtime import IContainerRuntime
 from research_os.domain.services.experiment_sources import IExperimentSources, IExperimentWorkspace
 from research_os.domain.services.file_writer import IFileWriter
+from research_os.domain.services.git_reader import IGitReader
 from research_os.domain.services.intake_api import IIntakeApi
 from research_os.domain.services.nightly_branch import INightlyBranch
+from research_os.domain.services.notion import INotion
+from research_os.domain.services.slack_webhook import ISlackWebhook
 from research_os.domain.services.task_repository import ITaskRepository
 from research_os.infrastructures.clock import CallableClock
 from research_os.infrastructures.sqlite.store import Store
@@ -122,6 +127,11 @@ USECASES = [
 ]
 PORTS = [
     IBridgeJournal,
+    ICodexProcess,
+    IContainerRuntime,
+    IGitReader,
+    INotion,
+    ISlackWebhook,
     IIntakeApi,
     IExperimentSources,
     IExperimentWorkspace,

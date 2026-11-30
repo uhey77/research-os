@@ -9,7 +9,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from research_os.domain.models.errors import ResearchError
-from research_os.domain.models.validation import canonical
+from research_os.domain.models.validation import canonical, parse_json
+from research_os.domain.services.container_runtime import IContainerRuntime
 from research_os.infrastructures.files import atomic_write
 
 
@@ -156,3 +157,18 @@ class DockerAdapter:
         docker(*args)
         docker("start", name)
         return Container(name, workspace / (run["key"] + ".log"))
+
+
+class DockerRuntime(IContainerRuntime):
+    # テストが docker_runner.docker・image_id を差し替えるため、モジュールの関数を呼ぶ
+    def image_id(self, image):
+        return image_id(image)
+
+    def adapter(self, policy, fingerprint, deadline):
+        return DockerAdapter(policy, fingerprint, deadline)
+
+    def inspect(self, name):
+        return parse_json(docker("inspect", "--format", "{{json .State}}", name))
+
+    def logs(self, name):
+        return docker("logs", name)

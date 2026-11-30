@@ -61,7 +61,7 @@ Workerのテストはリポジトリ直下の `.venv` のPythonを使うため�
 | `infrastructures/` | SQLite（DBファイル単位のバックアップ・復元を含む）・Cloudflare・Codex・Docker・Git・Slack・Notion・launchd・設定ファイルの実装 |
 | `research/<研究>/` | 研究固有の処理（下記） |
 
-依存してよい向きは controllers → usecase・infrastructures → research → domain です。ユースケースは、domain に定義したインターフェース（`IUnitOfWorkFactory`・`IClock`・読み取り用リポジトリなど）をコンストラクタで受け取ります。インターフェースに実装を結び付けるのは `controllers/container.py`（Injector）だけです。usecase と infrastructures は互いに import しません。[import-linter](https://import-linter.readthedocs.io/)（`uv run lint-imports`）が `pyproject.toml` の `[tool.importlinter]` に従って検査します。リファクタの途中のため、usecase がインフラを直接使う既知の違反は `ignore_imports` に載せてあり、新しい違反だけを落とします。違反を解消したら一覧から消してください（消し忘れると `lint-imports` が失敗します）。import はすべて `research_os.` から始まる絶対参照で、ファイルの先頭に書きます（ruff の `TID252`・`PLC0415` で検査）。テストが差し替える関数は `from パッケージ import モジュール` で取り込み、`モジュール.関数()` と呼びます。関数の中でクラスを定義しません（テストの偽物もモジュールの先頭に置き、必要な値はコンストラクタで受け取る）。`# noqa`・`# type: ignore` で検査を外すのは、外す理由をコメントに書ける1〜2か所に限ります。
+依存してよい向きは controllers → usecase・infrastructures → domain・research です（domain と research は互いに参照してよい）。ユースケースは、domain に定義したインターフェース（`IUnitOfWorkFactory`・`IClock`・読み取り用リポジトリなど）をコンストラクタで受け取ります。インターフェースに実装を結び付けるのは `controllers/container.py`（Injector）だけです。usecase と infrastructures は互いに import しません。[import-linter](https://import-linter.readthedocs.io/)（`uv run lint-imports`）が `pyproject.toml` の `[tool.importlinter]` に従って検査します。リファクタの途中のため、usecase がインフラを直接使う既知の違反（残りは `slack_daily.py` だけ）は `ignore_imports` に載せてあり、新しい違反だけを落とします。違反を解消したら一覧から消してください（消し忘れると `lint-imports` が失敗します）。import はすべて `research_os.` から始まる絶対参照で、ファイルの先頭に書きます（ruff の `TID252`・`PLC0415` で検査）。テストが差し替える関数は `from パッケージ import モジュール` で取り込み、`モジュール.関数()` と呼びます。関数の中でクラスを定義しません（テストの偽物もモジュールの先頭に置き、必要な値はコンストラクタで受け取る）。`# noqa`・`# type: ignore` で検査を外すのは、外す理由をコメントに書ける1〜2か所に限ります。
 
 ## 研究固有の処理を追加するとき
 
@@ -74,7 +74,7 @@ project IDはCloudflareの受付API（`ALLOWED_PROJECTS`）・Macの接続設定
 
 - `project_id`・`title`：CLIの `researchctl study <project_id> ...` とヘルプに使います。
 - `kinds`：`summary.kind` の値と記録種別（`domain/models/kinds.py` の `RecordKind` の派生）の対応。レポート本文・研究の現在地・Notion項目・同期対象かどうかを定義します。project ID・記録種別の重複は読み込み時に拒否します。
-- `commands`：`research.base.StudyCommand` の並び。`researchctl study <project_id> <コマンド>` で呼び出します。`imports_result=True` の場合、保存・登録直後の同期・終了コードは `import-results` と同じ処理を使います。
+- `commands`：`research.base.StudyCommand` の並び。`researchctl study <project_id> <コマンド>` で呼び出します。`run(args, ports)` の `ports`（`research.base.StudyPorts`）から Git の読み出しなどの外部接続を使い、infrastructures は直接 import しません。`imports_result=True` の場合、保存・登録直後の同期・終了コードは `import-results` と同じ処理を使います。
 - `daily_references`：Slack Dailyの壁打ちでCodexに最初に示す、研究リポジトリ内の資料（相対パス・glob）。省略時は `AGENTS.md`・`README.md`・`research/tasks/` です。
 
 研究の進め方・レポートの流儀など、研究固有の指示は研究リポジトリの `AGENTS.md` に置きます。夜間のCodexはそれに従います。

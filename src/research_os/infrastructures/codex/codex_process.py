@@ -11,6 +11,7 @@ from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.nightly_job.spec import remaining_timeout
 from research_os.domain.models.settings import CodexSettings
 from research_os.domain.models.validation import parse_json
+from research_os.domain.services.codex_process import ICodexProcess
 from research_os.infrastructures.git import vcs
 
 MAX_LOG_BYTES = 32 * 1024 * 1024
@@ -182,3 +183,40 @@ def stop_keep_awake(awake):
         awake.wait(timeout=3)
     except subprocess.TimeoutExpired:
         awake.kill()
+
+
+class CodexProcess(ICodexProcess):
+    def settings(self, value):
+        return model_settings(value)
+
+    def final_schema(self):
+        return FINAL_SCHEMA
+
+    def preflight(self, executable, directory, deadline):
+        preflight(executable, directory, deadline)
+
+    def start(self, executable, workspace, directory, model, *, final, stdin, stdout, stderr):
+        return subprocess.Popen(
+            command(executable, workspace, directory, model, final=final),
+            env=vcs.environment(),
+            cwd=workspace,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            start_new_session=True,
+        )
+
+    def stop(self, process):
+        stop_group(process)
+
+    def log_limit_exceeded(self, logs):
+        return log_limit_exceeded(logs)
+
+    def keep_awake(self):
+        return keep_awake()
+
+    def stop_keep_awake(self, awake):
+        stop_keep_awake(awake)
+
+    def read_final(self, path):
+        return read_final(path)

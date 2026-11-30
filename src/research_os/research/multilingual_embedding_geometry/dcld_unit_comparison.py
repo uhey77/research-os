@@ -9,7 +9,7 @@ from pathlib import Path
 
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.validation import canonical, digest, parse_json
-from research_os.infrastructures.git.vcs import git
+from research_os.domain.services.git_reader import IGitReader
 from research_os.research.multilingual_embedding_geometry.report import KIND
 
 ASSETS = "experiments/logbook/assets/2026-09-20_dcld-unit-external-validation"
@@ -60,7 +60,7 @@ def csv_rows(data):
     return rows
 
 
-def load_dcld_unit_comparison(repository, revision=1):
+def load_dcld_unit_comparison(repository, revision=1, *, git: IGitReader):
     require(type(revision) is int and revision > 0, "revisionは正の整数にしてください")
     root = Path(repository).expanduser().resolve(strict=True)
     blobs = {}
@@ -116,9 +116,8 @@ def load_dcld_unit_comparison(repository, revision=1):
         matched_at = "current-file"
         if digest(data) != expected:
             # This commit was identified during read-only discovery of this specific experiment.
-            data = git(
+            data = git.show(
                 root,
-                "show",
                 f"156c0b4:{relative}",
                 timeout=15,
                 error=f"実験時のコードを復元できません: {relative}",

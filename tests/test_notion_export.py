@@ -9,6 +9,7 @@ from ledgers import Outbox
 from research_os.controllers.cli import main
 from research_os.controllers.container import build_container
 from research_os.domain.models.errors import ResearchError
+from research_os.infrastructures.git.vcs import GitReader
 from research_os.research.multilingual_embedding_geometry.dcld_unit_comparison import (
     load_dcld_unit_comparison,
 )
@@ -22,7 +23,9 @@ class NotionExportTests(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         self.store = fixture.store
         self.repo = fixture.repo
-        self.record, _ = self.store.save_import(*load_dcld_unit_comparison(fixture.repo))
+        self.record, _ = self.store.save_import(
+            *load_dcld_unit_comparison(fixture.repo, git=GitReader())
+        )
         self.source_id = "11111111-2222-4333-8444-555555555555"
         self.research_id = "66666666-2222-4333-8444-555555555555"
 

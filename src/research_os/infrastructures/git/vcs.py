@@ -4,6 +4,7 @@ import os
 import subprocess
 
 from research_os.domain.models.errors import ResearchError
+from research_os.domain.services.git_reader import IGitReader
 
 
 def environment():
@@ -83,3 +84,8 @@ def user_git(repository, *args, env=None, data=None, timeout=60, error="GitÊìç‰Ω
     if result.returncode:
         raise ResearchError(error)
     return result.stdout.decode().strip()
+
+
+class GitReader(IGitReader):
+    def show(self, repository, object_name, *, timeout, error):
+        return git(repository, "show", object_name, timeout=timeout, error=error)

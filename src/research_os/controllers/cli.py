@@ -18,6 +18,7 @@ from research_os.domain.models.delivery.repository import IDeliveryQueryService
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.experiment.repository import IProposalQueryRepository
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
+from research_os.domain.services.git_reader import IGitReader
 from research_os.domain.services.reports import render_context
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.files import atomic_write
@@ -28,6 +29,7 @@ from research_os.infrastructures.slack import slack_api
 from research_os.infrastructures.slack.slack import configure
 from research_os.infrastructures.sqlite.backup import create_backup, restore_backup
 from research_os.infrastructures.sqlite.store import Store
+from research_os.research.base import StudyPorts
 from research_os.usecase.daily import slack_daily
 from research_os.usecase.daily.daily import BuildDaily
 from research_os.usecase.delivery.enqueue_delivery import EnqueueDelivery
@@ -160,12 +162,18 @@ def _add_studies(commands):
             if command.imports_result:
                 action.set_defaults(
                     handler=lambda store, args, run=command.run: _imported(
-                        store, *store.save_import(*run(args))
+                        store, *store.save_import(*run(args, _study_ports(store)))
                     ),
                     exit_code=_import_exit_code,
                 )
             else:
-                action.set_defaults(handler=lambda store, args, run=command.run: run(args))
+                action.set_defaults(
+                    handler=lambda store, args, run=command.run: run(args, _study_ports(store))
+                )
+
+
+def _study_ports(store):
+    return StudyPorts(git=_use(store, IGitReader))
 
 
 def _imported(store, record, created):

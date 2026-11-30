@@ -8,6 +8,7 @@ import urllib.request
 
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.validation import canonical
+from research_os.domain.services.slack_webhook import ISlackWebhook
 from research_os.infrastructures import net
 from research_os.infrastructures.config import credentials
 from research_os.infrastructures.files import atomic_write
@@ -93,3 +94,28 @@ def message(event):
         f"Event: {event['event_id']}"
     )
     return {"text": text, "mrkdwn": False, "unfurl_links": False, "unfurl_media": False}
+
+
+class SlackWebhook(ISlackWebhook):
+    def __init__(self, store):
+        self.store = store
+
+    def read_url(self, destination):
+        return credentials.read_secret(
+            webhook_secret_path(self.store, destination),
+            label="Webhookファイル",
+            missing="Webhook未設定です。slack configureを実行してください",
+        )
+
+    def configured(self, destination):
+        return webhook_secret_path(self.store, destination).exists()
+
+    def validate(self, url, team_id):
+        validate_webhook(url, team_id)
+
+    def message(self, event):
+        return message(event)
+
+    def post(self, url, body):
+        # テストが slack.post を差し替えるため、モジュールの関数を呼ぶ
+        return post(url, body)

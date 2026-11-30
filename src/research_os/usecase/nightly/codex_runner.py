@@ -12,20 +12,9 @@ from research_os.domain.models.nightly_job.repository import INightlyJobQueryRep
 from research_os.domain.models.nightly_job.spec import timestamp
 from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.validation import canonical, digest, parse_json
+from research_os.domain.services.codex_process import ICodexProcess
 from research_os.domain.services.file_writer import IFileWriter
 from research_os.domain.services.nightly_branch import INightlyBranch
-from research_os.infrastructures.codex.codex_process import (
-    FINAL_SCHEMA,
-    command,
-    keep_awake,
-    log_limit_exceeded,
-    model_settings,
-    preflight,
-    read_final,
-    stop_group,
-    stop_keep_awake,
-)
-from research_os.infrastructures.git import vcs
 from research_os.usecase.daily.daily import BuildDaily
 from research_os.usecase.delivery.sync import SyncAfterImport
 from research_os.usecase.experiments.autonomy import ExecuteExperiment
@@ -187,7 +176,9 @@ class RunNightlyJob:
         execute_experiment: ExecuteExperiment,
         files: IFileWriter,
         branch: INightlyBranch,
+        codex: ICodexProcess,
     ):
+        self.codex = codex
         self.branch = branch
         self.files = files
         self.store = store
@@ -216,7 +207,7 @@ class RunNightlyJob:
         def advance_job(job_id, token, status, detail, result=None):
             return self.advance.execute(job_id, token, status, detail, result).to_dict()
 
-        model = model_settings(model)
+        model = self.codex.settings(model)
         if not subscription_only_confirmed:
             raise ResearchError(
                 "追加クレジット・自動購入が無効なアカウントか確認して --subscription-only-confirmed を指定してください"
@@ -271,14 +262,15 @@ class RunNightlyJob:
                 logs[0].open("wb") as stdout,
                 logs[1].open("wb") as stderr,
             ):
-                process = subprocess.Popen(
-                    command(executable, workspace, directory, model, final=f"{prefix}final.json"),
-                    env=vcs.environment(),
-                    cwd=workspace,
+                process = self.codex.start(
+                    executable,
+                    workspace,
+                    directory,
+                    model,
+                    final=f"{prefix}final.json",
                     stdin=stdin,
                     stdout=stdout,
                     stderr=stderr,
-                    start_new_session=True,
                 )
                 spawned = True
                 result[f"{prefix}pid"] = process.pid
@@ -286,27 +278,27 @@ class RunNightlyJob:
                 next_heartbeat = 0
                 while process.poll() is None:
                     if interrupted():
-                        stop_group(process)
+                        self.codex.stop(process)
                         result[f"{prefix}exit_code"] = process.returncode
                         return advance_job(
                             job_id, token, "CANCELLED", "取消または夜間期限により停止", result
                         )
-                    if log_limit_exceeded(logs):
-                        stop_group(process)
+                    if self.codex.log_limit_exceeded(logs):
+                        self.codex.stop(process)
                         result[f"{prefix}exit_code"] = process.returncode
                         return advance_job(job_id, token, "HELD", "ログ容量上限により停止", result)
                     if time.monotonic() >= next_heartbeat:
                         self.heartbeat.execute(job_id, token)
                         next_heartbeat = time.monotonic() + 10
                     time.sleep(0.1)
-                stop_group(process)
+                self.codex.stop(process)
                 result[f"{prefix}exit_code"] = process.returncode
                 process = None
             if interrupted():
                 return advance_job(
                     job_id, token, "CANCELLED", "Codex終了時に取消または期限超過", result
                 )
-            if log_limit_exceeded(logs):
+            if self.codex.log_limit_exceeded(logs):
                 return advance_job(job_id, token, "HELD", "ログ容量上限超過", result)
             return None
 
@@ -360,15 +352,17 @@ class RunNightlyJob:
             return None
 
         try:
-            awake = keep_awake()
+            awake = self.codex.keep_awake()
             self.files.write(directory / "job.json", canonical(spec).encode())
-            preflight(executable, directory, timestamp(spec["deadline"]))
+            self.codex.preflight(executable, directory, timestamp(spec["deadline"]))
             self.heartbeat.execute(job_id, token)
             if interrupted():
                 return advance_job(job_id, token, "CANCELLED", "起動前に取消または期限超過", result)
             workspace, branch, before = self.branch.prepare(spec, directory)
             result["branch"] = branch["branch"]
-            self.files.write(directory / "output-schema.json", canonical(FINAL_SCHEMA).encode())
+            self.files.write(
+                directory / "output-schema.json", canonical(self.codex.final_schema()).encode()
+            )
             stopped = codex_pass("", implementation_prompt(store, spec, branch), "")
             if stopped is not None:
                 return stopped
@@ -382,7 +376,7 @@ class RunNightlyJob:
                     "Codex失敗または利用枠・認証の確認が必要。自動再試行なし",
                     result,
                 )
-            final = read_final(directory / "final.json")
+            final = self.codex.read_final(directory / "final.json")
             result["brief"] = {
                 key: final[key] for key in ("findings", "next_actions", "limitations")
             }
@@ -418,7 +412,7 @@ class RunNightlyJob:
                         "REPORT_PENDING"
                     ):
                         raise ResearchError("Codexが失敗しました")
-                    writeup = read_final(directory / "writeup-final.json")
+                    writeup = self.codex.read_final(directory / "writeup-final.json")
                     result["analysis"] = {
                         key: writeup[key] for key in ("findings", "next_actions", "limitations")
                     }
@@ -443,7 +437,7 @@ class RunNightlyJob:
         except BaseException as exc:
             if process is not None:
                 try:
-                    stop_group(process)
+                    self.codex.stop(process)
                 except OSError, subprocess.SubprocessError:
                     pass
             current = load_job(job_id)
@@ -487,7 +481,7 @@ class RunNightlyJob:
                         ).encode(),
                     )
             if awake is not None:
-                stop_keep_awake(awake)
+                self.codex.stop_keep_awake(awake)
 
 
 class ReportNightlyJob:

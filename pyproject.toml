@@ -46,28 +46,18 @@ type = "layers"
 layers = [
     "research_os.controllers",
     "research_os.usecase | research_os.infrastructures",
-    "research_os.research",
-    "research_os.domain",
+    # research（研究固有の記録種別・取り込み）はドメインの一部として扱い、互いに参照してよい。
+    "research_os.domain : research_os.research",
 ]
-# リファクタ段階1の時点で残っている違反。段階2・3で減らし、最後に空にする。
+# 残っている違反。段階4で空にする。
 # 解消した違反が残っていると lint-imports が失敗するので、直したら消す。
 ignore_imports = [
-    # domain・research・usecase から infrastructures などへの依存。段階3の Port 化で減らす
-    "research_os.domain.services.reports -> research_os.research",
-    "research_os.research.multilingual_embedding_geometry.dcld_unit_comparison -> research_os.infrastructures.git.vcs",
+    # slack_daily.py の分割（段階4）で解消する
     "research_os.usecase.daily.slack_daily -> research_os.infrastructures.codex.codex_process",
     "research_os.usecase.daily.slack_daily -> research_os.infrastructures.git.nightly_branch",
     "research_os.usecase.daily.slack_daily -> research_os.infrastructures.git.research_repo",
     "research_os.usecase.daily.slack_daily -> research_os.infrastructures.git.vcs",
     "research_os.usecase.daily.slack_daily -> research_os.infrastructures.slack.slack_api",
-    "research_os.usecase.delivery.sync -> research_os.infrastructures.notion.notion_http",
-    "research_os.usecase.delivery.sync -> research_os.infrastructures.slack.slack",
-    "research_os.usecase.delivery.deliver_to_notion -> research_os.infrastructures.notion.notion_http",
-    "research_os.usecase.delivery.send_to_slack -> research_os.infrastructures.config.credentials",
-    "research_os.usecase.delivery.send_to_slack -> research_os.infrastructures.slack.slack",
-    "research_os.usecase.experiments.autonomy -> research_os.infrastructures.docker.docker_runner",
-    "research_os.usecase.nightly.codex_runner -> research_os.infrastructures.codex.codex_process",
-    "research_os.usecase.nightly.codex_runner -> research_os.infrastructures.git.vcs",
 ]
 
 [dependency-groups]

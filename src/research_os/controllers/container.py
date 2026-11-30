@@ -16,19 +16,29 @@ from research_os.domain.models.nightly_job.repository import INightlyJobQueryRep
 from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 from research_os.domain.services.bridge_journal import IBridgeJournal
+from research_os.domain.services.codex_process import ICodexProcess
+from research_os.domain.services.container_runtime import IContainerRuntime
 from research_os.domain.services.experiment_sources import IExperimentSources, IExperimentWorkspace
 from research_os.domain.services.file_writer import IFileWriter
+from research_os.domain.services.git_reader import IGitReader
 from research_os.domain.services.intake_api import IIntakeApi
 from research_os.domain.services.nightly_branch import INightlyBranch
+from research_os.domain.services.notion import INotion
+from research_os.domain.services.slack_webhook import ISlackWebhook
 from research_os.domain.services.task_repository import ITaskRepository
 from research_os.infrastructures.clock import SystemClock
 from research_os.infrastructures.cloudflare.bridge_journal import Journal
 from research_os.infrastructures.cloudflare.cloudflare_client import CloudflareIntakeApi
+from research_os.infrastructures.codex.codex_process import CodexProcess
+from research_os.infrastructures.docker.docker_runner import DockerRuntime
 from research_os.infrastructures.files import AtomicFileWriter
 from research_os.infrastructures.git.experiment_sources import GitExperimentSources
 from research_os.infrastructures.git.experiment_workspace import GitExperimentWorkspace
 from research_os.infrastructures.git.nightly_branch import GitNightlyBranch
 from research_os.infrastructures.git.task_repository import GitTaskRepository
+from research_os.infrastructures.git.vcs import GitReader
+from research_os.infrastructures.notion.notion_http import NotionPages
+from research_os.infrastructures.slack.slack import SlackWebhook
 from research_os.infrastructures.sqlite.delivery_repository import (
     SqliteDeliveryQueryService,
     SqliteDestinationBindingQueryRepository,
@@ -63,6 +73,11 @@ class StateModule(Module):
         binder.bind(INightlyBranch, to=GitNightlyBranch())
         binder.bind(ITaskRepository, to=GitTaskRepository())
         binder.bind(IIntakeApi, to=CloudflareIntakeApi())
+        binder.bind(INotion, to=NotionPages(self.store))
+        binder.bind(IContainerRuntime, to=DockerRuntime())
+        binder.bind(ICodexProcess, to=CodexProcess())
+        binder.bind(IGitReader, to=GitReader())
+        binder.bind(ISlackWebhook, to=SlackWebhook(self.store))
         # 作るときに台帳ファイルの権限を直すので、使うときに初めて作る
         binder.bind(IBridgeJournal, to=CallableProvider(lambda: Journal(self.store)))
         binder.bind(IUnitOfWorkFactory, to=SqliteUnitOfWorkFactory(self.store))

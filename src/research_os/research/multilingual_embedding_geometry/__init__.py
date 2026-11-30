@@ -28,13 +28,15 @@ STUDY = Study(
             "discover",
             "研究コードを実行せず、実験メモとmanifestに記録された結果を探す",
             _repository,
-            lambda args: discover(args.repository),
+            lambda args, ports: discover(args.repository),
         ),
         StudyCommand(
             "import-dcld-unit-comparison",
             "2026-09-20の保存済みDCLD尺度比較4条件を取り込む",
             _import_arguments,
-            lambda args: load_dcld_unit_comparison(args.repository, args.revision),
+            lambda args, ports: load_dcld_unit_comparison(
+                args.repository, args.revision, git=ports.git
+            ),
             imports_result=True,
         ),
     ),
