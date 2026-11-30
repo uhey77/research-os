@@ -52,7 +52,8 @@ layers = [
 # リファクタ段階1の時点で残っている違反。段階2・3で減らし、最後に空にする。
 # 解消した違反が残っていると lint-imports が失敗するので、直したら消す。
 ignore_imports = [
-    # 実験・日次がまだ関数のため、sync.after_import が組み立ての場所から取り出している。両方をクラスにしたら消す
+    # 日次（daily.build）がまだ関数のため、一時的に組み立ての場所から取り出している。日次をクラスにしたら消す
+    "research_os.usecase.daily.daily -> research_os.controllers.container",
     "research_os.usecase.delivery.sync -> research_os.controllers.container",
     # domain・research・usecase から infrastructures などへの依存。段階3の Port 化で減らす
     "research_os.domain.services.reports -> research_os.research",
@@ -81,15 +82,9 @@ ignore_imports = [
     "research_os.usecase.experiments.autonomy -> research_os.infrastructures.files",
     "research_os.usecase.experiments.autonomy -> research_os.infrastructures.git.experiment_sources",
     "research_os.usecase.experiments.check_proposal -> research_os.infrastructures.git.experiment_sources",
-    "research_os.usecase.experiments.proposals -> research_os.infrastructures.sqlite.experiment_repository",
-    "research_os.usecase.experiments.proposals -> research_os.infrastructures.sqlite.unit_of_work",
     "research_os.usecase.experiments.register_proposal -> research_os.infrastructures.git.experiment_sources",
-    "research_os.usecase.experiments.reservations -> research_os.infrastructures.sqlite.experiment_repository",
-    "research_os.usecase.experiments.reservations -> research_os.infrastructures.sqlite.unit_of_work",
     "research_os.usecase.experiments.runner -> research_os.infrastructures.files",
     "research_os.usecase.experiments.runner -> research_os.infrastructures.git.experiment_sources",
-    "research_os.usecase.experiments.runner -> research_os.infrastructures.sqlite.experiment_repository",
-    "research_os.usecase.experiments.runner -> research_os.infrastructures.sqlite.unit_of_work",
     "research_os.usecase.nightly.cloud_bridge -> research_os.infrastructures.cloudflare.bridge_journal",
     "research_os.usecase.nightly.cloud_bridge -> research_os.infrastructures.cloudflare.cloudflare_client",
     "research_os.usecase.nightly.cloud_bridge -> research_os.infrastructures.config.settings",

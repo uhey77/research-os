@@ -6,11 +6,12 @@ import os
 import subprocess
 from pathlib import Path
 
+from research_os.controllers.container import build_container
 from research_os.domain.models.validation import canonical, digest
 from research_os.infrastructures.docker.docker_runner import docker
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.sqlite.store import Store
-from research_os.usecase.experiments.autonomy import configure, execute
+from research_os.usecase.experiments.autonomy import ConfigureAutonomy, ExecuteExperiment
 
 PROGRAM = """import json, os, socket
 from pathlib import Path
@@ -83,7 +84,10 @@ def main():
         ).encode(),
     )
     image = json.loads(docker("image", "inspect", "python:3.13-slim"))[0]["Id"]
-    configure(store, repo, "research-os-selftest", image, 180, cpus=1, memory="512m")
+    container = build_container(store)
+    container.get(ConfigureAutonomy).execute(
+        repo, "research-os-selftest", image, 180, cpus=1, memory="512m"
+    )
     spec = {
         "schema_version": 2,
         "project_id": "research-os-selftest",
@@ -120,7 +124,7 @@ def main():
     spec_path = root / "spec.json"
     atomic_write(spec_path, canonical(spec).encode())
     os.environ["HARNESS_SECRET_SENTINEL"] = "synthetic-not-a-secret"
-    result = execute(store, spec_path)
+    result = container.get(ExecuteExperiment).execute(spec_path)
     if result["status"] != "COMPLETED":
         raise RuntimeError("Synthetic run did not complete; inspect isolated state")
     atomic_write(receipt, canonical(result).encode())

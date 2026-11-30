@@ -39,7 +39,13 @@ from research_os.usecase.delivery.sync import (
     PrepareSync,
     SyncAfterImport,
 )
-from research_os.usecase.experiments import autonomy
+from research_os.usecase.experiments.autonomy import (
+    AutonomyStatus,
+    CollectExperiment,
+    ConfigureAutonomy,
+    ExecuteExperiment,
+    ReconcileExperiment,
+)
 from research_os.usecase.experiments.check_proposal import CheckProposal
 from research_os.usecase.experiments.register_proposal import RegisterProposal
 from research_os.usecase.nightly import (
@@ -432,8 +438,7 @@ def _add_execution(commands):
     auto_setup.add_argument("--cpus", type=int, default=2)
     auto_setup.add_argument("--memory", default="2g")
     auto_setup.set_defaults(
-        handler=lambda store, args: autonomy.configure(
-            store,
+        handler=lambda store, args: _use(store, ConfigureAutonomy).execute(
             args.repository,
             args.project_id,
             args.image,
@@ -443,23 +448,27 @@ def _add_execution(commands):
         )
     )
     auto_actions.add_parser("status").set_defaults(
-        handler=lambda store, args: autonomy.status(store)
+        handler=lambda store, args: _use(store, AutonomyStatus).execute()
     )
     auto_actions.add_parser(
         "disable", help="今後の自動実験起動を無効化（実行中は別途停止）"
     ).set_defaults(handler=lambda store, args: _disable(store, "autonomy.json"))
     auto_run = auto_actions.add_parser("run", help="固定仕様を実行して結果を自動収集・同期")
     auto_run.add_argument("spec_file", type=Path)
-    auto_run.set_defaults(handler=lambda store, args: autonomy.execute(store, args.spec_file))
+    auto_run.set_defaults(
+        handler=lambda store, args: _use(store, ExecuteExperiment).execute(args.spec_file)
+    )
     auto_collect = auto_actions.add_parser("collect", help="正常終了した実験の収集・同期を再開")
     auto_collect.add_argument("attempt_id")
-    auto_collect.set_defaults(handler=lambda store, args: autonomy.collect(store, args.attempt_id))
+    auto_collect.set_defaults(
+        handler=lambda store, args: _use(store, CollectExperiment).execute(args.attempt_id)
+    )
     auto_reconcile = auto_actions.add_parser(
         "reconcile", help="UNKNOWNのコンテナ停止状態を照合（再実行なし）"
     )
     auto_reconcile.add_argument("attempt_id")
     auto_reconcile.set_defaults(
-        handler=lambda store, args: autonomy.reconcile(store, args.attempt_id)
+        handler=lambda store, args: _use(store, ReconcileExperiment).execute(args.attempt_id)
     )
 
     daily_parser = commands.add_parser("daily", help="Dailyを保存・任意でNotionとSlackへ同期")

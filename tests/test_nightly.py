@@ -29,6 +29,7 @@ from research_os.infrastructures.notion.notion_http import report_blocks, shape
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.delivery.export_to_notion import ExportToNotion
 from research_os.usecase.delivery.sync import SyncAfterImport
+from research_os.usecase.experiments.autonomy import ExecuteExperiment
 from research_os.usecase.experiments.runner import Coordinator
 from research_os.usecase.nightly import codex_runner
 from research_os.usecase.nightly.nightly_jobs import NightlyJobs
@@ -441,14 +442,14 @@ class NightlyTests(unittest.TestCase):
         self.assertEqual(len(self.store.records()), 1)
 
     def test_proposed_experiment_is_not_launched_by_default(self):
-        with patch.object(codex_runner.autonomy, "execute") as execute:
+        with patch.object(ExecuteExperiment, "execute") as execute:
             result = self.run_job("experiment")
         execute.assert_not_called()
         self.assertEqual(result["status"], "REPORT_PENDING", result)
         self.assertIn("未実行", result["result"]["brief"]["limitations"][-1])
 
     def test_experiment_links_and_controller_cancellation_callback(self):
-        def execute(store, path, **options):
+        def execute(path, **options):
             self.assertEqual(options["workspace_origin"], str(self.repo))
             self.assertFalse(options["cancelled"]())
             self.assertGreater(options["job_deadline"], time.time())
@@ -463,7 +464,7 @@ class NightlyTests(unittest.TestCase):
             self.assertEqual(in_progress["result"]["experiments"][0]["status"], "STARTING")
             return {"status": "COMPLETED", "attempt_id": "synthetic-attempt"}
 
-        with patch.object(codex_runner.autonomy, "execute", side_effect=execute):
+        with patch.object(ExecuteExperiment, "execute", side_effect=execute):
             result = self.run_job("experiment", run_experiments=True)
         self.assertEqual(result["status"], "REPORT_PENDING", result)
         self.assertEqual(result["result"]["experiments"][0]["attempt_id"], "synthetic-attempt")
@@ -471,7 +472,7 @@ class NightlyTests(unittest.TestCase):
     def test_experiment_uses_tonight_commit_and_is_written_up(self):
         seen = {}
 
-        def execute(store, path, **options):
+        def execute(path, **options):
             spec = json.loads(path.read_text())
             seen["commit"] = spec["code_commit"]
             # 実験の時点で、今夜の実装が夜間用ブランチへcommitされている。
@@ -481,7 +482,7 @@ class NightlyTests(unittest.TestCase):
             )
             return {"status": "COMPLETED", "attempt_id": "synthetic-attempt"}
 
-        with patch.object(codex_runner.autonomy, "execute", side_effect=execute):
+        with patch.object(ExecuteExperiment, "execute", side_effect=execute):
             result = self.run_job("experiment_head", run_experiments=True)
         self.assertEqual(result["status"], "REPORT_PENDING", result)
         self.assertEqual(result["result"]["head_commit"], seen["commit"])
@@ -516,7 +517,7 @@ class NightlyTests(unittest.TestCase):
 
     def test_writeup_failure_keeps_experiment_results_reportable(self):
         with patch.object(
-            codex_runner.autonomy,
+            ExecuteExperiment,
             "execute",
             return_value={"status": "COMPLETED", "attempt_id": "synthetic-attempt"},
         ):
@@ -530,7 +531,7 @@ class NightlyTests(unittest.TestCase):
         self.assertIn("まとめに失敗", summary["findings"][0])
 
     def test_experiment_with_unrelated_commit_is_not_launched(self):
-        with patch.object(codex_runner.autonomy, "execute") as execute:
+        with patch.object(ExecuteExperiment, "execute") as execute:
             result = self.run_job("experiment_wrongcommit", run_experiments=True)
         execute.assert_not_called()
         self.assertEqual(result["status"], "UNKNOWN")
@@ -545,7 +546,7 @@ class NightlyTests(unittest.TestCase):
 
     def test_uncertain_experiment_never_completes_job(self):
         with patch.object(
-            codex_runner.autonomy,
+            ExecuteExperiment,
             "execute",
             return_value={"status": "COLLECTING", "attempt_id": "synthetic-attempt"},
         ):
@@ -645,12 +646,12 @@ class NightlyTests(unittest.TestCase):
         self.assertNotIn("pid", result["result"])
 
     def test_experiment_cancellation_propagates_to_job(self):
-        def execute(store, path, **options):
+        def execute(path, **options):
             self.jobs.cancel(self.spec["job_id"])
             self.assertTrue(options["cancelled"]())
             return {"status": "CANCELLED", "attempt_id": "synthetic-attempt"}
 
-        with patch.object(codex_runner.autonomy, "execute", side_effect=execute):
+        with patch.object(ExecuteExperiment, "execute", side_effect=execute):
             result = self.run_job("experiment", run_experiments=True)
         self.assertEqual(result["status"], "CANCELLED")
 
@@ -766,7 +767,7 @@ class NightlyTests(unittest.TestCase):
 
     def test_post_results_require_matching_verified_evidence(self):
         with patch.object(
-            codex_runner.autonomy,
+            ExecuteExperiment,
             "execute",
             return_value={"status": "COMPLETED", "attempt_id": "synthetic-attempt"},
         ):
@@ -815,7 +816,7 @@ class NightlyTests(unittest.TestCase):
 
     def test_missing_experiment_evidence_is_not_reported_as_success(self):
         with patch.object(
-            codex_runner.autonomy,
+            ExecuteExperiment,
             "execute",
             return_value={"status": "COMPLETED", "attempt_id": "synthetic-attempt"},
         ):

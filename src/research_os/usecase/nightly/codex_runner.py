@@ -37,7 +37,7 @@ from research_os.infrastructures.git.nightly_branch import (
 )
 from research_os.usecase.daily import daily
 from research_os.usecase.delivery.sync import SyncAfterImport
-from research_os.usecase.experiments import autonomy
+from research_os.usecase.experiments.autonomy import ExecuteExperiment
 from research_os.usecase.nightly.advance_nightly_job import AdvanceNightlyJob
 from research_os.usecase.nightly.claim_nightly_job import ClaimNightlyJob
 from research_os.usecase.nightly.heartbeat_nightly_job import HeartbeatNightlyJob
@@ -193,12 +193,14 @@ class RunNightlyJob:
         claim: ClaimNightlyJob,
         advance: AdvanceNightlyJob,
         heartbeat: HeartbeatNightlyJob,
+        execute_experiment: ExecuteExperiment,
     ):
         self.store = store
         self.jobs = jobs
         self.claim = claim
         self.advance = advance
         self.heartbeat = heartbeat
+        self.execute_experiment = execute_experiment
 
     def execute(
         self,
@@ -337,8 +339,7 @@ class RunNightlyJob:
                     next_experiment_heartbeat = time.monotonic() + 10
                 return interrupted()
 
-            execution = autonomy.execute(
-                store,
+            execution = self.execute_experiment.execute(
                 spec_path,
                 workspace_origin=spec["repository"],
                 cancelled=cancel_experiment,

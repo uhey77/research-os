@@ -111,7 +111,9 @@ def main():
     (source / "user-notes.txt").write_text("Untracked synthetic notes; preserve this.\n")
     before = {p.name: digest(p.read_bytes()) for p in source.iterdir() if p.is_file()}
     original_status = git(source, "status", "--porcelain")
-    autonomy.configure(store, source, project, image, daily_seconds=60, cpus=1, memory="512m")
+    build_container(store).get(autonomy.ConfigureAutonomy).execute(
+        source, project, image, daily_seconds=60, cpus=1, memory="512m"
+    )
     start = datetime.now(ZoneInfo("Asia/Tokyo"))
     job_spec = {
         "schema_version": 1,
@@ -172,7 +174,7 @@ def main():
     )
     check(git(source, "rev-parse", "HEAD").decode().strip() == commit, "元のHEADが変わりました")
     check(git(source, "status", "--porcelain") == original_status, "元のGit状態が変わりました")
-    attempts = Coordinator(store).list()
+    attempts = build_container(store).get(Coordinator).list()
     check(
         len(attempts) == 1 and attempts[0]["status"] == "COMPLETED",
         "実験が1件だけ完了した状態ではありません",
@@ -226,7 +228,11 @@ def main():
     check(
         report["result"]["daily"]["sync"] == {"status": "LOCAL_ONLY"}, "Dailyが外部同期されました"
     )
-    check(autonomy.status(store)["reservations"][0]["seconds"] == 60, "時間予約が不一致です")
+    check(
+        build_container(store).get(autonomy.AutonomyStatus).execute()["reservations"][0]["seconds"]
+        == 60,
+        "時間予約が不一致です",
+    )
     receipt = {
         "status": "PASSED",
         "synthetic": True,

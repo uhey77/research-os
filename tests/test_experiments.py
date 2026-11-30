@@ -5,10 +5,12 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from research_os.controllers.container import build_container
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.validation import digest
 from research_os.infrastructures.sqlite.store import Store
-from research_os.usecase.experiments.proposals import Proposals
+from research_os.usecase.experiments.check_proposal import CheckProposal
+from research_os.usecase.experiments.register_proposal import RegisterProposal
 from research_os.usecase.records.backup import create_backup, restore_backup
 
 
@@ -89,17 +91,17 @@ class ProposalTests(unittest.TestCase):
         }
         self.path = self.root / "spec.json"
         self.store = Store(self.root / "state")
-        self.plans = Proposals(self.store)
+        self.container = build_container(self.store)
 
     def register(self):
         self.path.write_text(json.dumps(self.spec))
-        return self.plans.register(self.path)
+        return self.container.get(RegisterProposal).execute(self.path)
 
     def test_repeat_is_idempotent_and_never_approved(self):
         first = self.register()
         self.assertTrue(first["created"])
         self.assertFalse(self.register()["created"])
-        result = self.plans.check("test", "SYNTHETIC", 1)
+        result = self.container.get(CheckProposal).execute("test", "SYNTHETIC", 1)
         self.assertFalse(result["executable"])
         self.assertEqual(result["status"], "BLOCKED")
         self.assertFalse((self.root / "output").exists())
@@ -116,13 +118,15 @@ class ProposalTests(unittest.TestCase):
         self.register()
         self.data.write_text("changed")
         with self.assertRaises(ResearchError):
-            self.plans.check("test", "SYNTHETIC", 1)
+            self.container.get(CheckProposal).execute("test", "SYNTHETIC", 1)
 
     def test_worktree_changes_do_not_change_fixed_commit(self):
         self.register()
         (self.repo / "deps.lock").write_text("different working tree")
         self.assertTrue(
-            self.plans.check("test", "SYNTHETIC", 1)["checks"]["environment_lock_verified"]
+            self.container.get(CheckProposal).execute("test", "SYNTHETIC", 1)["checks"][
+                "environment_lock_verified"
+            ]
         )
 
     def test_wrong_lock_rejected(self):
@@ -155,7 +159,7 @@ class ProposalTests(unittest.TestCase):
             db.execute("UPDATE experiment_proposals SET spec_hash=?", ("0" * 64,))
             db.commit()
         with self.assertRaises(ResearchError):
-            self.plans.check("test", "SYNTHETIC", 1)
+            self.container.get(CheckProposal).execute("test", "SYNTHETIC", 1)
 
     def test_backup_preserves_proposal_but_not_authority(self):
         self.register()
@@ -163,5 +167,5 @@ class ProposalTests(unittest.TestCase):
         create_backup(self.store, backup)
         restored = self.root / "restored"
         restore_backup(backup, restored)
-        result = Proposals(Store(restored)).check("test", "SYNTHETIC", 1)
+        result = build_container(Store(restored)).get(CheckProposal).execute("test", "SYNTHETIC", 1)
         self.assertFalse(result["executable"])

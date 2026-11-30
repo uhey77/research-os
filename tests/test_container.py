@@ -36,9 +36,17 @@ from research_os.usecase.delivery.sync import (
     PrepareSync,
     SyncAfterImport,
 )
+from research_os.usecase.experiments.autonomy import (
+    AutonomyStatus,
+    CollectExperiment,
+    ConfigureAutonomy,
+    ExecuteExperiment,
+    ReconcileExperiment,
+)
 from research_os.usecase.experiments.check_proposal import CheckProposal
 from research_os.usecase.experiments.register_proposal import RegisterProposal
 from research_os.usecase.experiments.reserve_experiment_time import ReserveExperimentTime
+from research_os.usecase.experiments.runner import Coordinator
 from research_os.usecase.experiments.settle_reservation import SettleReservation
 from research_os.usecase.nightly.advance_nightly_job import AdvanceNightlyJob
 from research_os.usecase.nightly.cancel_nightly_job import CancelNightlyJob
@@ -59,6 +67,12 @@ from research_os.usecase.nightly.revise_nightly_job import ReviseNightlyJob
 from research_os.usecase.nightly.save_nightly_report import SaveNightlyReport
 
 USECASES = [
+    AutonomyStatus,
+    CollectExperiment,
+    ConfigureAutonomy,
+    ExecuteExperiment,
+    ReconcileExperiment,
+    Coordinator,
     DeliverToNotion,
     ExportToNotion,
     SendToSlack,

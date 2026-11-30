@@ -3,6 +3,7 @@
 from datetime import datetime
 from pathlib import Path
 
+from research_os.controllers.container import build_container
 from research_os.domain.models.clock import JST
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.kinds import JOB_STATUS
@@ -54,7 +55,7 @@ def build(store, brief=None, *, publish=False, day=None, nightly_job_id=None):
         )
         if len(observations) == 20:
             break
-    for attempt in Coordinator(store).list()[-10:]:
+    for attempt in _executions(store)[-10:]:
         observations.append(f"実験の実行 {attempt['attempt_id']}：{attempt['status']}")
     for item in Outbox(store).list():
         if item["project_id"] != DAILY_PROJECT and item["status"] not in {
@@ -125,7 +126,7 @@ def nightly_sections(store, job, records):
     """Keep pre-execution model text separate from verified, post-execution facts."""
     planning = job["result"].get("brief")
     facts = []
-    attempts = Coordinator(store).list()
+    attempts = _executions(store)
     for link in job["result"].get("experiments", []):
         matching = [a for a in attempts if a["spec_hash"] == link["spec_hash"]]
         if len(matching) > 1:
@@ -211,3 +212,8 @@ def nightly_sections(store, job, records):
         "execution_observations": facts,
         **written,
     }
+
+
+def _executions(store):
+    """実験の試行の一覧。Daily をクラスにするまでの一時的な取り出し方（組み立ての場所を使う）。"""
+    return build_container(store).get(Coordinator).list()

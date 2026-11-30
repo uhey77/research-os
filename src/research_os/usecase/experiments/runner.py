@@ -1,21 +1,23 @@
 """Run lifecycle for an isolated execution adapter; no production adapter enabled."""
 
+import copy
 import shutil
 import time
 from pathlib import Path
 from uuid import uuid4
 
-from research_os.domain.models.clock import now
+from injector import inject
+
+from research_os.domain.models.clock import IClock, now
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.experiment.execution import UNSETTLED, ExecutionAttempt
+from research_os.domain.models.experiment.repository import IExecutionAttemptQueryRepository
 from research_os.domain.models.experiment.spec import validate
+from research_os.domain.models.state_store import IStateStore
+from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 from research_os.domain.models.validation import canonical, digest, parse_json
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git.experiment_sources import git, verify_sources
-from research_os.infrastructures.sqlite.experiment_repository import (
-    SqliteExecutionAttemptQueryRepository,
-)
-from research_os.infrastructures.sqlite.unit_of_work import SqliteUnitOfWork
 
 
 class UnconfiguredAdapter:
@@ -106,11 +108,24 @@ class Coordinator:
     adapter rejects everything; only synthetic tests inject an implementation.
     """
 
-    def __init__(self, store, adapter=None, *, clock=time.time, sleep=time.sleep):
-        self.store, self.adapter = store, adapter or UnconfiguredAdapter()
-        self.clock, self.sleep = clock, sleep
-        self.uow = lambda: SqliteUnitOfWork(store)
-        self.queries = SqliteExecutionAttemptQueryRepository(store)
+    @inject
+    def __init__(
+        self,
+        store: IStateStore,
+        uow: IUnitOfWorkFactory,
+        queries: IExecutionAttemptQueryRepository,
+        clock: IClock,
+    ):
+        self.store, self.adapter = store, UnconfiguredAdapter()
+        self.clock, self.sleep = clock, time.sleep
+        self.uow = uow
+        self.queries = queries
+
+    def with_adapter(self, adapter):
+        """この実行だけで使う隔離実行のアダプターを付けた写しを返す。"""
+        configured = copy.copy(self)
+        configured.adapter = adapter
+        return configured
 
     def event(self, attempt, status, detail="", exit_code=None):
         with self.uow() as uow:

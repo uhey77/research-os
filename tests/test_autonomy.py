@@ -18,6 +18,7 @@ from research_os.infrastructures.slack.slack import message
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.daily import daily
 from research_os.usecase.delivery.export_to_notion import ExportToNotion
+from research_os.usecase.delivery.sync import SyncAfterImport
 from research_os.usecase.experiments import autonomy
 from research_os.usecase.experiments.runner import Coordinator
 
@@ -118,19 +119,31 @@ class AutonomousTests(unittest.TestCase):
     def test_nightly_deadline_does_not_reserve_or_launch(self):
         with patch.object(Coordinator, "execute") as execute:
             with self.assertRaises(ResearchError):
-                autonomy.execute(self.store, self.path, job_deadline=time.time() + 5)
+                build_container(self.store).get(autonomy.ExecuteExperiment).execute(
+                    self.path, job_deadline=time.time() + 5
+                )
         execute.assert_not_called()
-        self.assertEqual(autonomy.status(self.store)["reservations"], [])
+        self.assertEqual(
+            build_container(self.store).get(autonomy.AutonomyStatus).execute()["reservations"], []
+        )
 
     def test_nightly_cancel_before_reservation(self):
         with self.assertRaises(ResearchError):
-            autonomy.execute(self.store, self.path, cancelled=lambda: True)
-        self.assertEqual(autonomy.status(self.store)["reservations"], [])
+            build_container(self.store).get(autonomy.ExecuteExperiment).execute(
+                self.path, cancelled=lambda: True
+            )
+        self.assertEqual(
+            build_container(self.store).get(autonomy.AutonomyStatus).execute()["reservations"], []
+        )
 
     def test_nightly_origin_cannot_bypass_configured_repository(self):
         with self.assertRaises(ResearchError):
-            autonomy.execute(self.store, self.path, workspace_origin=str(self.root / "other"))
-        self.assertEqual(autonomy.status(self.store)["reservations"], [])
+            build_container(self.store).get(autonomy.ExecuteExperiment).execute(
+                self.path, workspace_origin=str(self.root / "other")
+            )
+        self.assertEqual(
+            build_container(self.store).get(autonomy.AutonomyStatus).execute()["reservations"], []
+        )
 
     def test_nightly_rejects_repository_other_than_configured(self):
         clone = self.root / "clone"
@@ -139,7 +152,9 @@ class AutonomousTests(unittest.TestCase):
         self.write_spec()
         with patch.object(Coordinator, "execute") as execute:
             with self.assertRaises(ResearchError):
-                autonomy.execute(self.store, self.path, workspace_origin=str(self.repo))
+                build_container(self.store).get(autonomy.ExecuteExperiment).execute(
+                    self.path, workspace_origin=str(self.repo)
+                )
         execute.assert_not_called()
 
     def test_nightly_in_research_repository_keeps_revocation(self):
@@ -153,22 +168,26 @@ class AutonomousTests(unittest.TestCase):
             patch("research_os.infrastructures.docker.docker_runner.image_id"),
             patch.object(Coordinator, "execute", autospec=True, side_effect=run),
         ):
-            result = autonomy.execute(self.store, self.path, workspace_origin=str(self.repo))
+            result = (
+                build_container(self.store)
+                .get(autonomy.ExecuteExperiment)
+                .execute(self.path, workspace_origin=str(self.repo))
+            )
         self.assertEqual(result["status"], "CANCELLED")
 
     def test_unconfigured_never_launches(self):
         (self.store.root / "autonomy.json").unlink()
         with self.assertRaises(ResearchError):
-            autonomy.execute(self.store, self.path)
+            build_container(self.store).get(autonomy.ExecuteExperiment).execute(self.path)
 
     def test_budget_and_duplicate_reservation_block_launch(self):
         with (
             patch("research_os.infrastructures.docker.docker_runner.image_id"),
             patch.object(Coordinator, "execute", return_value={"status": "FAILED"}) as execute,
         ):
-            autonomy.execute(self.store, self.path)
+            build_container(self.store).get(autonomy.ExecuteExperiment).execute(self.path)
             with self.assertRaises(ResearchError):
-                autonomy.execute(self.store, self.path)
+                build_container(self.store).get(autonomy.ExecuteExperiment).execute(self.path)
             self.spec["experiment_id"] = "another"
             self.spec["output_directory"] = str(
                 self.store.root / "results" / self.spec["project_id"] / "another" / "rev-1"
@@ -176,7 +195,7 @@ class AutonomousTests(unittest.TestCase):
             self.spec["limits"]["max_elapsed_seconds"] = 40
             self.write_spec()
             with self.assertRaises(ResearchError):
-                autonomy.execute(self.store, self.path)
+                build_container(self.store).get(autonomy.ExecuteExperiment).execute(self.path)
             self.assertEqual(execute.call_count, 1)
 
     def test_failure_before_any_attempt_keeps_charge_without_blocking_forever(self):
@@ -185,8 +204,13 @@ class AutonomousTests(unittest.TestCase):
             patch.object(Coordinator, "execute", side_effect=OSError("crash")),
         ):
             with self.assertRaises(OSError):
-                autonomy.execute(self.store, self.path)
-        self.assertEqual(autonomy.status(self.store)["reservations"][0]["status"], "FAILED")
+                build_container(self.store).get(autonomy.ExecuteExperiment).execute(self.path)
+        self.assertEqual(
+            build_container(self.store)
+            .get(autonomy.AutonomyStatus)
+            .execute()["reservations"][0]["status"],
+            "FAILED",
+        )
 
     def test_collection_and_sync_without_reexecution(self):
         class Process:
@@ -206,13 +230,21 @@ class AutonomousTests(unittest.TestCase):
                 (output / "metrics.json").write_text('{"value": 2.5}')
                 return Process()
 
-        result = Coordinator(self.store, Adapter()).execute(self.spec)
-        with patch(
-            "research_os.usecase.experiments.autonomy.after_import", return_value={"status": "DONE"}
-        ):
-            collected = autonomy.collect(self.store, result["attempt_id"])
+        result = (
+            build_container(self.store).get(Coordinator).with_adapter(Adapter()).execute(self.spec)
+        )
+        with patch.object(SyncAfterImport, "execute", return_value={"status": "DONE"}):
+            collected = (
+                build_container(self.store)
+                .get(autonomy.CollectExperiment)
+                .execute(result["attempt_id"])
+            )
             self.assertEqual(collected["status"], "COMPLETED")
-            again = autonomy.collect(self.store, result["attempt_id"])
+            again = (
+                build_container(self.store)
+                .get(autonomy.CollectExperiment)
+                .execute(result["attempt_id"])
+            )
             self.assertEqual(again["status"], "COMPLETED")
         record = self.store.records()[0]
         self.assertEqual(record["record_type"], "AUTOMATED_EXECUTION")
@@ -246,7 +278,7 @@ class AutonomousTests(unittest.TestCase):
                 )
                 raise OSError("start response lost")
 
-        coordinator = Coordinator(self.store, FailingAdapter())
+        coordinator = build_container(self.store).get(Coordinator).with_adapter(FailingAdapter())
         with self.assertRaises(OSError):
             coordinator.execute(self.spec)
         attempt = coordinator.list()[0]
@@ -255,13 +287,19 @@ class AutonomousTests(unittest.TestCase):
             return_value=canonical({"Status": "running", "Running": True}),
         ):
             with self.assertRaises(ResearchError):
-                autonomy.reconcile(self.store, attempt["attempt_id"])
+                build_container(self.store).get(autonomy.ReconcileExperiment).execute(
+                    attempt["attempt_id"]
+                )
         self.assertEqual(coordinator.list()[0]["status"], "UNKNOWN")
         with patch(
             "research_os.infrastructures.docker.docker_runner.docker",
             return_value=canonical({"Status": "created", "Running": False, "ExitCode": 128}),
         ) as calls:
-            result = autonomy.reconcile(self.store, attempt["attempt_id"])
+            result = (
+                build_container(self.store)
+                .get(autonomy.ReconcileExperiment)
+                .execute(attempt["attempt_id"])
+            )
             self.assertEqual(result["status"], "FAILED")
             self.assertTrue(all(c.args[0] == "inspect" for c in calls.call_args_list))
 
