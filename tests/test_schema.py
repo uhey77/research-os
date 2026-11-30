@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from research_os.store import Store
+from research_os.infrastructures.sqlite.store import Store
 
 LEGACY = """
 CREATE TABLE nightly_jobs (

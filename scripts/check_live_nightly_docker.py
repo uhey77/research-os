@@ -10,13 +10,17 @@ from zoneinfo import ZoneInfo
 from check_autonomy import PROGRAM
 from check_live_nightly import check
 
-from research_os import autonomy, codex_runner
-from research_os.docker_runner import docker
-from research_os.nightly_jobs import NightlyJobs
-from research_os.outbox import Outbox
-from research_os.runner import Coordinator
-from research_os.store import Store, atomic_write
-from research_os.validation import canonical, digest
+from research_os.controllers.container import build_container
+from research_os.domain.models.delivery.repository import IDeliveryQueryService
+from research_os.domain.models.validation import canonical, digest
+from research_os.infrastructures.docker.docker_runner import docker
+from research_os.infrastructures.files import atomic_write
+from research_os.infrastructures.git import nightly_branch
+from research_os.infrastructures.sqlite.store import Store
+from research_os.usecase.experiments import autonomy
+from research_os.usecase.experiments.runner import Coordinator
+from research_os.usecase.nightly import codex_runner
+from research_os.usecase.nightly.register_nightly_job import RegisterNightlyJob
 
 PREPARE = """import hashlib, json, subprocess
 from pathlib import Path
@@ -89,7 +93,7 @@ def main():
         "README.md": "# Synthetic Docker handoff\n合成検証専用。main.pyはDockerランナーだけが実行する。\n",
     }.items():
         atomic_write(source / name, data.encode())
-    git = codex_runner.git
+    git = nightly_branch.git
     git(source, "init", "-q")
     git(source, "add", ".")
     git(
@@ -107,7 +111,9 @@ def main():
     (source / "user-notes.txt").write_text("Untracked synthetic notes; preserve this.\n")
     before = {p.name: digest(p.read_bytes()) for p in source.iterdir() if p.is_file()}
     original_status = git(source, "status", "--porcelain")
-    autonomy.configure(store, source, project, image, daily_seconds=60, cpus=1, memory="512m")
+    build_container(store).get(autonomy.ConfigureAutonomy).execute(
+        source, project, image, daily_seconds=60, cpus=1, memory="512m"
+    )
     start = datetime.now(ZoneInfo("Asia/Tokyo"))
     job_spec = {
         "schema_version": 1,
@@ -131,8 +137,7 @@ def main():
     atomic_write(
         root / "source-before.json", canonical({"files": before, "commit": commit}).encode()
     )
-    jobs = NightlyJobs(store)
-    jobs.register(path)
+    build_container(store).get(RegisterNightlyJob).execute(path)
     os.environ["HARNESS_SECRET_SENTINEL"] = "synthetic-not-a-secret"
     print(
         canonical(
@@ -145,8 +150,10 @@ def main():
         ),
         flush=True,
     )
-    job = codex_runner.run(
-        store, job_spec["job_id"], subscription_only_confirmed=True, run_experiments=True
+    job = (
+        build_container(store)
+        .get(codex_runner.RunNightlyJob)
+        .execute(job_spec["job_id"], subscription_only_confirmed=True, run_experiments=True)
     )
     atomic_write(root / "run-result.json", canonical(job).encode())
     print(
@@ -166,7 +173,7 @@ def main():
     )
     check(git(source, "rev-parse", "HEAD").decode().strip() == commit, "元のHEADが変わりました")
     check(git(source, "status", "--porcelain") == original_status, "元のGit状態が変わりました")
-    attempts = Coordinator(store).list()
+    attempts = build_container(store).get(Coordinator).list()
     check(
         len(attempts) == 1 and attempts[0]["status"] == "COMPLETED",
         "実験が1件だけ完了した状態ではありません",
@@ -205,18 +212,29 @@ def main():
     )
     check(container["HostConfig"]["NetworkMode"] == "none", "ネットワーク設定が不一致です")
     check(container["HostConfig"]["ReadonlyRootfs"], "root filesystemが読取専用ではありません")
-    report = codex_runner.report(store, job_spec["job_id"])
+    report = build_container(store).get(codex_runner.ReportNightlyJob).execute(job_spec["job_id"])
     check(report["status"] == "COMPLETED", "Daily作成が完了していません")
-    check(codex_runner.report(store, job_spec["job_id"]) == report, "Dailyが冪等ではありません")
+    check(
+        build_container(store).get(codex_runner.ReportNightlyJob).execute(job_spec["job_id"])
+        == report,
+        "Dailyが冪等ではありません",
+    )
     records = store.records()
     check(len(records) == 2, "実験1件・Daily1件以外の記録があります")
     for record in records:
         store.verify(record)
-    check(not Outbox(store).list(), "外部配送が登録されています")
+    check(
+        not build_container(store).get(IDeliveryQueryService).find_all(),
+        "外部配送が登録されています",
+    )
     check(
         report["result"]["daily"]["sync"] == {"status": "LOCAL_ONLY"}, "Dailyが外部同期されました"
     )
-    check(autonomy.status(store)["reservations"][0]["seconds"] == 60, "時間予約が不一致です")
+    check(
+        build_container(store).get(autonomy.AutonomyStatus).execute()["reservations"][0]["seconds"]
+        == 60,
+        "時間予約が不一致です",
+    )
     receipt = {
         "status": "PASSED",
         "synthetic": True,

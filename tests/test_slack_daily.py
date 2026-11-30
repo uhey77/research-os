@@ -17,22 +17,24 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from research_os import (
-    cloud_bridge,
-    codex_runner,
-    research_repo,
-    settings,
-    slack_api,
-    slack_daily,
-    studies,
-    websocket,
-)
-from research_os.clock import JST
-from research_os.nightly_jobs import NightlyJobs
-from research_os.slack_api import SlackError, split_text
-from research_os.slack_daily_service import Service
-from research_os.store import Store
-from research_os.validation import ResearchError, canonical
+from ledgers import NightlyJobs
+from research_os import research
+from research_os.controllers.container import build_container
+from research_os.controllers.services.slack_daily_service import Service
+from research_os.domain.models import settings
+from research_os.domain.models.clock import JST
+from research_os.domain.models.daily import commands
+from research_os.domain.models.errors import ResearchError, SlackError
+from research_os.domain.models.nightly_job import branch as nightly_job_branch
+from research_os.domain.models.validation import canonical
+from research_os.domain.services.slack_message import split_text
+from research_os.infrastructures.cloudflare import cloudflare_client
+from research_os.infrastructures.codex import codex_process
+from research_os.infrastructures.config.config_files import load_slack_daily_config
+from research_os.infrastructures.git import research_repo
+from research_os.infrastructures.slack import slack_api, websocket
+from research_os.infrastructures.sqlite.store import Store
+from research_os.usecase.daily import daily_chat, morning_report, slack_daily
 
 CHANNEL, USER = "C0TEST", "U0OWNER"
 GIT_IDENTITY = {
@@ -72,6 +74,70 @@ class FakeSlack:
         self.uploads.append({"path": path, "thread_ts": thread_ts, "title": title})
 
 
+class ScriptedProcess:
+    """poll() が決めた順に値を返すプロセスの偽物。"""
+
+    returncode, pid = 0, 0
+
+    def __init__(self, polls):
+        self.polls = iter(polls)
+
+    def poll(self):
+        return next(self.polls)
+
+
+class SilentSocket:
+    def send_text(self, text):
+        pass
+
+
+class AcceptingDaily:
+    """受け取ったイベントを記録して、すべて受け付ける Daily の偽物。"""
+
+    config = SimpleNamespace(channel_id=CHANNEL)
+
+    def __init__(self, accepted):
+        self.accepted = accepted
+
+    def accept(self, event):
+        self.accepted.append(event)
+        return True
+
+
+class LinkApp:
+    def socket_url(self):
+        return "wss://example.invalid/link"
+
+
+class FakeResponse:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self, limit=None):
+        return self.body
+
+
+class UploadOpener:
+    """Slackのファイルアップロードの3段階に応答し、送られたリクエストを記録する。"""
+
+    def __init__(self, requests):
+        self.requests = requests
+
+    def open(self, request, timeout=None):
+        self.requests.append(request)
+        if request.full_url.endswith("getUploadURLExternal"):
+            return FakeResponse(
+                b'{"ok":true,"upload_url":"https://files.slack.com/upload/v1/x","file_id":"F1"}'
+            )
+        return FakeResponse(b'{"ok":true}' if "slack.com/api" in request.full_url else b"")
+
+
 class StatusSlack(FakeSlack):
     """「考え中」表示に対応したSlack。errorを指定するとそのエラーコードで失敗する。"""
 
@@ -107,7 +173,7 @@ class FakeIntake:
         elif payload is not None:
             self.remote = payload
         elif not self.remote:
-            raise cloud_bridge.HTTPStatusError(404)
+            raise cloudflare_client.HTTPStatusError(404)
         return {
             "job": {"spec": self.remote, "status": self.status, "cancel_requested": self.cancelled}
         }
@@ -172,14 +238,17 @@ class SlackDailyTests(unittest.TestCase):
         self.now = datetime(2099, 1, 1, 9, 0, tzinfo=JST)
         self.replies: list[dict] = []
         self.prompts = []
-        self.daily = slack_daily.Daily(
-            self.store,
-            settings.DailySettings.model_validate(self.config),
-            self.bridge,
-            self.slack,
-            intake_client=self.intake,
-            chat=self.chat,
-            clock=lambda: self.now,
+        self.daily = (
+            build_container(self.store)
+            .get(slack_daily.DailyFactory)
+            .create(
+                settings.DailySettings.model_validate(self.config),
+                self.bridge,
+                self.slack,
+                intake_client=self.intake,
+                chat=self.chat,
+                clock=lambda: self.now,
+            )
         )
 
     def chat(self, prompt, thread):
@@ -199,7 +268,7 @@ class SlackDailyTests(unittest.TestCase):
     def test_prompt_lists_the_study_references(self):
         # 研究固有の定義がないprojectは既定の資料を示す。
         prompt = self.daily.prompt("1.1")
-        self.assertIn("主な資料: " + ", ".join(studies.DEFAULT_DAILY_REFERENCES), prompt)
+        self.assertIn("主な資料: " + ", ".join(research.DEFAULT_DAILY_REFERENCES), prompt)
         self.assertNotIn("resarch_plan.md", prompt)
 
     # ---- 受信 ---------------------------------------------------------------
@@ -221,11 +290,11 @@ class SlackDailyTests(unittest.TestCase):
         self.assertEqual([r["ts"] for r in self.daily.pending()], ["1.6"])
 
     def test_commands_need_exact_phrases(self):
-        self.assertTrue(slack_daily.is_command(slack_daily.REGISTER, "登録"))
-        self.assertTrue(slack_daily.is_command(slack_daily.REGISTER, " 登録してください。"))
-        self.assertFalse(slack_daily.is_command(slack_daily.REGISTER, "登録の前に相談したい"))
-        self.assertTrue(slack_daily.is_command(slack_daily.CANCEL, "取消"))
-        self.assertFalse(slack_daily.is_command(slack_daily.CANCEL, "取消すべきか迷う"))
+        self.assertTrue(commands.is_command(commands.REGISTER, "登録"))
+        self.assertTrue(commands.is_command(commands.REGISTER, " 登録してください。"))
+        self.assertFalse(commands.is_command(commands.REGISTER, "登録の前に相談したい"))
+        self.assertTrue(commands.is_command(commands.CANCEL, "取消"))
+        self.assertFalse(commands.is_command(commands.CANCEL, "取消すべきか迷う"))
 
     # ---- 壁打ち -------------------------------------------------------------
 
@@ -265,7 +334,7 @@ class SlackDailyTests(unittest.TestCase):
         self.replies = [{"reply": "答えです", "task": None}]
         self.daily.accept(self.message("質問", "1.1"))
         self.run_inbox()
-        self.assertEqual(self.slack.statuses[0][:2], ("1.1", slack_daily.THINKING))
+        self.assertEqual(self.slack.statuses[0][:2], ("1.1", daily_chat.THINKING))
         self.assertEqual([p["text"] for p in self.slack.posts], [f"<@{USER}> 答えです"])
         self.assertEqual(self.slack.updates, [])
 
@@ -330,7 +399,7 @@ class SlackDailyTests(unittest.TestCase):
     def test_long_progress_fits_status_limit(self):
         self.daily.slack = self.slack = StatusSlack()
         self.assertTrue(self.daily.thinking("1.1", ["読んでいます：" + "a" * 100]))
-        self.assertEqual(len(self.slack.statuses[0][2][0]), slack_daily.LOADING_LIMIT)
+        self.assertEqual(len(self.slack.statuses[0][2][0]), daily_chat.LOADING_LIMIT)
 
     def test_progress_is_shown_while_codex_runs(self):
         self.daily.slack = self.slack = StatusSlack()
@@ -348,14 +417,8 @@ class SlackDailyTests(unittest.TestCase):
         ]
         events.write_text("".join(json.dumps(line) + "\n" for line in lines))
 
-        class Process:
-            polls, returncode, pid = iter([None, None, 0]), 0, 0
-
-            def poll(self):
-                return next(self.polls)
-
-        with patch("research_os.slack_daily.time.sleep"):
-            self.daily.follow(Process(), events, "1.1")
+        with patch("research_os.usecase.daily.slack_daily.time.sleep"):
+            self.daily.follow(ScriptedProcess([None, None, 0]), events, "1.1")
         shown = self.slack.statuses[-1][2]
         self.assertEqual(shown, ["計画を読みます", "読んでいます：plan.md、b.py"])
 
@@ -368,9 +431,9 @@ class SlackDailyTests(unittest.TestCase):
         ):
             path.write_text(json.dumps(bad))
             with self.assertRaises(ResearchError):
-                slack_daily.read_reply(path)
+                daily_chat.read_reply(path)
         path.write_text(json.dumps({"reply": "x", "task": TASK}))
-        self.assertEqual(slack_daily.read_reply(path)["task"], TASK)
+        self.assertEqual(daily_chat.read_reply(path)["task"], TASK)
 
     # ---- 登録 ---------------------------------------------------------------
 
@@ -421,13 +484,13 @@ class SlackDailyTests(unittest.TestCase):
             db.commit()
         self.states = {"https://g/pull/1": state}
         self.merged = []
-        self.daily.pr_state = lambda repository, url: self.states[url]
+        self.daily.research.pull_request_state = lambda repository, url: self.states[url]
 
         def merge(repository, url):
             self.merged.append(url)
             self.states[url] = "MERGED"
 
-        self.daily.merge_pr = merge
+        self.daily.research.merge_pull_request = merge
 
     def test_unmerged_pull_request_holds_registration(self):
         self.record_pull("OPEN")
@@ -508,7 +571,7 @@ class SlackDailyTests(unittest.TestCase):
             self.merge_on_github()
             self.states[url] = "MERGED"
 
-        self.daily.merge_pr = merge
+        self.daily.research.merge_pull_request = merge
         self.daily.accept(self.message("マージ", "1.1"))
         self.run_inbox()
         text = self.slack.posts[-1]["text"]
@@ -546,7 +609,7 @@ class SlackDailyTests(unittest.TestCase):
         self.assertIn("未commitの変更", result["detail"])
         self.assertEqual(git(self.repo, "rev-parse", "main").strip(), self.head)
         self.assertEqual(path.read_text(), "編集中\n")
-        self.assertIn("git pull", slack_daily.local_note(result))
+        self.assertIn("git pull", morning_report.local_note(result))
 
     def test_sync_keeps_local_commits(self):
         (self.repo / "local.txt").write_text("手元だけ\n")
@@ -731,7 +794,7 @@ class SlackDailyTests(unittest.TestCase):
         """夜間ジョブの結果を再現する（研究リポジトリの夜間用ブランチへcommitし、mainへ戻す）。"""
         directory = self.root / "state" / "nightly" / "job" / "token"
         directory.mkdir(parents=True)
-        branch = codex_runner.branch_name("synthetic-20990101")
+        branch = nightly_job_branch.branch_name("synthetic-20990101")
         git(self.repo, "checkout", "-q", "-b", branch, self.head)
         for name, text in (files or {}).items():
             (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
@@ -744,7 +807,7 @@ class SlackDailyTests(unittest.TestCase):
         )
         git(self.repo, "checkout", "-q", "main")
         if report is not None:
-            (directory / codex_runner.REPORT_COPY).write_text(report)
+            (directory / nightly_job_branch.REPORT_COPY).write_text(report)
         return directory, branch
 
     def fake_gh(self, existing=""):
@@ -777,7 +840,7 @@ class SlackDailyTests(unittest.TestCase):
         pull = research_repo.open_pull_request(self.repo, job, gh=gh)
         self.assertEqual(pull["branch"], "research-os/synthetic-20990101")
         self.assertEqual(pull["url"], "https://github.com/example/research/pull/7")
-        self.assertEqual(pull["html"], str(directory / codex_runner.REPORT_COPY))
+        self.assertEqual(pull["html"], str(directory / nightly_job_branch.REPORT_COPY))
         # mainには入れず、登録したTaskのcommitの上に積んだ夜間用ブランチをそのままpushする。
         self.assertEqual(git(self.origin, "rev-parse", "main").strip(), self.head)
         self.assertEqual(git(self.origin, "rev-parse", branch).strip(), pull["commit"])
@@ -816,7 +879,7 @@ class SlackDailyTests(unittest.TestCase):
             research_repo.open_pull_request(self.repo, job, gh=gh)
 
     def test_rewritten_history_is_not_pushed(self):
-        branch = codex_runner.branch_name("synthetic-20990101")
+        branch = nightly_job_branch.branch_name("synthetic-20990101")
         git(self.repo, "checkout", "-q", "--orphan", branch)
         (self.repo / "src.py").write_text("x\n")
         git(self.repo, "add", "src.py")
@@ -838,14 +901,16 @@ class SlackDailyTests(unittest.TestCase):
             opened.append(job["job_id"])
             return {"branch": "research-os/x", "commit": "c" * 40, "url": "https://g/pull/1"}
 
-        self.daily.open_pr = open_pr
+        self.daily.research.open_pull_request = open_pr
         ts = self.daily.morning()
         text = self.slack.posts[0]["text"]
         self.assertIn("- **PR**：https://g/pull/1", text)
         self.assertIn("「マージ」と返信", text)
         self.assertNotIn("PR未作成", text)
         self.assertEqual(self.slack.uploads[0]["thread_ts"], ts)
-        self.assertEqual(self.slack.uploads[0]["path"], str(directory / codex_runner.REPORT_COPY))
+        self.assertEqual(
+            self.slack.uploads[0]["path"], str(directory / nightly_job_branch.REPORT_COPY)
+        )
         # 2回目以降は記録したPRを使い、作り直さない。
         self.daily.pull_request(NightlyJobs(self.store).get("synthetic-20990101"))
         self.assertEqual(opened, ["synthetic-20990101"])
@@ -853,7 +918,7 @@ class SlackDailyTests(unittest.TestCase):
     def test_missing_file_scope_is_explained_in_thread(self):
         directory, _ = self.nightly_branch(report="<html></html>")
         self.add_job("COMPLETED", directory=str(directory))
-        self.daily.open_pr = lambda repository, job: {
+        self.daily.research.open_pull_request = lambda repository, job: {
             "branch": "b",
             "commit": "c" * 40,
             "url": "https://g/pull/1",
@@ -871,7 +936,7 @@ class SlackDailyTests(unittest.TestCase):
         def broken(repository, job):
             raise ResearchError("pushに失敗しました")
 
-        self.daily.open_pr = broken
+        self.daily.research.open_pull_request = broken
         self.daily.morning()
         text = self.slack.posts[0]["text"]
         self.assertIn("変更ファイル（PR未作成）", text)
@@ -892,10 +957,10 @@ class SlackDailyTests(unittest.TestCase):
     def test_configuration_rejects_unknown_fields(self):
         path = self.root / "slack-daily.json"
         path.write_text(json.dumps(self.config))
-        self.assertEqual(slack_daily.configuration(path).user_id, USER)
+        self.assertEqual(load_slack_daily_config(path).user_id, USER)
         path.write_text(json.dumps({**self.config, "extra": 1}))
         with self.assertRaises(ResearchError):
-            slack_daily.configuration(path)
+            load_slack_daily_config(path)
 
     # ---- 複数の研究（チャンネルごとの振り分け） --------------------------------
 
@@ -903,8 +968,10 @@ class SlackDailyTests(unittest.TestCase):
         config = settings.DailySettings.model_validate(
             {**self.config, "channel_id": "C0SECOND", "project_id": "second"}
         )
-        return slack_daily.Daily(
-            self.store, config, self.bridge, self.slack, chat=self.chat, clock=lambda: self.now
+        return (
+            build_container(self.store)
+            .get(slack_daily.DailyFactory)
+            .create(config, self.bridge, self.slack, chat=self.chat, clock=lambda: self.now)
         )
 
     def test_configuration_accepts_studies_and_legacy_form(self):
@@ -913,13 +980,13 @@ class SlackDailyTests(unittest.TestCase):
         first = {k: self.config[k] for k in settings.StudyChannel.model_fields}
         second = {**first, "channel_id": "C0SECOND", "project_id": "second"}
         path.write_text(json.dumps({**shared, "studies": [first, second]}))
-        config = slack_daily.configuration(path)
+        config = load_slack_daily_config(path)
         self.assertEqual([c.project_id for c in config.dailies()], ["synthetic", "second"])
         self.assertEqual(config.dailies()[1].user_id, USER)
         # 旧形式（1研究）は studies 1件として読む。
         path.write_text(json.dumps(self.config))
         self.assertEqual(
-            slack_daily.configuration(path).studies,
+            load_slack_daily_config(path).studies,
             [settings.StudyChannel.model_validate(first)],
         )
         for invalid in (
@@ -929,7 +996,7 @@ class SlackDailyTests(unittest.TestCase):
         ):
             path.write_text(json.dumps({**shared, "studies": invalid}))
             with self.assertRaises(ResearchError):
-                slack_daily.configuration(path)
+                load_slack_daily_config(path)
 
     def test_each_study_accepts_and_processes_only_its_channel(self):
         second = self.second_study()
@@ -955,12 +1022,8 @@ class SlackDailyTests(unittest.TestCase):
             event = self.message("x", ts, channel=channel)
             return json.dumps({"type": "events_api", "payload": {"event": event}})
 
-        class Socket:
-            def send_text(self, text):
-                pass
-
         for channel, ts in ((CHANNEL, "1.1"), ("C0SECOND", "1.2"), ("C0OTHER", "1.3")):
-            service.handle(Socket(), envelope(channel, ts))
+            service.handle(SilentSocket(), envelope(channel, ts))
         self.assertEqual([r["ts"] for r in self.daily.pending()], ["1.1"])
         self.assertEqual([r["ts"] for r in second.pending()], ["1.2"])
 
@@ -999,7 +1062,7 @@ class SlackDailyTests(unittest.TestCase):
                 "studies": [{k: self.config[k] for k in settings.StudyChannel.model_fields}],
             }
         )
-        slack_daily.adopt_legacy(self.store, config)
+        build_container(self.store).get(slack_daily.AdoptLegacyDaily).execute(config)
         self.assertEqual([r["text"] for r in self.daily.pending()], ["旧"])
         self.assertIsNone(self.daily.morning())
         self.assertEqual(self.slack.posts, [])
@@ -1070,22 +1133,13 @@ class SocketModeTests(unittest.TestCase):
         thread.start()
 
         accepted = []
-
-        class Daily:
-            config = SimpleNamespace(channel_id=CHANNEL)
-
-            def accept(self, event):
-                accepted.append(event)
-                return True
-
-        class App:
-            def socket_url(self):
-                return "wss://example.invalid/link"
-
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         service = Service(
-            Store(temp.name), [Daily()], App(), status_path=Path(temp.name) / "status.json"
+            Store(temp.name),
+            [AcceptingDaily(accepted)],
+            LinkApp(),
+            status_path=Path(temp.name) / "status.json",
         )
         connections = iter([client])
 
@@ -1096,7 +1150,7 @@ class SocketModeTests(unittest.TestCase):
                 service.stopping.set()
                 raise OSError("no more") from None
 
-        with patch("research_os.slack_daily_service.time.sleep"):
+        with patch("research_os.controllers.services.slack_daily_service.time.sleep"):
             service.listen(connect=connect)
         thread.join(5)
         server.close()
@@ -1114,21 +1168,19 @@ class ModelSettingsTests(unittest.TestCase):
     """Codexのモデル・推論レベルは設定どおりに起動引数へ渡し、不正値は拒否する。"""
 
     def test_nightly_and_chat_commands_pin_model(self):
-        from research_os import codex_runner
 
         sol = {"model": "gpt-5.6-sol", "reasoning_effort": "high"}
-        nightly = codex_runner.command("codex", Path("/w"), Path("/d"), sol)
+        nightly = codex_process.command("codex", Path("/w"), Path("/d"), sol)
         self.assertIn('model="gpt-5.6-sol"', nightly)
         self.assertIn('model_reasoning_effort="high"', nightly)
         self.assertLess(nightly.index('model="gpt-5.6-sol"'), nightly.index("--cd"))
-        chat = slack_daily.chat_command(
+        chat = codex_process.chat_command(
             "codex", Path("/r"), Path("/d"), {"model": "gpt-6-astra", "reasoning_effort": "medium"}
         )
         self.assertIn('model="gpt-6-astra"', chat)
-        self.assertNotIn("model=", " ".join(codex_runner.command("codex", Path("/w"), Path("/d"))))
+        self.assertNotIn("model=", " ".join(codex_process.command("codex", Path("/w"), Path("/d"))))
 
     def test_invalid_settings_are_rejected(self):
-        from research_os import codex_runner
 
         for bad in (
             {"model": "gpt-5.6-sol"},
@@ -1136,7 +1188,7 @@ class ModelSettingsTests(unittest.TestCase):
             {"model": "gpt-5.6-sol", "reasoning_effort": "extreme"},
         ):
             with self.assertRaises(ResearchError):
-                codex_runner.model_settings(bad)
+                codex_process.model_settings(bad)
 
     def test_bridge_configuration_accepts_optional_codex(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1149,44 +1201,20 @@ class ModelSettingsTests(unittest.TestCase):
             path.write_text(
                 json.dumps({**base, "codex": {"model": "gpt-5.6-sol", "reasoning_effort": "xhigh"}})
             )
-            codex = cloud_bridge.configuration(path).codex
+            codex = cloudflare_client.configuration(path).codex
             self.assertEqual(codex and codex.reasoning_effort, "xhigh")
             path.write_text(json.dumps({**base, "codex": {"model": "gpt-5.6-sol"}}))
             with self.assertRaises(ResearchError):
-                cloud_bridge.configuration(path)
+                cloudflare_client.configuration(path)
 
 
 class UploadTests(unittest.TestCase):
     def test_upload_uses_external_upload_flow(self):
         requests = []
-
-        class Response:
-            def __init__(self, body):
-                self.body = body
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                return False
-
-            def read(self, limit=None):
-                return self.body
-
-        class Opener:
-            def open(self, request, timeout=None):
-                requests.append(request)
-                if request.full_url.endswith("getUploadURLExternal"):
-                    return Response(
-                        b'{"ok":true,"upload_url":"https://files.slack.com/upload/v1/x",'
-                        b'"file_id":"F1"}'
-                    )
-                return Response(b'{"ok":true}' if "slack.com/api" in request.full_url else b"")
-
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "report.html"
             path.write_text("<html>レポート</html>")
-            client = slack_api.Client("xoxb-0000000000-test", opener=Opener())
+            client = slack_api.Client("xoxb-0000000000-test", opener=UploadOpener(requests))
             client.upload(CHANNEL, path, thread_ts="1.1", title="実装レポート")
         start, send, complete = requests
         self.assertIn(b"filename=report.html", start.data)

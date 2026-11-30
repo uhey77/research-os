@@ -6,12 +6,20 @@ import io
 import json
 import unittest
 import urllib.error
+from datetime import datetime
 from unittest.mock import patch
 
 import test_cloud_bridge
-from research_os import intake, task_refs
-from research_os.cli import main
-from research_os.validation import ResearchError, canonical
+from research_os.controllers.cli import main
+from research_os.controllers.container import build_container
+from research_os.domain.models import task_refs
+from research_os.domain.models.clock import JST
+from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.nightly_job.spec import night_window
+from research_os.domain.models.validation import canonical
+from research_os.infrastructures.cloudflare import cloudflare_client
+from research_os.infrastructures.git import task_repository
+from research_os.usecase.nightly import intake
 
 
 class IntakeTests(unittest.TestCase):
@@ -39,13 +47,17 @@ class IntakeTests(unittest.TestCase):
         return {"job": {"spec": self.ref, "status": self.state, "cancel_requested": self.cancelled}}
 
     def manage(self, action, **kwargs):
-        return intake.manage(
-            action,
-            self.base.config,
-            client=self,
-            reference_path=self.path,
-            job_id=self.ref["job_id"],
-            **kwargs,
+        return (
+            build_container(self.base.store)
+            .get(intake.ManageCloudJob)
+            .execute(
+                action,
+                self.base.config,
+                client=self,
+                reference_path=self.path,
+                job_id=self.ref["job_id"],
+                **kwargs,
+            )
         )
 
     def test_registration_replay_sends_only_reference(self):
@@ -110,7 +122,9 @@ class IntakeTests(unittest.TestCase):
         with patch.dict(
             "os.environ", {"RESEARCH_OS_INTAKE_TOKEN": "i" * 40, "RESEARCH_OS_MAC_TOKEN": "m" * 40}
         ):
-            with patch("research_os.intake.cloud_bridge.Client", return_value=self) as client:
+            with patch(
+                "research_os.infrastructures.cloudflare.cloudflare_client.Client", return_value=self
+            ) as client:
                 output = io.StringIO()
                 with contextlib.redirect_stdout(output):
                     code = main(
@@ -132,7 +146,9 @@ class IntakeTests(unittest.TestCase):
     def test_mac_token_is_not_fallback(self):
         with patch.dict("os.environ", {"RESEARCH_OS_MAC_TOKEN": "m" * 40}, clear=True):
             with self.assertRaisesRegex(ResearchError, "RESEARCH_OS_INTAKE_TOKEN"):
-                intake.manage("register", self.base.config, reference_path=self.path)
+                build_container(self.base.store).get(intake.ManageCloudJob).execute(
+                    "register", self.base.config, reference_path=self.path
+                )
 
     def test_malformed_state_is_rejected(self):
         self.state = []
@@ -140,7 +156,7 @@ class IntakeTests(unittest.TestCase):
             self.manage("show")
 
     def test_http_error_does_not_echo_remote_secret(self):
-        client = intake.cloud_bridge.Client("https://example.invalid", "i" * 40)
+        client = cloudflare_client.Client("https://example.invalid", "i" * 40)
         body = io.BytesIO(b"private remote error")
         error = urllib.error.HTTPError(
             "https://example.invalid", 409, "private", email.message.Message(), body
@@ -153,7 +169,9 @@ class IntakeTests(unittest.TestCase):
 
     def test_bad_identifier_never_sent(self):
         with self.assertRaises(ResearchError):
-            intake.manage("cancel", self.base.config, job_id="../secret", client=self)
+            build_container(self.base.store).get(intake.ManageCloudJob).execute(
+                "cancel", self.base.config, job_id="../secret", client=self
+            )
         self.assertEqual(self.calls, [])
 
 
@@ -169,36 +187,39 @@ class EnqueueTests(unittest.TestCase):
         self.task = self.fixture.spec["task_id"]
         self.remote = None
         self.calls = []
-        self.morning = intake.datetime(2099, 1, 1, 8, 30, tzinfo=intake.JST)
+        self.morning = datetime(2099, 1, 1, 8, 30, tzinfo=JST)
 
     def request(self, path, payload=None):
         self.calls.append((path, payload))
         if payload is None:
             if self.remote is None:
-                raise intake.cloud_bridge.HTTPStatusError(404)
+                raise cloudflare_client.HTTPStatusError(404)
         elif not path.endswith("/cancel"):
             self.remote = payload
         return {"job": {"spec": self.remote, "status": "PENDING", "cancel_requested": False}}
 
     def enqueue(self, **kwargs):
-        return intake.enqueue(
-            self.base.store,
-            self.base.config,
-            self.project,
-            self.task,
-            commit=self.fixture.commit,
-            current=self.morning,
-            client=self,
-            **kwargs,
+        return (
+            build_container(self.base.store)
+            .get(intake.EnqueueCloudJob)
+            .execute(
+                self.base.config,
+                self.project,
+                self.task,
+                commit=self.fixture.commit,
+                current=self.morning,
+                client=self,
+                **kwargs,
+            )
         )
 
     def test_night_window_is_next_start(self):
-        start, end = intake.night_window("01:00", "06:00", self.morning)
+        start, end = night_window("01:00", "06:00", self.morning)
         self.assertEqual(start.isoformat(), "2099-01-02T01:00:00+09:00")
         self.assertEqual(end.isoformat(), "2099-01-02T06:00:00+09:00")
         early = self.morning.replace(hour=0, minute=30)
-        self.assertEqual(intake.night_window("01:00", "06:00", early)[0].day, 1)
-        start, end = intake.night_window("23:00", "05:00", self.morning)
+        self.assertEqual(night_window("01:00", "06:00", early)[0].day, 1)
+        start, end = night_window("23:00", "05:00", self.morning)
         self.assertEqual((start.day, end.day), (1, 2))
 
     def test_register_then_replay(self):
@@ -248,15 +269,18 @@ class EnqueueTests(unittest.TestCase):
             self.enqueue()
 
     def test_project_defaults_to_the_only_configured_project(self):
-        plan = intake.enqueue(
-            self.base.store,
-            self.base.config,
-            None,
-            self.task,
-            commit=self.fixture.commit,
-            current=self.morning,
-            client=self,
-            dry_run=True,
+        plan = (
+            build_container(self.base.store)
+            .get(intake.EnqueueCloudJob)
+            .execute(
+                self.base.config,
+                None,
+                self.task,
+                commit=self.fixture.commit,
+                current=self.morning,
+                client=self,
+                dry_run=True,
+            )
         )
         self.assertEqual(plan["job_id"], f"{self.project}-20990102")
 
@@ -265,11 +289,13 @@ class EnqueueTests(unittest.TestCase):
         data["projects"]["other-study"] = dict(data["projects"][self.project])
         self.base.config.write_text(json.dumps(data))
         with self.assertRaisesRegex(ResearchError, "--project-id"):
-            intake.enqueue(self.base.store, self.base.config, None, self.task, client=self)
+            build_container(self.base.store).get(intake.EnqueueCloudJob).execute(
+                self.base.config, None, self.task, client=self
+            )
         self.assertEqual(self.calls, [])
 
     def test_resolve_commit_from_local_ref(self):
-        commit = intake.resolve_commit(self.fixture.repo, "HEAD", fetch=False)
+        commit = task_repository.resolve_commit(self.fixture.repo, "HEAD", fetch=False)
         self.assertEqual(commit, self.fixture.commit)
         with self.assertRaises(ResearchError):
-            intake.resolve_commit(self.fixture.repo, "no-such-ref", fetch=False)
+            task_repository.resolve_commit(self.fixture.repo, "no-such-ref", fetch=False)

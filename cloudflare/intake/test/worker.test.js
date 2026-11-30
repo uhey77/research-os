@@ -172,7 +172,7 @@ for (const cancel of [false, true]) test('Python intake CLI and Mac HTTP adapter
   const { mf, api } = await setup(t);
   const root = new URL('../../..', import.meta.url).pathname;
   const child = spawn(root + '/.venv/bin/python', [root + '/scripts/check_cloud_bridge.py', ...(cancel ? ['--cancel'] : [])], {
-    cwd: root, env: { ...process.env, RESEARCH_OS_MAC_TOKEN: mac, RESEARCH_OS_INTAKE_TOKEN: intake }, stdio: ['pipe', 'pipe', 'pipe'],
+    cwd: root, env: { ...process.env, PYTHONPATH: root + '/tests', RESEARCH_OS_MAC_TOKEN: mac, RESEARCH_OS_INTAKE_TOKEN: intake }, stdio: ['pipe', 'pipe', 'pipe'],
   });
   t.after(() => child.kill());
   const done = new Promise((resolve, reject) => {

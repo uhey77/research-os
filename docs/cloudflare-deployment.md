@@ -34,7 +34,7 @@
 
 ローカル証拠は`.research-os/deployment/live-check-verified/`に保存。`checks.json`に各操作の結果、`fixture/`に検証用Gitリポジトリ・ローカル台帳・Daily等を保持する。最後の読み取り結果は`.research-os/deployment/verification.json`。検証用一時パスを含むため、保存物は実行再開用設定ではなく証拠として扱う。
 
-再現スクリプトは`scripts/check_cloud_deployment.py`。これは外部に検証ジョブを書き込むため通常テストには含めない。同じproject・JST日付には1件しか登録できない。再実施前に既存ジョブを確認し、応答不明時に別IDで再実行しない。
+再現スクリプトは`scripts/check_cloud_deployment.py`。これは外部に検証ジョブを書き込むため通常テストには含めない。テスト用の部品（`tests/`）を使うため、リポジトリのルートから `PYTHONPATH=tests .venv/bin/python scripts/check_cloud_deployment.py --base-url URL --secrets-file FILE --evidence-dir DIR` のように起動する。同じproject・JST日付には1件しか登録できない。再実施前に既存ジョブを確認し、応答不明時に別IDで再実行しない。
 
 ## 再配置
 
