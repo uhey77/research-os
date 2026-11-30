@@ -250,7 +250,10 @@ class CodexProcess(ICodexProcess):
         )
 
     def stop(self, process):
-        stop_group(process)
+        try:
+            stop_group(process)
+        except subprocess.TimeoutExpired as exc:
+            raise ResearchError("Codexのプロセスが止まりません") from exc
 
     def log_limit_exceeded(self, logs):
         return log_limit_exceeded(logs)

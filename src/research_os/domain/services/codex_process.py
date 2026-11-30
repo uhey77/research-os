@@ -24,7 +24,7 @@ class ICodexProcess(ABC):
 
     @abstractmethod
     def stop(self, process) -> None:
-        """プロセスグループごと止める。"""
+        """プロセスグループごと止める。止まらなければ ResearchError。"""
 
     @abstractmethod
     def log_limit_exceeded(self, logs) -> bool: ...

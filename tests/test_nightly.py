@@ -825,3 +825,12 @@ class NightlyTests(unittest.TestCase):
         record = self.store.records()[0]
         self.assertIn("実行記録が見つかりません", render_report(record))
         self.assertNotIn("数値検査", render_report(record))
+
+    def test_codex_that_does_not_stop_is_reported_as_research_error(self):
+        process = Mock(pid=12345)
+        process.wait.side_effect = subprocess.TimeoutExpired("codex", 3)
+        with (
+            patch.object(codex_process.os, "killpg"),
+            self.assertRaisesRegex(ResearchError, "止まりません"),
+        ):
+            codex_process.CodexProcess().stop(process)
