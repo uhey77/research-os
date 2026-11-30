@@ -9,11 +9,11 @@
 - Worker version：`49b01803-4ebd-463e-b9d0-ed0078c5f0d6`
 - D1：`research-os-jobs`、ID `04ea6709-cc3a-41b3-8deb-e435e20f8dff`、APAC
 - 適用migration：`0001_jobs.sql`
-- 配置設定：`cloudflare/intake/wrangler.production.jsonc`
+- 配置設定：`cloudflare/intake/wrangler.jsonc` の `env.production`（2026-11-30 に `wrangler.production.jsonc` から統合）
 - 許可project：`synthetic`だけ。Mac ID：`local-mac`
 - Workers.dev有効、preview URL・observability無効。Cronなし。
 
-通常の`wrangler.jsonc`はローカル開発向けの未設定状態を保持する。本番配置・D1操作には必ず`--config wrangler.production.jsonc`を指定する。既存のポートフォリオWorkerは変更していない。
+`wrangler.jsonc` の最上位はローカル開発向けの未設定状態、`env.production` が本番の設定。本番配置・D1操作には必ず`--env production`を指定する（D1は`--remote`も付ける）。`env.production`の`name`は最上位と同じ`research-os-intake`にしてある。消すと`research-os-intake-production`という別のWorkerとして配置され、保存済みのSecretも引き継がれない。`vars`と`d1_databases`は最上位から引き継がれないため、本番側にもすべて書く。既存のポートフォリオWorkerは変更していない。
 
 受付用・Mac用の異なるランダムSecretを配置時に設定した。ローカルの値はGit対象外の`.research-os/deployment/secrets.json`（ファイル0600、親ディレクトリ0700）に保存した。紛失すると同じ値はCloudflareから読み戻せないため、取り扱い・バックアップは別途管理する。秘密値は本書に記載しない。
 
@@ -43,8 +43,8 @@
 ```sh
 cd cloudflare/intake
 npx wrangler whoami
-npx wrangler deploy --config wrangler.production.jsonc --dry-run
-npx wrangler deploy --config wrangler.production.jsonc
+npx wrangler deploy --env production --dry-run
+npx wrangler deploy --env production
 ```
 
 通常の再配置ではCloudflareに保存済みのSecretを引き継ぐ。Secretの変更は未完了ジョブを照合した後に行う。
