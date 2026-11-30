@@ -16,27 +16,38 @@ from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.nightly.nightly_launchd import launchd_write
 
 
+class EmptyIntakeServer(ThreadingHTTPServer):
+    """空の受付APIの代わり。正しいトークンでの取得の時刻を記録する。"""
+
+    def __init__(self, secret):
+        super().__init__(("127.0.0.1", 0), EmptyIntakeHandler)
+        self.secret = secret
+        self.requests = []
+
+
+class EmptyIntakeHandler(BaseHTTPRequestHandler):
+    server: EmptyIntakeServer
+
+    def do_GET(self):
+        if self.headers.get("Authorization") != "Bearer " + self.server.secret:
+            self.send_error(401)
+            return
+        self.server.requests.append(time.monotonic())
+        body = b'{"jobs":[],"next_cursor":null}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
 def main():
-    requests = []
     secret = "synthetic-launchd-only-" * 3
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            if self.headers.get("Authorization") != "Bearer " + secret:
-                self.send_error(401)
-                return
-            requests.append(time.monotonic())
-            body = b'{"jobs":[],"next_cursor":null}'
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *args):
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = EmptyIntakeServer(secret)
+    requests = server.requests
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     label = f"com.research-os.nightly.check-{os.getpid()}"

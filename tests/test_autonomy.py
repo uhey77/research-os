@@ -25,6 +25,45 @@ from research_os.usecase.experiments.runner import Coordinator
 IMAGE = "sha256:" + "a" * 64
 
 
+class FinishedProcess:
+    """終了コード0で終わった実験プロセスの偽物。"""
+
+    identity = {"fixture": True}
+
+    def poll(self):
+        return 0
+
+
+class MetricsAdapter:
+    """各条件に metrics.json を書いて、すぐ終わる隔離実行の偽物。"""
+
+    def __init__(self, policy):
+        self.policy = policy
+
+    def authorize(self, *args):
+        pass
+
+    def spawn(self, spec, run, workspace):
+        (workspace / "runtime-policy.json").write_text(canonical(self.policy))
+        output = workspace / "output" / run["key"]
+        output.mkdir()
+        (output / "metrics.json").write_text('{"value": 2.5}')
+        return FinishedProcess()
+
+
+class LostStartAdapter:
+    """コンテナの識別子を残したまま、起動の応答が失われる隔離実行の偽物。"""
+
+    def authorize(self, *args):
+        pass
+
+    def spawn(self, spec, run, workspace):
+        (workspace / (run["key"] + ".container.json")).write_text(
+            canonical({"name": "research-os-" + "a" * 32})
+        )
+        raise OSError("start response lost")
+
+
 class DailyTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -217,25 +256,11 @@ class AutonomousTests(unittest.TestCase):
         )
 
     def test_collection_and_sync_without_reexecution(self):
-        class Process:
-            identity = {"fixture": True}
-
-            def poll(self):
-                return 0
-
-        class Adapter:
-            def authorize(inner, *args):
-                pass
-
-            def spawn(inner, spec, run, workspace):
-                (workspace / "runtime-policy.json").write_text(canonical(self.policy))
-                output = workspace / "output" / run["key"]
-                output.mkdir()
-                (output / "metrics.json").write_text('{"value": 2.5}')
-                return Process()
-
         result = (
-            build_container(self.store).get(Coordinator).with_adapter(Adapter()).execute(self.spec)
+            build_container(self.store)
+            .get(Coordinator)
+            .with_adapter(MetricsAdapter(self.policy))
+            .execute(self.spec)
         )
         with patch.object(SyncAfterImport, "execute", return_value={"status": "DONE"}):
             collected = (
@@ -272,17 +297,7 @@ class AutonomousTests(unittest.TestCase):
         self.assertIn("平均：2.5", page["content"])
 
     def test_reconcile_never_restarts_a_container(self):
-        class FailingAdapter:
-            def authorize(inner, *args):
-                pass
-
-            def spawn(inner, spec, run, workspace):
-                (workspace / (run["key"] + ".container.json")).write_text(
-                    canonical({"name": "research-os-" + "a" * 32})
-                )
-                raise OSError("start response lost")
-
-        coordinator = build_container(self.store).get(Coordinator).with_adapter(FailingAdapter())
+        coordinator = build_container(self.store).get(Coordinator).with_adapter(LostStartAdapter())
         with self.assertRaises(OSError):
             coordinator.execute(self.spec)
         attempt = coordinator.list()[0]

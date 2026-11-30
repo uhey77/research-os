@@ -1,4 +1,7 @@
-"""Explicit remote smoke check using a temporary repository and fake Codex only."""
+"""Explicit remote smoke check using a temporary repository and fake Codex only.
+
+テスト用の部品（tests/）を使うので、PYTHONPATH=tests を付けて起動する。
+"""
 
 import argparse
 import contextlib
@@ -6,20 +9,17 @@ import io
 import json
 import os
 import shutil
-import sys
 from datetime import datetime
 from pathlib import Path
 
+import test_nightly
+from research_os.controllers.cli import main
 from research_os.controllers.container import build_container
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-import test_nightly  # noqa: E402
-from research_os.controllers.cli import main  # noqa: E402
-from research_os.domain.models import task_refs  # noqa: E402
-from research_os.domain.models.validation import canonical  # noqa: E402
+from research_os.domain.models import task_refs
+from research_os.domain.models.validation import canonical
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.usecase.nightly import cloud_bridge, cloud_poll
-from test_cloud_bridge import install_task  # noqa: E402
+from test_cloud_bridge import install_task
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--base-url", required=True)

@@ -72,6 +72,70 @@ class FakeSlack:
         self.uploads.append({"path": path, "thread_ts": thread_ts, "title": title})
 
 
+class ScriptedProcess:
+    """poll() が決めた順に値を返すプロセスの偽物。"""
+
+    returncode, pid = 0, 0
+
+    def __init__(self, polls):
+        self.polls = iter(polls)
+
+    def poll(self):
+        return next(self.polls)
+
+
+class SilentSocket:
+    def send_text(self, text):
+        pass
+
+
+class AcceptingDaily:
+    """受け取ったイベントを記録して、すべて受け付ける Daily の偽物。"""
+
+    config = SimpleNamespace(channel_id=CHANNEL)
+
+    def __init__(self, accepted):
+        self.accepted = accepted
+
+    def accept(self, event):
+        self.accepted.append(event)
+        return True
+
+
+class LinkApp:
+    def socket_url(self):
+        return "wss://example.invalid/link"
+
+
+class FakeResponse:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self, limit=None):
+        return self.body
+
+
+class UploadOpener:
+    """Slackのファイルアップロードの3段階に応答し、送られたリクエストを記録する。"""
+
+    def __init__(self, requests):
+        self.requests = requests
+
+    def open(self, request, timeout=None):
+        self.requests.append(request)
+        if request.full_url.endswith("getUploadURLExternal"):
+            return FakeResponse(
+                b'{"ok":true,"upload_url":"https://files.slack.com/upload/v1/x","file_id":"F1"}'
+            )
+        return FakeResponse(b'{"ok":true}' if "slack.com/api" in request.full_url else b"")
+
+
 class StatusSlack(FakeSlack):
     """「考え中」表示に対応したSlack。errorを指定するとそのエラーコードで失敗する。"""
 
@@ -349,14 +413,8 @@ class SlackDailyTests(unittest.TestCase):
         ]
         events.write_text("".join(json.dumps(line) + "\n" for line in lines))
 
-        class Process:
-            polls, returncode, pid = iter([None, None, 0]), 0, 0
-
-            def poll(self):
-                return next(self.polls)
-
         with patch("research_os.usecase.daily.slack_daily.time.sleep"):
-            self.daily.follow(Process(), events, "1.1")
+            self.daily.follow(ScriptedProcess([None, None, 0]), events, "1.1")
         shown = self.slack.statuses[-1][2]
         self.assertEqual(shown, ["計画を読みます", "読んでいます：plan.md、b.py"])
 
@@ -962,12 +1020,8 @@ class SlackDailyTests(unittest.TestCase):
             event = self.message("x", ts, channel=channel)
             return json.dumps({"type": "events_api", "payload": {"event": event}})
 
-        class Socket:
-            def send_text(self, text):
-                pass
-
         for channel, ts in ((CHANNEL, "1.1"), ("C0SECOND", "1.2"), ("C0OTHER", "1.3")):
-            service.handle(Socket(), envelope(channel, ts))
+            service.handle(SilentSocket(), envelope(channel, ts))
         self.assertEqual([r["ts"] for r in self.daily.pending()], ["1.1"])
         self.assertEqual([r["ts"] for r in second.pending()], ["1.2"])
 
@@ -1077,22 +1131,13 @@ class SocketModeTests(unittest.TestCase):
         thread.start()
 
         accepted = []
-
-        class Daily:
-            config = SimpleNamespace(channel_id=CHANNEL)
-
-            def accept(self, event):
-                accepted.append(event)
-                return True
-
-        class App:
-            def socket_url(self):
-                return "wss://example.invalid/link"
-
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         service = Service(
-            Store(temp.name), [Daily()], App(), status_path=Path(temp.name) / "status.json"
+            Store(temp.name),
+            [AcceptingDaily(accepted)],
+            LinkApp(),
+            status_path=Path(temp.name) / "status.json",
         )
         connections = iter([client])
 
@@ -1164,34 +1209,10 @@ class ModelSettingsTests(unittest.TestCase):
 class UploadTests(unittest.TestCase):
     def test_upload_uses_external_upload_flow(self):
         requests = []
-
-        class Response:
-            def __init__(self, body):
-                self.body = body
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                return False
-
-            def read(self, limit=None):
-                return self.body
-
-        class Opener:
-            def open(self, request, timeout=None):
-                requests.append(request)
-                if request.full_url.endswith("getUploadURLExternal"):
-                    return Response(
-                        b'{"ok":true,"upload_url":"https://files.slack.com/upload/v1/x",'
-                        b'"file_id":"F1"}'
-                    )
-                return Response(b'{"ok":true}' if "slack.com/api" in request.full_url else b"")
-
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "report.html"
             path.write_text("<html>レポート</html>")
-            client = slack_api.Client("xoxb-0000000000-test", opener=Opener())
+            client = slack_api.Client("xoxb-0000000000-test", opener=UploadOpener(requests))
             client.upload(CHANNEL, path, thread_ts="1.1", title="実装レポート")
         start, send, complete = requests
         self.assertIn(b"filename=report.html", start.data)

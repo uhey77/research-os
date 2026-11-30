@@ -65,6 +65,7 @@ class ProposalTests(unittest.TestCase):
 
     def test_proposal_is_immutable(self):
         with self.assertRaises(ValueError):
+            # 不変であることを確かめるため、わざと型に反する代入をする
             self.proposal().spec_hash = "changed"  # type: ignore[misc]
 
 

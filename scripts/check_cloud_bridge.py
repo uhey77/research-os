@@ -1,25 +1,25 @@
-"""Local Miniflare integration helper. Only a synthetic executable, never real Codex."""
+"""Local Miniflare integration helper. Only a synthetic executable, never real Codex.
+
+テスト用の部品（tests/）を使うので、PYTHONPATH=tests を付けて起動する。
+"""
 
 import contextlib
 import io
 import json
 import sys
 from datetime import datetime
-from pathlib import Path
 
+import test_nightly
+from research_os.controllers.cli import main
 from research_os.controllers.container import build_container
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-import test_nightly  # noqa: E402
-from research_os.controllers.cli import main  # noqa: E402
-from research_os.domain.models import task_refs  # noqa: E402
-from research_os.domain.models.nightly_job.repository import (  # noqa: E402
+from research_os.domain.models import task_refs
+from research_os.domain.models.nightly_job.repository import (
     INightlyJobQueryRepository,
 )
-from research_os.domain.models.validation import canonical  # noqa: E402
+from research_os.domain.models.validation import canonical
 from research_os.usecase.nightly import cloud_bridge, cloud_poll
-from test_cloud_bridge import install_task  # noqa: E402
-from test_nightly_service import register_in_daily  # noqa: E402
+from test_cloud_bridge import install_task
+from test_nightly_service import register_in_daily
 
 fixture = test_nightly.NightlyTests()
 fixture.setUp()
