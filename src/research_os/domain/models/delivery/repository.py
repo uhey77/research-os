@@ -61,3 +61,19 @@ class IDeliveryQueryService(ABC):
     @abstractmethod
     def find_all(self) -> list[dict]:
         """登録順。"""
+
+
+class IDestinationBindingRepository(ABC):
+    """送信先の別名と、その中身（Notionのdata source・研究ページ、Slackのワークスペース）の対応。"""
+
+    @abstractmethod
+    def find_config(self, destination) -> str | None:
+        """登録済みの設定（正規化したJSON）。"""
+
+    @abstractmethod
+    def add(self, destination, config) -> None: ...
+
+
+class IDestinationBindingQueryRepository(ABC):
+    @abstractmethod
+    def find_config(self, destination) -> str | None: ...

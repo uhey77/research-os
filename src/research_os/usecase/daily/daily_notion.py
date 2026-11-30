@@ -7,8 +7,8 @@ from injector import inject
 from research_os.domain.models.delivery.repository import IDeliveryQueryService
 from research_os.domain.models.state_store import IStateStore
 from research_os.infrastructures.git import nightly_branch
-from research_os.infrastructures.notion.notion_http import deliver
 from research_os.usecase.daily.daily import DAILY_PROJECT
+from research_os.usecase.delivery.deliver_to_notion import DeliverToNotion
 from research_os.usecase.delivery.sync import immediate_config
 from research_os.usecase.nightly.codex_runner import ReportNightlyJob
 
@@ -16,10 +16,15 @@ from research_os.usecase.nightly.codex_runner import ReportNightlyJob
 class PublishDailyToNotion:
     @inject
     def __init__(
-        self, store: IStateStore, report: ReportNightlyJob, deliveries: IDeliveryQueryService
+        self,
+        store: IStateStore,
+        report: ReportNightlyJob,
+        deliver: DeliverToNotion,
+        deliveries: IDeliveryQueryService,
     ):
         self.store = store
         self.report = report
+        self.deliver = deliver
         self.deliveries = deliveries
 
     def execute(self, job_id):
@@ -30,8 +35,7 @@ class PublishDailyToNotion:
             return None
         job = self.report.execute(job_id, refresh=True)
         saved = job["result"]["daily"]
-        result = deliver(
-            store,
+        result = self.deliver.execute(
             DAILY_PROJECT,
             saved["experiment_id"],
             config["notion_destination"],

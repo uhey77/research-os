@@ -8,6 +8,8 @@ from research_os.domain.models.delivery.delivery import Delivery, DeliveryAttemp
 from research_os.domain.models.delivery.repository import (
     IDeliveryQueryService,
     IDeliveryRepository,
+    IDestinationBindingQueryRepository,
+    IDestinationBindingRepository,
     IExternalObjectRepository,
 )
 from research_os.domain.models.errors import ResearchError
@@ -226,3 +228,32 @@ class SqliteDeliveryQueryService(IDeliveryQueryService):
                     "SELECT event_id FROM outbox ORDER BY created_at, event_id"
                 ).fetchall()
             ]
+
+
+def _find_binding(db, destination):
+    row = db.execute(
+        "SELECT config_json FROM destination_bindings WHERE destination=?", (destination,)
+    ).fetchone()
+    return row[0] if row else None
+
+
+class SqliteDestinationBindingRepository(IDestinationBindingRepository):
+    def __init__(self, db):
+        self.db = db
+
+    def find_config(self, destination):
+        return _find_binding(self.db, destination)
+
+    def add(self, destination, config):
+        self.db.execute(
+            "INSERT OR IGNORE INTO destination_bindings VALUES (?,?)", (destination, config)
+        )
+
+
+class SqliteDestinationBindingQueryRepository(IDestinationBindingQueryRepository):
+    def __init__(self, store):
+        self.store = store
+
+    def find_config(self, destination):
+        with self.store.connection() as db:
+            return _find_binding(db, destination)

@@ -3,7 +3,10 @@
 from injector import Binder, Injector, Module
 
 from research_os.domain.models.clock import IClock
-from research_os.domain.models.delivery.repository import IDeliveryQueryService
+from research_os.domain.models.delivery.repository import (
+    IDeliveryQueryService,
+    IDestinationBindingQueryRepository,
+)
 from research_os.domain.models.experiment.repository import (
     IExecutionAttemptQueryRepository,
     IProposalQueryRepository,
@@ -13,7 +16,10 @@ from research_os.domain.models.nightly_job.repository import INightlyJobQueryRep
 from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 from research_os.infrastructures.clock import SystemClock
-from research_os.infrastructures.sqlite.delivery_repository import SqliteDeliveryQueryService
+from research_os.infrastructures.sqlite.delivery_repository import (
+    SqliteDeliveryQueryService,
+    SqliteDestinationBindingQueryRepository,
+)
 from research_os.infrastructures.sqlite.experiment_repository import (
     SqliteExecutionAttemptQueryRepository,
     SqliteProposalQueryRepository,
@@ -40,6 +46,10 @@ class StateModule(Module):
         binder.bind(IUnitOfWorkFactory, to=SqliteUnitOfWorkFactory(self.store))
         binder.bind(INightlyJobQueryRepository, to=SqliteNightlyJobQueryRepository(self.store))
         binder.bind(IDeliveryQueryService, to=SqliteDeliveryQueryService(self.store))
+        binder.bind(
+            IDestinationBindingQueryRepository,
+            to=SqliteDestinationBindingQueryRepository(self.store),
+        )
         binder.bind(IProposalQueryRepository, to=SqliteProposalQueryRepository(self.store))
         binder.bind(IReservationQueryRepository, to=SqliteReservationQueryRepository(self.store))
         binder.bind(

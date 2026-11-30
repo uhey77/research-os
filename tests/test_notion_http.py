@@ -12,18 +12,19 @@ from uuid import uuid4
 import test_dcld_unit_comparison
 import test_notion_export
 from research_os.controllers.cli import main
+from research_os.controllers.container import build_container
 from research_os.infrastructures.notion.notion_http import (
     Client,
     NotionFailure,
-    deliver,
     report_blocks,
 )
 from research_os.research.multilingual_embedding_geometry.dcld_unit_comparison import (
     load_dcld_unit_comparison,
 )
 from research_os.usecase.daily import daily
+from research_os.usecase.delivery.deliver_to_notion import DeliverToNotion
 from research_os.usecase.delivery.outbox import Outbox
-from research_os.usecase.delivery.sync import after_import
+from research_os.usecase.delivery.sync import NotifySlack, SyncAfterImport, after_import
 
 
 class FakeNotion:
@@ -118,15 +119,18 @@ class NotionHttpTests(unittest.TestCase):
         self.client = FakeNotion(self.source)
 
     def send(self, attachment=None):
-        return deliver(
-            self.store,
-            "dclg",
-            "DCLG-2026-09-20-UNIT-COMPARISON",
-            "notion:test",
-            self.source,
-            self.research,
-            self.client,
-            attachment=attachment,
+        return (
+            build_container(self.store)
+            .get(DeliverToNotion)
+            .execute(
+                "dclg",
+                "DCLG-2026-09-20-UNIT-COMPARISON",
+                "notion:test",
+                self.source,
+                self.research,
+                self.client,
+                attachment=attachment,
+            )
         )
 
     def report(self, page_id):
@@ -255,7 +259,7 @@ class NotionHttpTests(unittest.TestCase):
         self.assertNotIn(str(self.store.root), json.dumps(blocks))
 
     def test_disabled_hook_has_no_network(self):
-        with patch("research_os.infrastructures.notion.notion_http.deliver") as send:
+        with patch.object(DeliverToNotion, "execute") as send:
             self.assertEqual(after_import(self.store, self.record)["status"], "NOT_CONFIGURED")
             send.assert_not_called()
 
@@ -268,20 +272,17 @@ class NotionHttpTests(unittest.TestCase):
         }
         (self.store.root / "immediate-sync.json").write_text(json.dumps(config))
         with (
-            patch(
-                "research_os.infrastructures.notion.notion_http.deliver",
-                return_value={"status": "UNKNOWN"},
-            ),
-            patch("research_os.usecase.delivery.sync.notify") as notify,
+            patch.object(DeliverToNotion, "execute", return_value={"status": "UNKNOWN"}),
+            patch.object(NotifySlack, "execute") as notify,
         ):
             self.assertEqual(after_import(self.store, self.record)["status"], "NOTION_PENDING")
             notify.assert_not_called()
         self.assertEqual(Outbox(self.store).list(), [])
 
     def test_import_cli_invokes_sync_after_local_commit(self):
-        def check(store, record):
+        def check(record):
             self.assertTrue(
-                any(r["snapshot_hash"] == record["snapshot_hash"] for r in store.records())
+                any(r["snapshot_hash"] == record["snapshot_hash"] for r in fixture.store.records())
             )
             return {"status": "NOTION_PENDING"}
 
@@ -290,7 +291,7 @@ class NotionHttpTests(unittest.TestCase):
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         with (
-            patch("research_os.controllers.cli.after_import", side_effect=check),
+            patch.object(SyncAfterImport, "execute", side_effect=check),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             code = main(

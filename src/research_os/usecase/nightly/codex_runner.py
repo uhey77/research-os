@@ -36,7 +36,7 @@ from research_os.infrastructures.git.nightly_branch import (
     saved_report,
 )
 from research_os.usecase.daily import daily
-from research_os.usecase.delivery import sync
+from research_os.usecase.delivery.sync import SyncAfterImport
 from research_os.usecase.experiments import autonomy
 from research_os.usecase.nightly.advance_nightly_job import AdvanceNightlyJob
 from research_os.usecase.nightly.claim_nightly_job import ClaimNightlyJob
@@ -504,11 +504,13 @@ class ReportNightlyJob:
         jobs: INightlyJobQueryRepository,
         advance: AdvanceNightlyJob,
         save_report: SaveNightlyReport,
+        sync_after_import: SyncAfterImport,
     ):
         self.store = store
         self.jobs = jobs
         self.advance = advance
         self.save_report = save_report
+        self.sync_after_import = sync_after_import
 
     def execute(self, job_id, *, publish=False, refresh=False):
         store = self.store
@@ -533,8 +535,8 @@ class ReportNightlyJob:
             ]
             if len(records) != 1:
                 raise ResearchError("作成済みDailyを照合できません")
-            saved["sync"] = sync.after_import(
-                store, records[0], attachment=saved_report(job["result"].get("directory"))
+            saved["sync"] = self.sync_after_import.execute(
+                records[0], attachment=saved_report(job["result"].get("directory"))
             )
             return save_daily(job_id, job["status"], saved)
         result = job["result"]

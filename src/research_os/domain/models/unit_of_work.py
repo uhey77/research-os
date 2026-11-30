@@ -5,6 +5,7 @@ from abc import ABC, abstractmethod
 from research_os.domain.models.cloud_bridge.repository import ICloudBridgeRepository
 from research_os.domain.models.delivery.repository import (
     IDeliveryRepository,
+    IDestinationBindingRepository,
     IExternalObjectRepository,
 )
 from research_os.domain.models.experiment.repository import (
@@ -23,6 +24,7 @@ class IUnitOfWork(ABC):
     cloud_bridge: ICloudBridgeRepository
     deliveries: IDeliveryRepository
     external_objects: IExternalObjectRepository
+    destination_bindings: IDestinationBindingRepository
     import_records: IImportRecordRepository
     executions: IExecutionAttemptRepository
     proposals: IProposalRepository

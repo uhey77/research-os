@@ -6,7 +6,10 @@ from pathlib import Path
 
 from research_os.controllers.container import build_container
 from research_os.domain.models.clock import IClock
-from research_os.domain.models.delivery.repository import IDeliveryQueryService
+from research_os.domain.models.delivery.repository import (
+    IDeliveryQueryService,
+    IDestinationBindingQueryRepository,
+)
 from research_os.domain.models.experiment.repository import (
     IExecutionAttemptQueryRepository,
     IProposalQueryRepository,
@@ -19,11 +22,20 @@ from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.daily.daily_notion import PublishDailyToNotion
 from research_os.usecase.delivery.acknowledge_webhook import AcknowledgeWebhook
 from research_os.usecase.delivery.claim_delivery import ClaimDelivery
+from research_os.usecase.delivery.deliver_to_notion import DeliverToNotion
 from research_os.usecase.delivery.enqueue_delivery import EnqueueDelivery
+from research_os.usecase.delivery.export_to_notion import ExportToNotion
 from research_os.usecase.delivery.finish_delivery import FinishDelivery
 from research_os.usecase.delivery.recover_deliveries import RecoverDeliveries
 from research_os.usecase.delivery.resolve_delivery import ResolveDelivery
 from research_os.usecase.delivery.retry_delivery import RetryDelivery
+from research_os.usecase.delivery.send_to_slack import SendToSlack
+from research_os.usecase.delivery.sync import (
+    ConfigureImmediateSync,
+    NotifySlack,
+    PrepareSync,
+    SyncAfterImport,
+)
 from research_os.usecase.experiments.check_proposal import CheckProposal
 from research_os.usecase.experiments.register_proposal import RegisterProposal
 from research_os.usecase.experiments.reserve_experiment_time import ReserveExperimentTime
@@ -47,6 +59,13 @@ from research_os.usecase.nightly.revise_nightly_job import ReviseNightlyJob
 from research_os.usecase.nightly.save_nightly_report import SaveNightlyReport
 
 USECASES = [
+    DeliverToNotion,
+    ExportToNotion,
+    SendToSlack,
+    ConfigureImmediateSync,
+    NotifySlack,
+    PrepareSync,
+    SyncAfterImport,
     PublishDailyToNotion,
     PublishNightlyDaily,
     ResolveCloudJob,
@@ -81,6 +100,7 @@ PORTS = [
     IUnitOfWorkFactory,
     INightlyJobQueryRepository,
     IDeliveryQueryService,
+    IDestinationBindingQueryRepository,
     IProposalQueryRepository,
     IReservationQueryRepository,
     IExecutionAttemptQueryRepository,

@@ -7,16 +7,17 @@ from pathlib import Path
 from unittest.mock import patch
 
 import test_experiments
+from research_os.controllers.container import build_container
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.record_import import load_import
 from research_os.domain.models.validation import canonical, digest
 from research_os.domain.services.reports import render_report
 from research_os.infrastructures.docker.docker_runner import DockerAdapter
 from research_os.infrastructures.git.nightly_branch import git
-from research_os.infrastructures.notion.notion_export import export_notion
 from research_os.infrastructures.slack.slack import message
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.daily import daily
+from research_os.usecase.delivery.export_to_notion import ExportToNotion
 from research_os.usecase.experiments import autonomy
 from research_os.usecase.experiments.runner import Coordinator
 
@@ -37,13 +38,16 @@ class DailyTests(unittest.TestCase):
         record = self.store.records()[0]
         self.assertEqual(record["record_type"], "DAILY")
         self.assertNotIn("平均：", render_report(record))
-        exported = export_notion(
-            self.store,
-            "research-daily",
-            "DAILY-2026-09-22",
-            "notion:test",
-            "11111111-2222-4333-8444-555555555555",
-            "66666666-2222-4333-8444-555555555555",
+        exported = (
+            build_container(self.store)
+            .get(ExportToNotion)
+            .execute(
+                "research-daily",
+                "DAILY-2026-09-22",
+                "notion:test",
+                "11111111-2222-4333-8444-555555555555",
+                "66666666-2222-4333-8444-555555555555",
+            )
         )
         props = exported["request"]["pages"][0]["properties"]
         self.assertEqual(props["Explanation"], "実験")
@@ -216,13 +220,16 @@ class AutonomousTests(unittest.TestCase):
         self.assertIn("自動実験", render_report(record))
         self.assertNotIn("実験は実行していません", render_report(record))
         self.store.verify(record)
-        exported = export_notion(
-            self.store,
-            self.spec["project_id"],
-            self.spec["experiment_id"],
-            "notion:test",
-            "11111111-2222-4333-8444-555555555555",
-            "66666666-2222-4333-8444-555555555555",
+        exported = (
+            build_container(self.store)
+            .get(ExportToNotion)
+            .execute(
+                self.spec["project_id"],
+                self.spec["experiment_id"],
+                "notion:test",
+                "11111111-2222-4333-8444-555555555555",
+                "66666666-2222-4333-8444-555555555555",
+            )
         )
         page = exported["request"]["pages"][0]
         self.assertEqual(page["properties"]["Explanation"], "実験")

@@ -6,11 +6,12 @@ from pathlib import Path
 
 import test_dcld_unit_comparison
 from research_os.controllers.cli import main
+from research_os.controllers.container import build_container
 from research_os.domain.models.errors import ResearchError
-from research_os.infrastructures.notion.notion_export import export_notion
 from research_os.research.multilingual_embedding_geometry.dcld_unit_comparison import (
     load_dcld_unit_comparison,
 )
+from research_os.usecase.delivery.export_to_notion import ExportToNotion
 from research_os.usecase.delivery.outbox import Outbox
 
 
@@ -26,13 +27,16 @@ class NotionExportTests(unittest.TestCase):
         self.research_id = "66666666-2222-4333-8444-555555555555"
 
     def export(self, source_id=None, research_id=None):
-        return export_notion(
-            self.store,
-            "dclg",
-            "DCLG-2026-09-20-UNIT-COMPARISON",
-            "notion:test",
-            source_id or self.source_id,
-            research_id or self.research_id,
+        return (
+            build_container(self.store)
+            .get(ExportToNotion)
+            .execute(
+                "dclg",
+                "DCLG-2026-09-20-UNIT-COMPARISON",
+                "notion:test",
+                source_id or self.source_id,
+                research_id or self.research_id,
+            )
         )
 
     def test_export_is_repeatable_without_claiming_delivery(self):

@@ -6,9 +6,11 @@ from email.message import Message
 from unittest.mock import patch
 
 import test_outbox
+from research_os.controllers.container import build_container
 from research_os.domain.models.errors import ResearchError
 from research_os.infrastructures.net import NoRedirect
-from research_os.infrastructures.slack.slack import configure, post, send_one
+from research_os.infrastructures.slack.slack import configure, post
+from research_os.usecase.delivery.send_to_slack import SendToSlack
 from research_os.usecase.records.backup import create_backup
 
 URL = "https://hooks.slack.com/services/T123/B123/secret"
@@ -28,8 +30,13 @@ class SlackTests(unittest.TestCase):
             "research_os.infrastructures.slack.slack.post",
             return_value=("SUCCEEDED", "HTTP 200 / ok", 0),
         ) as send:
-            self.assertEqual(send_one(self.store, "slack:test")["status"], "SUCCEEDED")
-            self.assertFalse(send_one(self.store, "slack:test")["sent"])
+            self.assertEqual(
+                build_container(self.store).get(SendToSlack).execute("slack:test")["status"],
+                "SUCCEEDED",
+            )
+            self.assertFalse(
+                build_container(self.store).get(SendToSlack).execute("slack:test")["sent"]
+            )
             send.assert_called_once()
             self.assertNotIn(str(self.store.root), send.call_args.args[1].decode())
         item = self.fixture.outbox.list()[0]
@@ -41,8 +48,13 @@ class SlackTests(unittest.TestCase):
         with patch(
             "research_os.infrastructures.slack.slack.post", return_value=("UNKNOWN", "timeout", 0)
         ) as send:
-            self.assertEqual(send_one(self.store, "slack:test")["status"], "UNKNOWN")
-            self.assertFalse(send_one(self.store, "slack:test")["sent"])
+            self.assertEqual(
+                build_container(self.store).get(SendToSlack).execute("slack:test")["status"],
+                "UNKNOWN",
+            )
+            self.assertFalse(
+                build_container(self.store).get(SendToSlack).execute("slack:test")["sent"]
+            )
             send.assert_called_once()
 
     def test_destination_cannot_change(self):

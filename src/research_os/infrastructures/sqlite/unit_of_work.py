@@ -4,6 +4,7 @@ from research_os.domain.models.unit_of_work import IUnitOfWork, IUnitOfWorkFacto
 from research_os.infrastructures.sqlite.cloud_bridge_repository import SqliteCloudBridgeRepository
 from research_os.infrastructures.sqlite.delivery_repository import (
     SqliteDeliveryRepository,
+    SqliteDestinationBindingRepository,
     SqliteExternalObjectRepository,
 )
 from research_os.infrastructures.sqlite.experiment_repository import (
@@ -33,6 +34,7 @@ class SqliteUnitOfWork(IUnitOfWork):
         self.cloud_bridge = SqliteCloudBridgeRepository(self.db)
         self.deliveries = SqliteDeliveryRepository(self.db)
         self.external_objects = SqliteExternalObjectRepository(self.db)
+        self.destination_bindings = SqliteDestinationBindingRepository(self.db)
         self.import_records = SqliteImportRecordRepository(self.db, self.store)
         self.executions = SqliteExecutionAttemptRepository(self.db)
         self.proposals = SqliteProposalRepository(self.db)

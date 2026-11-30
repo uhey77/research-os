@@ -22,17 +22,23 @@ from research_os.domain.services.reports import render_context
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git import task_repository
-from research_os.infrastructures.notion.notion_export import export_notion
 from research_os.infrastructures.notion.notion_http import configure as configure_notion
 from research_os.infrastructures.slack import slack_api
-from research_os.infrastructures.slack.slack import configure, send_one
+from research_os.infrastructures.slack.slack import configure
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.daily import daily, daily_launchd, slack_daily
 from research_os.usecase.delivery.enqueue_delivery import EnqueueDelivery
+from research_os.usecase.delivery.export_to_notion import ExportToNotion
 from research_os.usecase.delivery.recover_deliveries import RecoverDeliveries
 from research_os.usecase.delivery.resolve_delivery import ResolveDelivery
 from research_os.usecase.delivery.retry_delivery import RetryDelivery
-from research_os.usecase.delivery.sync import after_import, configure_immediate, notify, prepare
+from research_os.usecase.delivery.send_to_slack import SendToSlack
+from research_os.usecase.delivery.sync import (
+    ConfigureImmediateSync,
+    NotifySlack,
+    PrepareSync,
+    SyncAfterImport,
+)
 from research_os.usecase.experiments import autonomy
 from research_os.usecase.experiments.check_proposal import CheckProposal
 from research_os.usecase.experiments.register_proposal import RegisterProposal
@@ -165,7 +171,7 @@ def _imported(store, record, created):
         "report": str(Path(record["artifact_path"]) / "report.md"),
     }
     try:
-        result["sync"] = after_import(store, record)
+        result["sync"] = _use(store, SyncAfterImport).execute(record)
     except ResearchError, OSError, ValueError, KeyError:
         result["sync"] = {
             "status": "PENDING",
@@ -269,8 +275,7 @@ def _add_delivery(commands):
     exporter.add_argument("--data-source-id", required=True)
     exporter.add_argument("--research-page-id", required=True, help="関連づける研究ページのID")
     exporter.set_defaults(
-        handler=lambda store, args: export_notion(
-            store,
+        handler=lambda store, args: _use(store, ExportToNotion).execute(
             args.project_id,
             args.experiment_id,
             args.destination,
@@ -297,7 +302,9 @@ def _add_delivery(commands):
     )
     sender = slack_actions.add_parser("send", help="送信待ちを最大1件投稿（通信あり）")
     sender.add_argument("--destination", required=True)
-    sender.set_defaults(handler=lambda store, args: send_one(store, args.destination))
+    sender.set_defaults(
+        handler=lambda store, args: _use(store, SendToSlack).execute(args.destination)
+    )
     tokens = slack_actions.add_parser(
         "daily-configure", help="Slack Daily用のBot・Appトークンを非表示入力で保存（通信あり）"
     )
@@ -336,8 +343,7 @@ def _add_delivery(commands):
     plan.add_argument("--research-page-id", required=True)
     plan.add_argument("--slack-destination", required=True)
     plan.set_defaults(
-        handler=lambda store, args: prepare(
-            store,
+        handler=lambda store, args: _use(store, PrepareSync).execute(
             args.notion_destination,
             args.data_source_id,
             args.research_page_id,
@@ -348,7 +354,9 @@ def _add_delivery(commands):
     notification.add_argument("event_id")
     notification.add_argument("--notion-destination", required=True)
     notification.set_defaults(
-        handler=lambda store, args: notify(store, args.event_id, args.notion_destination)
+        handler=lambda store, args: _use(store, NotifySlack).execute(
+            args.event_id, args.notion_destination
+        )
     )
     immediate = sync_actions.add_parser("enable-immediate", help="対応形式の登録直後同期を有効化")
     immediate.add_argument("--notion-destination", required=True)
@@ -356,8 +364,7 @@ def _add_delivery(commands):
     immediate.add_argument("--research-page-id", required=True)
     immediate.add_argument("--slack-destination", required=True)
     immediate.set_defaults(
-        handler=lambda store, args: configure_immediate(
-            store,
+        handler=lambda store, args: _use(store, ConfigureImmediateSync).execute(
             args.notion_destination,
             args.data_source_id,
             args.research_page_id,
@@ -377,7 +384,7 @@ def sync_latest(store, args):
     record = store.latest(args.project_id, args.experiment_id)
     if record is None:
         raise ResearchError("取り込み済みの実験がありません")
-    return after_import(store, record)
+    return _use(store, SyncAfterImport).execute(record)
 
 
 def _disable(store, name):

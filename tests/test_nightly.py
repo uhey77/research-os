@@ -25,9 +25,10 @@ from research_os.domain.models.validation import canonical, digest
 from research_os.domain.services.reports import render_report
 from research_os.infrastructures.codex import codex_process
 from research_os.infrastructures.git import nightly_branch, vcs
-from research_os.infrastructures.notion.notion_export import export_notion
 from research_os.infrastructures.notion.notion_http import report_blocks, shape
 from research_os.infrastructures.sqlite.store import Store
+from research_os.usecase.delivery.export_to_notion import ExportToNotion
+from research_os.usecase.delivery.sync import SyncAfterImport
 from research_os.usecase.experiments.runner import Coordinator
 from research_os.usecase.nightly import codex_runner
 from research_os.usecase.nightly.nightly_jobs import NightlyJobs
@@ -582,9 +583,7 @@ class NightlyTests(unittest.TestCase):
             .get(codex_runner.ReportNightlyJob)
             .execute(self.spec["job_id"])
         )
-        with patch(
-            "research_os.usecase.delivery.sync.after_import", return_value={"status": "DONE"}
-        ) as sync:
+        with patch.object(SyncAfterImport, "execute", return_value={"status": "DONE"}) as sync:
             published = (
                 build_container(self.store)
                 .get(codex_runner.ReportNightlyJob)
@@ -718,13 +717,16 @@ class NightlyTests(unittest.TestCase):
             summary["planning"]["brief"]["next_actions"][0],
         ):
             self.assertNotIn(removed, text)
-        exported = export_notion(
-            self.store,
-            "research-daily",
-            record["spec"]["experiment_id"],
-            "notion:test",
-            "11111111-2222-4333-8444-555555555555",
-            "66666666-2222-4333-8444-555555555555",
+        exported = (
+            build_container(self.store)
+            .get(ExportToNotion)
+            .execute(
+                "research-daily",
+                record["spec"]["experiment_id"],
+                "notion:test",
+                "11111111-2222-4333-8444-555555555555",
+                "66666666-2222-4333-8444-555555555555",
+            )
         )
         page = exported["request"]["pages"][0]
         self.assertEqual(page["properties"]["Explanation"], "実験")

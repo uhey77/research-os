@@ -2,26 +2,24 @@
 
 import getpass
 import http.client
-import json
 import re
 import urllib.error
 import urllib.request
 
 from research_os.domain.models.errors import ResearchError
-from research_os.domain.models.validation import canonical, digest
+from research_os.domain.models.validation import canonical
 from research_os.infrastructures import net
 from research_os.infrastructures.config import credentials
 from research_os.infrastructures.files import atomic_write
-from research_os.usecase.delivery.outbox import Outbox
 
 
-def _secret_path(store, destination):
+def webhook_secret_path(store, destination):
     if not re.fullmatch(r"slack:[A-Za-z0-9_-]{1,64}", destination):
         raise ResearchError("Slackの送信先名が不正です")
     return credentials.secret_path(store, destination.replace(":", "-") + ".webhook")
 
 
-def _validate(url, team_id):
+def validate_webhook(url, team_id):
     if not re.fullmatch(
         r"https://hooks\.slack\.com/services/" + re.escape(team_id) + r"/[A-Za-z0-9]+/[A-Za-z0-9]+",
         url,
@@ -30,11 +28,11 @@ def _validate(url, team_id):
 
 
 def configure(store, destination, team_id, channel_id, url=None):
-    path = _secret_path(store, destination)
+    path = webhook_secret_path(store, destination)
     if not re.fullmatch(r"T[A-Z0-9]+", team_id) or not re.fullmatch(r"C[A-Z0-9]+", channel_id):
         raise ResearchError("Slackのワークスペース・チャンネルIDが不正です")
     url = (url if url is not None else getpass.getpass("Incoming Webhook URL（非表示）: ")).strip()
-    _validate(url, team_id)
+    validate_webhook(url, team_id)
     binding = canonical({"service": "slack", "team_id": team_id, "channel_id": channel_id})
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -95,40 +93,3 @@ def message(event):
         f"Event: {event['event_id']}"
     )
     return {"text": text, "mrkdwn": False, "unfurl_links": False, "unfurl_media": False}
-
-
-def send_one(store, destination, *, event_id=None, notion_url=None):
-    url = credentials.read_secret(
-        _secret_path(store, destination),
-        label="Webhookファイル",
-        missing="Webhook未設定です。slack configureを実行してください",
-    )
-    with store.connection() as db:
-        row = db.execute(
-            "SELECT config_json FROM destination_bindings WHERE destination=?", (destination,)
-        ).fetchone()
-    if not row:
-        raise ResearchError("送信先の登録がありません")
-    config = json.loads(row[0])
-    _validate(url, config["team_id"])
-    ledger = Outbox(store)
-    event = ledger.claim(destination, event_id=event_id)
-    if event is None:
-        return {"sent": False, "reason": "送信可能なPENDINGなし"}
-    payload = message(event)
-    if notion_url:
-        payload["text"] += "\nNotion: " + notion_url
-    body = canonical(payload).encode()
-    outcome, detail, delay = post(url, body)
-    detail += "; request_sha256=" + digest(body)
-    if outcome == "SUCCEEDED":
-        result = ledger.acknowledge_webhook(event["event_id"], event["attempt_token"], detail)
-    else:
-        result = ledger.finish(
-            event["event_id"], event["attempt_token"], outcome, detail=detail, retry_after=delay
-        )
-    return {
-        "event_id": event["event_id"],
-        "status": result["status"],
-        "external_id": result["external_id"],
-    }
