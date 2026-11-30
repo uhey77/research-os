@@ -30,8 +30,8 @@ from research_os.infrastructures.slack.slack import configure
 from research_os.infrastructures.sqlite.backup import create_backup, restore_backup
 from research_os.infrastructures.sqlite.store import Store
 from research_os.research.base import StudyPorts
-from research_os.usecase.daily import slack_daily
 from research_os.usecase.daily.daily import BuildDaily
+from research_os.usecase.daily.morning_report import morning_text
 from research_os.usecase.delivery.enqueue_delivery import EnqueueDelivery
 from research_os.usecase.delivery.export_to_notion import ExportToNotion
 from research_os.usecase.delivery.recover_deliveries import RecoverDeliveries
@@ -689,7 +689,7 @@ def morning_preview(store, args):
         for j in (job.to_dict() for job in _use(store, INightlyJobQueryRepository).find_all())
         if j["project_id"] == args.project_id and j["scheduled_date"] == args.day
     ]
-    return {"text": slack_daily.morning_text(args.day, jobs[-1] if jobs else None)}
+    return {"text": morning_text(args.day, jobs[-1] if jobs else None)}
 
 
 def task_reference(store, args):

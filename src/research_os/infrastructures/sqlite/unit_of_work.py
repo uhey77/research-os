@@ -2,6 +2,7 @@
 
 from research_os.domain.models.unit_of_work import IUnitOfWork, IUnitOfWorkFactory
 from research_os.infrastructures.sqlite.cloud_bridge_repository import SqliteCloudBridgeRepository
+from research_os.infrastructures.sqlite.daily_repository import SqliteDailyRepository
 from research_os.infrastructures.sqlite.delivery_repository import (
     SqliteDeliveryRepository,
     SqliteDestinationBindingRepository,
@@ -39,6 +40,7 @@ class SqliteUnitOfWork(IUnitOfWork):
         self.executions = SqliteExecutionAttemptRepository(self.db)
         self.proposals = SqliteProposalRepository(self.db)
         self.reservations = SqliteReservationRepository(self.db)
+        self.daily = SqliteDailyRepository(self.db)
         return self
 
     def commit(self):

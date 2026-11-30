@@ -4,6 +4,8 @@ from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.nightly_job.spec import validate
 from research_os.domain.models.validation import identifier
 
+# Task本文のうち、Slack Dailyで本人と決める項目。
+TASK_FIELDS = ("objective", "rationale", "acceptance_criteria")
 BODY_FIELDS = {
     "schema_version",
     "project_id",

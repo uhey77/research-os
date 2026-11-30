@@ -21,6 +21,10 @@ class ICodexProcess(ABC):
         """APIキーなどを除いた環境で、新しいプロセスグループとして起動する。"""
 
     @abstractmethod
+    def start_chat(self, executable, repository, directory, model, *, stdin, stdout, stderr):
+        """Slack Dailyの壁打ち用に、読み取り専用で研究リポジトリを読むCodexを起動する。"""
+
+    @abstractmethod
     def stop(self, process) -> None:
         """プロセスグループごと止める。"""
 

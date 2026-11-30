@@ -3,6 +3,7 @@
 from injector import Binder, CallableProvider, Injector, Module
 
 from research_os.domain.models.clock import IClock
+from research_os.domain.models.daily.repository import IDailyQueryRepository
 from research_os.domain.models.delivery.repository import (
     IDeliveryQueryService,
     IDestinationBindingQueryRepository,
@@ -24,6 +25,7 @@ from research_os.domain.services.git_reader import IGitReader
 from research_os.domain.services.intake_api import IIntakeApi
 from research_os.domain.services.nightly_branch import INightlyBranch
 from research_os.domain.services.notion import INotion
+from research_os.domain.services.research_repository import IResearchRepository
 from research_os.domain.services.slack_webhook import ISlackWebhook
 from research_os.domain.services.task_repository import ITaskRepository
 from research_os.infrastructures.clock import SystemClock
@@ -35,10 +37,12 @@ from research_os.infrastructures.files import AtomicFileWriter
 from research_os.infrastructures.git.experiment_sources import GitExperimentSources
 from research_os.infrastructures.git.experiment_workspace import GitExperimentWorkspace
 from research_os.infrastructures.git.nightly_branch import GitNightlyBranch
+from research_os.infrastructures.git.research_repo import GitResearchRepository
 from research_os.infrastructures.git.task_repository import GitTaskRepository
 from research_os.infrastructures.git.vcs import GitReader
 from research_os.infrastructures.notion.notion_http import NotionPages
 from research_os.infrastructures.slack.slack import SlackWebhook
+from research_os.infrastructures.sqlite.daily_repository import SqliteDailyQueryRepository
 from research_os.infrastructures.sqlite.delivery_repository import (
     SqliteDeliveryQueryService,
     SqliteDestinationBindingQueryRepository,
@@ -71,6 +75,8 @@ class StateModule(Module):
         binder.bind(IExperimentSources, to=GitExperimentSources())
         binder.bind(IExperimentWorkspace, to=GitExperimentWorkspace(files))
         binder.bind(INightlyBranch, to=GitNightlyBranch())
+        binder.bind(IResearchRepository, to=GitResearchRepository())
+        binder.bind(IDailyQueryRepository, to=SqliteDailyQueryRepository(self.store))
         binder.bind(ITaskRepository, to=GitTaskRepository())
         binder.bind(IIntakeApi, to=CloudflareIntakeApi())
         binder.bind(INotion, to=NotionPages(self.store))

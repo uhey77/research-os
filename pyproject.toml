@@ -49,16 +49,6 @@ layers = [
     # research（研究固有の記録種別・取り込み）はドメインの一部として扱い、互いに参照してよい。
     "research_os.domain : research_os.research",
 ]
-# 残っている違反。段階4で空にする。
-# 解消した違反が残っていると lint-imports が失敗するので、直したら消す。
-ignore_imports = [
-    # slack_daily.py の分割（段階4）で解消する
-    "research_os.usecase.daily.slack_daily -> research_os.infrastructures.codex.codex_process",
-    "research_os.usecase.daily.slack_daily -> research_os.infrastructures.git.nightly_branch",
-    "research_os.usecase.daily.slack_daily -> research_os.infrastructures.git.research_repo",
-    "research_os.usecase.daily.slack_daily -> research_os.infrastructures.git.vcs",
-    "research_os.usecase.daily.slack_daily -> research_os.infrastructures.slack.slack_api",
-]
 
 [dependency-groups]
 dev = [

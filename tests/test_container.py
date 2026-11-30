@@ -6,6 +6,7 @@ from pathlib import Path
 
 from research_os.controllers.container import build_container
 from research_os.domain.models.clock import IClock
+from research_os.domain.models.daily.repository import IDailyQueryRepository
 from research_os.domain.models.delivery.repository import (
     IDeliveryQueryService,
     IDestinationBindingQueryRepository,
@@ -26,12 +27,14 @@ from research_os.domain.services.git_reader import IGitReader
 from research_os.domain.services.intake_api import IIntakeApi
 from research_os.domain.services.nightly_branch import INightlyBranch
 from research_os.domain.services.notion import INotion
+from research_os.domain.services.research_repository import IResearchRepository
 from research_os.domain.services.slack_webhook import ISlackWebhook
 from research_os.domain.services.task_repository import ITaskRepository
 from research_os.infrastructures.clock import CallableClock
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.daily.daily import BuildDaily
 from research_os.usecase.daily.daily_notion import PublishDailyToNotion
+from research_os.usecase.daily.slack_daily import AdoptLegacyDaily, DailyFactory
 from research_os.usecase.delivery.acknowledge_webhook import AcknowledgeWebhook
 from research_os.usecase.delivery.claim_delivery import ClaimDelivery
 from research_os.usecase.delivery.deliver_to_notion import DeliverToNotion
@@ -80,6 +83,8 @@ from research_os.usecase.nightly.revise_nightly_job import ReviseNightlyJob
 from research_os.usecase.nightly.save_nightly_report import SaveNightlyReport
 
 USECASES = [
+    AdoptLegacyDaily,
+    DailyFactory,
     EnqueueCloudJob,
     ManageCloudJob,
     BuildDaily,
@@ -126,6 +131,8 @@ USECASES = [
     SaveNightlyReport,
 ]
 PORTS = [
+    IDailyQueryRepository,
+    IResearchRepository,
     IBridgeJournal,
     ICodexProcess,
     IContainerRuntime,

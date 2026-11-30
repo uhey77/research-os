@@ -121,7 +121,12 @@ Research OSは利用者の`~/.codex/config.toml`を読まない（`--ignore-user
 
 | 部品 | 役割 |
 |---|---|
-| `usecase/daily/slack_daily.py` | 受信の絞り込み、会話・Task案・登録・取消、朝の報告 |
+| `usecase/daily/slack_daily.py` | 受信の絞り込み、会話・Task案・登録・取消、朝の報告の流れ（研究ごとの `Daily` は `DailyFactory.create` で作る） |
+| `usecase/daily/daily_chat.py` | 壁打ちでCodexに渡す指示文、途中経過の表示、応答の検査 |
+| `usecase/daily/morning_report.py` | 朝の報告の本文 |
+| `domain/models/daily/` | 「登録」「取消」「マージ」の語句、台帳のリポジトリの抽象 |
+| `infrastructures/sqlite/daily_repository.py` | 受信箱・会話履歴・Task案・朝の報告・PRの台帳 |
+| `infrastructures/git/research_repo.py` | 研究リポジトリへのTaskのpush、PRの作成・マージ、手元mainの早送り |
 | `controllers/services/slack_daily_service.py` | 常駐処理。Socket Modeで受信し、別スレッドで順に処理 |
 | `infrastructures/launchd/daily_launchd.py` | launchd設定の生成 |
 | `infrastructures/slack/slack_api.py` | Slack Web API（Bot・Appトークン）。トークン保存 |

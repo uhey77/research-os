@@ -7,15 +7,14 @@ from injector import inject
 
 from research_os.domain.models import task_refs
 from research_os.domain.models.clock import JST
+from research_os.domain.models.daily.repository import IDailyQueryRepository
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.nightly_job.spec import timestamp
 from research_os.domain.models.nightly_job.status import ACTIVE
-from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.validation import identifier
 from research_os.domain.services.bridge_journal import IBridgeJournal
 from research_os.domain.services.intake_api import IIntakeApi
-from research_os.usecase.daily import slack_daily
 from research_os.usecase.nightly.cloud_bridge import RunCloudJob
 
 MAX_PAGES = 10
@@ -27,15 +26,15 @@ class PollCloudJobs:
     @inject
     def __init__(
         self,
-        store: IStateStore,
         jobs: INightlyJobQueryRepository,
         run_cloud: RunCloudJob,
         intake: IIntakeApi,
         journal: IBridgeJournal,
+        daily: IDailyQueryRepository,
     ):
+        self.daily = daily
         self.intake = intake
         self.journal = journal
-        self.store = store
         self.jobs = jobs
         self.run_cloud = run_cloud
 
@@ -54,7 +53,6 @@ class PollCloudJobs:
 
         Slack Dailyの「登録」で入れたTaskだけを実行する。別経路で登録されたTaskは取得しない。
         """
-        store = self.store
         config = self.intake.configuration(config_path)
         client = client or self.intake.connect(config.base_url)
         if not subscription_only_confirmed:
@@ -113,7 +111,7 @@ class PollCloudJobs:
                     if spec["scheduled_date"] != today or timestamp(spec["deadline"]) <= current:
                         skipped += 1
                         continue
-                    if not slack_daily.registered_in_daily(store, spec):
+                    if not self.daily.registered(spec):
                         unregistered += 1
                         continue
                     if timestamp(spec["not_before"]) <= current:

@@ -23,21 +23,18 @@ from research_os.controllers.container import build_container
 from research_os.controllers.services.slack_daily_service import Service
 from research_os.domain.models import settings
 from research_os.domain.models.clock import JST
-from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.daily import commands
+from research_os.domain.models.errors import ResearchError, SlackError
 from research_os.domain.models.nightly_job import branch as nightly_job_branch
-from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.validation import canonical
-from research_os.domain.services.intake_api import IIntakeApi
+from research_os.domain.services.slack_message import split_text
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.codex import codex_process
 from research_os.infrastructures.config.config_files import load_slack_daily_config
-from research_os.infrastructures.files import AtomicFileWriter
 from research_os.infrastructures.git import research_repo
 from research_os.infrastructures.slack import slack_api, websocket
-from research_os.infrastructures.slack.slack_api import SlackError, split_text
 from research_os.infrastructures.sqlite.store import Store
-from research_os.usecase.daily import slack_daily
-from research_os.usecase.nightly.intake import EnqueueCloudJob, ManageCloudJob
+from research_os.usecase.daily import daily_chat, morning_report, slack_daily
 
 CHANNEL, USER = "C0TEST", "U0OWNER"
 GIT_IDENTITY = {
@@ -241,19 +238,17 @@ class SlackDailyTests(unittest.TestCase):
         self.now = datetime(2099, 1, 1, 9, 0, tzinfo=JST)
         self.replies: list[dict] = []
         self.prompts = []
-        self.daily = slack_daily.Daily(
-            self.store,
-            settings.DailySettings.model_validate(self.config),
-            self.bridge,
-            self.slack,
-            jobs=build_container(self.store).get(INightlyJobQueryRepository),
-            files=AtomicFileWriter(),
-            intake_api=build_container(self.store).get(IIntakeApi),
-            enqueue=build_container(self.store).get(EnqueueCloudJob),
-            manage=build_container(self.store).get(ManageCloudJob),
-            intake_client=self.intake,
-            chat=self.chat,
-            clock=lambda: self.now,
+        self.daily = (
+            build_container(self.store)
+            .get(slack_daily.DailyFactory)
+            .create(
+                settings.DailySettings.model_validate(self.config),
+                self.bridge,
+                self.slack,
+                intake_client=self.intake,
+                chat=self.chat,
+                clock=lambda: self.now,
+            )
         )
 
     def chat(self, prompt, thread):
@@ -295,11 +290,11 @@ class SlackDailyTests(unittest.TestCase):
         self.assertEqual([r["ts"] for r in self.daily.pending()], ["1.6"])
 
     def test_commands_need_exact_phrases(self):
-        self.assertTrue(slack_daily.is_command(slack_daily.REGISTER, "登録"))
-        self.assertTrue(slack_daily.is_command(slack_daily.REGISTER, " 登録してください。"))
-        self.assertFalse(slack_daily.is_command(slack_daily.REGISTER, "登録の前に相談したい"))
-        self.assertTrue(slack_daily.is_command(slack_daily.CANCEL, "取消"))
-        self.assertFalse(slack_daily.is_command(slack_daily.CANCEL, "取消すべきか迷う"))
+        self.assertTrue(commands.is_command(commands.REGISTER, "登録"))
+        self.assertTrue(commands.is_command(commands.REGISTER, " 登録してください。"))
+        self.assertFalse(commands.is_command(commands.REGISTER, "登録の前に相談したい"))
+        self.assertTrue(commands.is_command(commands.CANCEL, "取消"))
+        self.assertFalse(commands.is_command(commands.CANCEL, "取消すべきか迷う"))
 
     # ---- 壁打ち -------------------------------------------------------------
 
@@ -339,7 +334,7 @@ class SlackDailyTests(unittest.TestCase):
         self.replies = [{"reply": "答えです", "task": None}]
         self.daily.accept(self.message("質問", "1.1"))
         self.run_inbox()
-        self.assertEqual(self.slack.statuses[0][:2], ("1.1", slack_daily.THINKING))
+        self.assertEqual(self.slack.statuses[0][:2], ("1.1", daily_chat.THINKING))
         self.assertEqual([p["text"] for p in self.slack.posts], [f"<@{USER}> 答えです"])
         self.assertEqual(self.slack.updates, [])
 
@@ -404,7 +399,7 @@ class SlackDailyTests(unittest.TestCase):
     def test_long_progress_fits_status_limit(self):
         self.daily.slack = self.slack = StatusSlack()
         self.assertTrue(self.daily.thinking("1.1", ["読んでいます：" + "a" * 100]))
-        self.assertEqual(len(self.slack.statuses[0][2][0]), slack_daily.LOADING_LIMIT)
+        self.assertEqual(len(self.slack.statuses[0][2][0]), daily_chat.LOADING_LIMIT)
 
     def test_progress_is_shown_while_codex_runs(self):
         self.daily.slack = self.slack = StatusSlack()
@@ -436,9 +431,9 @@ class SlackDailyTests(unittest.TestCase):
         ):
             path.write_text(json.dumps(bad))
             with self.assertRaises(ResearchError):
-                slack_daily.read_reply(path)
+                daily_chat.read_reply(path)
         path.write_text(json.dumps({"reply": "x", "task": TASK}))
-        self.assertEqual(slack_daily.read_reply(path)["task"], TASK)
+        self.assertEqual(daily_chat.read_reply(path)["task"], TASK)
 
     # ---- 登録 ---------------------------------------------------------------
 
@@ -489,13 +484,13 @@ class SlackDailyTests(unittest.TestCase):
             db.commit()
         self.states = {"https://g/pull/1": state}
         self.merged = []
-        self.daily.pr_state = lambda repository, url: self.states[url]
+        self.daily.research.pull_request_state = lambda repository, url: self.states[url]
 
         def merge(repository, url):
             self.merged.append(url)
             self.states[url] = "MERGED"
 
-        self.daily.merge_pr = merge
+        self.daily.research.merge_pull_request = merge
 
     def test_unmerged_pull_request_holds_registration(self):
         self.record_pull("OPEN")
@@ -576,7 +571,7 @@ class SlackDailyTests(unittest.TestCase):
             self.merge_on_github()
             self.states[url] = "MERGED"
 
-        self.daily.merge_pr = merge
+        self.daily.research.merge_pull_request = merge
         self.daily.accept(self.message("マージ", "1.1"))
         self.run_inbox()
         text = self.slack.posts[-1]["text"]
@@ -614,7 +609,7 @@ class SlackDailyTests(unittest.TestCase):
         self.assertIn("未commitの変更", result["detail"])
         self.assertEqual(git(self.repo, "rev-parse", "main").strip(), self.head)
         self.assertEqual(path.read_text(), "編集中\n")
-        self.assertIn("git pull", slack_daily.local_note(result))
+        self.assertIn("git pull", morning_report.local_note(result))
 
     def test_sync_keeps_local_commits(self):
         (self.repo / "local.txt").write_text("手元だけ\n")
@@ -906,7 +901,7 @@ class SlackDailyTests(unittest.TestCase):
             opened.append(job["job_id"])
             return {"branch": "research-os/x", "commit": "c" * 40, "url": "https://g/pull/1"}
 
-        self.daily.open_pr = open_pr
+        self.daily.research.open_pull_request = open_pr
         ts = self.daily.morning()
         text = self.slack.posts[0]["text"]
         self.assertIn("- **PR**：https://g/pull/1", text)
@@ -923,7 +918,7 @@ class SlackDailyTests(unittest.TestCase):
     def test_missing_file_scope_is_explained_in_thread(self):
         directory, _ = self.nightly_branch(report="<html></html>")
         self.add_job("COMPLETED", directory=str(directory))
-        self.daily.open_pr = lambda repository, job: {
+        self.daily.research.open_pull_request = lambda repository, job: {
             "branch": "b",
             "commit": "c" * 40,
             "url": "https://g/pull/1",
@@ -941,7 +936,7 @@ class SlackDailyTests(unittest.TestCase):
         def broken(repository, job):
             raise ResearchError("pushに失敗しました")
 
-        self.daily.open_pr = broken
+        self.daily.research.open_pull_request = broken
         self.daily.morning()
         text = self.slack.posts[0]["text"]
         self.assertIn("変更ファイル（PR未作成）", text)
@@ -973,18 +968,10 @@ class SlackDailyTests(unittest.TestCase):
         config = settings.DailySettings.model_validate(
             {**self.config, "channel_id": "C0SECOND", "project_id": "second"}
         )
-        return slack_daily.Daily(
-            self.store,
-            config,
-            self.bridge,
-            self.slack,
-            jobs=build_container(self.store).get(INightlyJobQueryRepository),
-            files=AtomicFileWriter(),
-            intake_api=build_container(self.store).get(IIntakeApi),
-            enqueue=build_container(self.store).get(EnqueueCloudJob),
-            manage=build_container(self.store).get(ManageCloudJob),
-            chat=self.chat,
-            clock=lambda: self.now,
+        return (
+            build_container(self.store)
+            .get(slack_daily.DailyFactory)
+            .create(config, self.bridge, self.slack, chat=self.chat, clock=lambda: self.now)
         )
 
     def test_configuration_accepts_studies_and_legacy_form(self):
@@ -1075,7 +1062,7 @@ class SlackDailyTests(unittest.TestCase):
                 "studies": [{k: self.config[k] for k in settings.StudyChannel.model_fields}],
             }
         )
-        slack_daily.adopt_legacy(self.store, config)
+        build_container(self.store).get(slack_daily.AdoptLegacyDaily).execute(config)
         self.assertEqual([r["text"] for r in self.daily.pending()], ["旧"])
         self.assertIsNone(self.daily.morning())
         self.assertEqual(self.slack.posts, [])
@@ -1187,7 +1174,7 @@ class ModelSettingsTests(unittest.TestCase):
         self.assertIn('model="gpt-5.6-sol"', nightly)
         self.assertIn('model_reasoning_effort="high"', nightly)
         self.assertLess(nightly.index('model="gpt-5.6-sol"'), nightly.index("--cd"))
-        chat = slack_daily.chat_command(
+        chat = codex_process.chat_command(
             "codex", Path("/r"), Path("/d"), {"model": "gpt-6-astra", "reasoning_effort": "medium"}
         )
         self.assertIn('model="gpt-6-astra"', chat)

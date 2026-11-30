@@ -16,11 +16,9 @@ from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.nightly_job.status import STATUS_LABELS
 from research_os.domain.models.text import shorten
 from research_os.domain.models.validation import identifier
+from research_os.domain.services.research_repository import IResearchRepository
 from research_os.infrastructures.git import nightly_branch
 from research_os.infrastructures.git.vcs import user_git
-
-TASK_FIELDS = ("objective", "rationale", "acceptance_criteria")
-
 
 # ---- 手元のmainをorigin/mainへ早送りする --------------------------------------------
 
@@ -118,7 +116,7 @@ def push_task(repository, project_id, task_id, revision, body, *, branch="main")
         "project_id": project_id,
         "task_id": task_id,
         "task_revision": revision,
-        **{k: body[k] for k in TASK_FIELDS},
+        **{k: body[k] for k in task_refs.TASK_FIELDS},
     }
     data = (json.dumps(content, ensure_ascii=False, indent=2) + "\n").encode()
     blob = user_git(repository, "hash-object", "-w", "--stdin", data=data)
@@ -289,3 +287,20 @@ def _gh(repository, executable, *args, data=None, check=True, error=None):
             return ""
         raise ResearchError(error or "PRの作成に失敗しました（ghの認証・権限を確認してください）")
     return result.stdout.decode().strip()
+
+
+class GitResearchRepository(IResearchRepository):
+    def sync_local_main(self, repository):
+        return sync_local_main(repository)
+
+    def push_task(self, repository, project_id, task_id, revision, body):
+        return push_task(repository, project_id, task_id, revision, body)
+
+    def open_pull_request(self, repository, job):
+        return open_pull_request(repository, job)
+
+    def pull_request_state(self, repository, url):
+        return pull_request_state(repository, url)
+
+    def merge_pull_request(self, repository, url):
+        merge_pull_request(repository, url)

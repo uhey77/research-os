@@ -3,6 +3,7 @@
 from abc import ABC, abstractmethod
 
 from research_os.domain.models.cloud_bridge.repository import ICloudBridgeRepository
+from research_os.domain.models.daily.repository import IDailyRepository
 from research_os.domain.models.delivery.repository import (
     IDeliveryRepository,
     IDestinationBindingRepository,
@@ -29,6 +30,7 @@ class IUnitOfWork(ABC):
     executions: IExecutionAttemptRepository
     proposals: IProposalRepository
     reservations: IReservationRepository
+    daily: IDailyRepository
 
     @abstractmethod
     def __enter__(self) -> IUnitOfWork: ...

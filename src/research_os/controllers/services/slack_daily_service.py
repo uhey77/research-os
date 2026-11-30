@@ -16,10 +16,7 @@ from pathlib import Path
 from research_os.controllers.container import build_container
 from research_os.domain.models.clock import now
 from research_os.domain.models.errors import ResearchError
-from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.validation import canonical
-from research_os.domain.services.file_writer import IFileWriter
-from research_os.domain.services.intake_api import IIntakeApi
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.cloudflare.cloudflare_client import token_file
 from research_os.infrastructures.config.config_files import load_slack_daily_config
@@ -27,10 +24,8 @@ from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.slack import slack_api
 from research_os.infrastructures.slack.websocket import Closed, WebSocket
 from research_os.infrastructures.sqlite.store import Store
-from research_os.usecase.daily import slack_daily
 from research_os.usecase.daily.daily_notion import PublishDailyToNotion
-from research_os.usecase.daily.slack_daily import Daily
-from research_os.usecase.nightly.intake import EnqueueCloudJob, ManageCloudJob
+from research_os.usecase.daily.slack_daily import AdoptLegacyDaily, DailyFactory
 
 
 class Service:
@@ -133,26 +128,12 @@ def build(args):
         token_file(args.intake_token_file),
         token_name="RESEARCH_OS_INTAKE_TOKEN",
     )
-    slack_daily.adopt_legacy(store, config)
     container = build_container(store)
-    jobs = container.get(INightlyJobQueryRepository)
-    files = container.get(IFileWriter)
-    intake_api = container.get(IIntakeApi)
-    enqueue = container.get(EnqueueCloudJob)
-    manage = container.get(ManageCloudJob)
+    container.get(AdoptLegacyDaily).execute(config)
+    factory = container.get(DailyFactory)
     dailies = [
-        Daily(
-            store,
-            study,
-            args.bridge_config,
-            bot,
-            jobs=jobs,
-            files=files,
-            intake_api=intake_api,
-            enqueue=enqueue,
-            manage=manage,
-            codex=args.codex,
-            intake_client=intake_client,
+        factory.create(
+            study, args.bridge_config, bot, codex=args.codex, intake_client=intake_client
         )
         for study in config.dailies()
     ]

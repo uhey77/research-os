@@ -185,6 +185,40 @@ def stop_keep_awake(awake):
         awake.kill()
 
 
+def chat_command(executable, repository, directory, model=None):
+    """Slack Dailyの壁打ち用。読み取り専用で、最終応答を directory/final.json に書かせる。"""
+    return [
+        str(executable),
+        "exec",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--ephemeral",
+        "--sandbox",
+        "read-only",
+        "--json",
+        "--color",
+        "never",
+        "-c",
+        'model_provider="openai"',
+        "-c",
+        'forced_login_method="chatgpt"',
+        "-c",
+        'approval_policy="never"',
+        "-c",
+        "agents.enabled=false",
+        "-c",
+        "allow_login_shell=false",
+        *model_arguments(model_settings(model)),
+        "--cd",
+        str(repository),
+        "--output-schema",
+        str(directory / "output-schema.json"),
+        "--output-last-message",
+        str(directory / "final.json"),
+        "-",
+    ]
+
+
 class CodexProcess(ICodexProcess):
     def settings(self, value):
         return model_settings(value)
@@ -200,6 +234,17 @@ class CodexProcess(ICodexProcess):
             command(executable, workspace, directory, model, final=final),
             env=vcs.environment(),
             cwd=workspace,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            start_new_session=True,
+        )
+
+    def start_chat(self, executable, repository, directory, model, *, stdin, stdout, stderr):
+        return subprocess.Popen(
+            chat_command(executable, repository, directory, model),
+            env=vcs.environment(),
+            cwd=repository,
             stdin=stdin,
             stdout=stdout,
             stderr=stderr,

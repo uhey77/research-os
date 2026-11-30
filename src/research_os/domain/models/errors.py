@@ -11,3 +11,12 @@ class HTTPStatusError(ResearchError):
     def __init__(self, code):
         super().__init__(f"受付APIがHTTP {code}を返しました")
         self.code = code
+
+
+class SlackError(ResearchError):
+    """Slack APIの失敗。APIのエラーコードだけを持つ（トークン・本文は含まない）。"""
+
+    def __init__(self, message, *, code=None, retry_after=0):
+        super().__init__(message)
+        self.code = code
+        self.retry_after = retry_after

@@ -14,20 +14,13 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.errors import ResearchError, SlackError
 from research_os.infrastructures import net
 from research_os.infrastructures.config import credentials
 from research_os.infrastructures.files import atomic_write
 
 API = "https://slack.com/api/"
 TOKEN_PATTERNS = {"bot": r"xoxb-[A-Za-z0-9-]{10,256}", "app": r"xapp-[A-Za-z0-9-]{10,256}"}
-
-
-class SlackError(ResearchError):
-    def __init__(self, message, *, code=None, retry_after=0):
-        super().__init__(message)
-        self.code = code
-        self.retry_after = retry_after
 
 
 def token_path(store, kind):
@@ -175,37 +168,3 @@ def configure_tokens(store, team_id, *, bot=None, app=None, opener=None):
         atomic_write(path, value.encode())
         os.chmod(path, 0o600)
     return {"configured": True, "team_id": team_id, "bot_user_id": identity.get("user_id")}
-
-
-def markdown_blocks(text, mention=None):
-    """標準のMarkdown（`- `の箇条書き・`**太字**`・見出し）をSlackで描画するブロック。
-
-    markdownブロックはユーザーへのメンションに対応しないため、メンションは先頭の
-    mrkdwnのsectionに分けて置く。`text`引数は通知・非対応クライアント向けの代替文になる。
-    """
-    blocks = []
-    if mention:
-        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": f"<@{mention}>"}})
-    blocks.append({"type": "markdown", "text": text})
-    return blocks
-
-
-def split_text(text, limit=3500):
-    """Slackの1メッセージに収まる長さへ、段落・行の区切りを優先して分割する。"""
-    chunks, current = [], ""
-    for line in text.split("\n"):
-        while len(line) > limit:
-            head, line = line[:limit], line[limit:]
-            if current:
-                chunks.append(current)
-                current = ""
-            chunks.append(head)
-        candidate = current + ("\n" if current else "") + line
-        if len(candidate) > limit:
-            chunks.append(current)
-            current = line
-        else:
-            current = candidate
-    if current or not chunks:
-        chunks.append(current)
-    return chunks
