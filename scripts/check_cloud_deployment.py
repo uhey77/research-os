@@ -10,6 +10,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from research_os.controllers.container import build_container
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 import test_nightly  # noqa: E402
 from research_os.controllers.cli import main  # noqa: E402
@@ -79,11 +81,14 @@ try:
     config_path.write_text(canonical(settings))
     ref_path.write_text(canonical(task_refs.reference(fixture.spec)))
     results["revise"] = command("cloud-revise", ref_path)
-    results["run"] = cloud_poll.poll(
-        fixture.store,
-        config_path,
-        executable=str(fixture.fake()),
-        subscription_only_confirmed=True,
+    results["run"] = (
+        build_container(fixture.store)
+        .get(cloud_poll.PollCloudJobs)
+        .execute(
+            config_path,
+            executable=str(fixture.fake()),
+            subscription_only_confirmed=True,
+        )
     )
     if results["run"]["status"] != "ACK":
         raise RuntimeError("Inspect saved remote/local state before retrying")
@@ -91,7 +96,11 @@ try:
     assert results["show"]["remote_status"] == "COMPLETED"
     results["cancel_terminal"] = command("cloud-cancel", fixture.spec["job_id"])
     assert results["cancel_terminal"]["cancel_effect"] == "ALREADY_TERMINAL"
-    results["repeat_run"] = cloud_bridge.run(fixture.store, fixture.spec["job_id"], config_path)
+    results["repeat_run"] = (
+        build_container(fixture.store)
+        .get(cloud_bridge.RunCloudJob)
+        .execute(fixture.spec["job_id"], config_path)
+    )
     assert results["repeat_run"]["status"] == "ACK"
     print(
         canonical(

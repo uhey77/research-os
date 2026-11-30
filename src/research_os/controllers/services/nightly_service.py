@@ -4,13 +4,14 @@ import argparse
 import signal
 from pathlib import Path
 
+from research_os.controllers.container import build_container
 from research_os.domain.models.clock import now
 from research_os.domain.models.validation import canonical
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.cloudflare.cloudflare_client import token_file
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.sqlite.store import Store
-from research_os.usecase.nightly.cloud_poll import poll
+from research_os.usecase.nightly.cloud_poll import PollCloudJobs
 
 
 def main(argv=None):
@@ -31,14 +32,17 @@ def main(argv=None):
     try:
         config = cloudflare_client.configuration(args.config)
         client = cloudflare_client.Client(config.base_url, token_file(args.token_file))
-        result = poll(
-            Store(args.state_dir),
-            args.config,
-            executable=args.codex,
-            subscription_only_confirmed=args.subscription_only_confirmed,
-            run_experiments=args.run_experiments,
-            publish=args.publish_daily,
-            client=client,
+        result = (
+            build_container(Store(args.state_dir))
+            .get(PollCloudJobs)
+            .execute(
+                args.config,
+                executable=args.codex,
+                subscription_only_confirmed=args.subscription_only_confirmed,
+                run_experiments=args.run_experiments,
+                publish=args.publish_daily,
+                client=client,
+            )
         )
         # Idle polling does not grow logs; persist only the latest non-secret status.
         result["observed_at"] = now()

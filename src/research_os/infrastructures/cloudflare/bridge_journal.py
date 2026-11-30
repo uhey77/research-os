@@ -22,6 +22,20 @@ class Journal:
             row = db.execute("SELECT * FROM cloud_bridge WHERE job_id=?", (job_id,)).fetchone()
             return dict(row) if row else None
 
+    def unsettled(self):
+        """完了受領（ACK）前の接続。古い順。"""
+        with self.store.connection() as db:
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT * FROM cloud_bridge WHERE phase<>'ACK' ORDER BY updated_at,job_id"
+                )
+            ]
+
+    def job_ids(self):
+        with self.store.connection() as db:
+            return {row[0] for row in db.execute("SELECT job_id FROM cloud_bridge")}
+
     def reserve(self, job_id, base_url, spec):
         with self.store.connection() as db:
             db.execute("BEGIN IMMEDIATE")

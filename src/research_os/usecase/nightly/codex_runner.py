@@ -4,8 +4,12 @@ import subprocess
 import time
 from pathlib import Path
 
+from injector import inject
+
 from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.nightly_job.spec import timestamp
+from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.validation import canonical, digest, parse_json
 from research_os.infrastructures.codex.codex_process import (
     FINAL_SCHEMA,
@@ -34,7 +38,10 @@ from research_os.infrastructures.git.nightly_branch import (
 from research_os.usecase.daily import daily
 from research_os.usecase.delivery import sync
 from research_os.usecase.experiments import autonomy
-from research_os.usecase.nightly.nightly_jobs import NightlyJobs
+from research_os.usecase.nightly.advance_nightly_job import AdvanceNightlyJob
+from research_os.usecase.nightly.claim_nightly_job import ClaimNightlyJob
+from research_os.usecase.nightly.heartbeat_nightly_job import HeartbeatNightlyJob
+from research_os.usecase.nightly.save_nightly_report import SaveNightlyReport
 
 # 実験の後に結果をまとめるCodexのため、夜間期限の手前に残しておく時間。
 WRITEUP_RESERVE_SECONDS = 30 * 60
@@ -175,322 +182,378 @@ def writeup_prompt(store, spec, branch, finished):
     )
 
 
-def run(
-    store,
-    job_id,
-    *,
-    executable="codex",
-    subscription_only_confirmed=False,
-    run_experiments=False,
-    claimed_token=None,
-    cancelled=None,
-    model=None,
-):
-    model = model_settings(model)
-    if not subscription_only_confirmed:
-        raise ResearchError(
-            "追加クレジット・自動購入が無効なアカウントか確認して --subscription-only-confirmed を指定してください"
-        )
-    jobs = NightlyJobs(store)
-    job = jobs.get(job_id) if claimed_token else jobs.claim(job_id)
-    if claimed_token and (job["status"] != "CLAIMED" or job["attempt_token"] != claimed_token):
-        raise ResearchError("取得済み試行を照合できません")
-    if job["status"] != "CLAIMED":
-        return job
-    token, spec = job["attempt_token"], job["spec"]
-    directory = store.root / "nightly" / job_id / token
-    directory.mkdir(parents=True, mode=0o700)
-    experiments = []
-    result = {
-        "directory": str(directory),
-        "experiments": experiments,
-        "credit_settings": "operator_confirmed",
-        "usage_remaining": "unavailable",
-        "model": model.model_dump() if model else "codex-default",
-    }
-    process = None
-    awake = None
-    workspace = None
-    branch = None
-    before = frozenset()
-    spawned = False
-    review_saved = False
-    finished = False
-    stage = "実装"
+class RunNightlyJob:
+    """夜間ジョブ1件を、研究リポジトリの夜間用ブランチでCodexに実行させる。"""
 
-    def interrupted():
-        current = jobs.get(job_id)
-        return (
-            (cancelled is not None and cancelled())
-            or current["cancel_requested"]
-            or current["status"] not in {"CLAIMED", "RUNNING"}
-            or time.time() >= timestamp(spec["deadline"])
-        )
+    @inject
+    def __init__(
+        self,
+        store: IStateStore,
+        jobs: INightlyJobQueryRepository,
+        claim: ClaimNightlyJob,
+        advance: AdvanceNightlyJob,
+        heartbeat: HeartbeatNightlyJob,
+    ):
+        self.store = store
+        self.jobs = jobs
+        self.claim = claim
+        self.advance = advance
+        self.heartbeat = heartbeat
 
-    def codex_pass(prefix, prompt, label):
-        """Codexを1回起動し終了まで監視する。止めた場合は更新後のジョブ、終了した場合はNoneを返す。"""
-        nonlocal process, spawned
-        atomic_write(directory / f"{prefix}prompt.txt", prompt.encode())
-        if interrupted():
-            return jobs.update(job_id, token, "CANCELLED", "起動直前に取消または期限超過", result)
-        jobs.update(job_id, token, "RUNNING", f"{label}Codex起動直前", result)
-        logs = (directory / f"{prefix}events.jsonl", directory / f"{prefix}stderr.log")
-        with (
-            (directory / f"{prefix}prompt.txt").open("rb") as stdin,
-            logs[0].open("wb") as stdout,
-            logs[1].open("wb") as stderr,
-        ):
-            process = subprocess.Popen(
-                command(executable, workspace, directory, model, final=f"{prefix}final.json"),
-                env=vcs.environment(),
-                cwd=workspace,
-                stdin=stdin,
-                stdout=stdout,
-                stderr=stderr,
-                start_new_session=True,
+    def execute(
+        self,
+        job_id,
+        *,
+        executable="codex",
+        subscription_only_confirmed=False,
+        run_experiments=False,
+        claimed_token=None,
+        cancelled=None,
+        model=None,
+    ):
+        store = self.store
+
+        def load_job(job_id):
+            return self.jobs.find_by_id(job_id).to_dict()
+
+        def advance_job(job_id, token, status, detail, result=None):
+            return self.advance.execute(job_id, token, status, detail, result).to_dict()
+
+        model = model_settings(model)
+        if not subscription_only_confirmed:
+            raise ResearchError(
+                "追加クレジット・自動購入が無効なアカウントか確認して --subscription-only-confirmed を指定してください"
             )
-            spawned = True
-            result[f"{prefix}pid"] = process.pid
-            jobs.update(job_id, token, "RUNNING", f"{label}Codex起動済み", result)
-            next_heartbeat = 0
-            while process.poll() is None:
-                if interrupted():
-                    stop_group(process)
-                    result[f"{prefix}exit_code"] = process.returncode
-                    return jobs.update(
-                        job_id, token, "CANCELLED", "取消または夜間期限により停止", result
-                    )
-                if log_limit_exceeded(logs):
-                    stop_group(process)
-                    result[f"{prefix}exit_code"] = process.returncode
-                    return jobs.update(job_id, token, "HELD", "ログ容量上限により停止", result)
-                if time.monotonic() >= next_heartbeat:
-                    jobs.heartbeat(job_id, token)
-                    next_heartbeat = time.monotonic() + 10
-                time.sleep(0.1)
-            stop_group(process)
-            result[f"{prefix}exit_code"] = process.returncode
-            process = None
-        if interrupted():
-            return jobs.update(
-                job_id, token, "CANCELLED", "Codex終了時に取消または期限超過", result
-            )
-        if log_limit_exceeded(logs):
-            return jobs.update(job_id, token, "HELD", "ログ容量上限超過", result)
-        return None
-
-    def run_experiment(resolved_dir, index, relative, completed):
-        """実験を1件実行して結果を記録する。ジョブを止めた場合は更新後のジョブ、続行ならNoneを返す。"""
-        if interrupted():
-            return jobs.update(job_id, token, "CANCELLED", "実験前に取消または期限超過", result)
-        execution_spec = resolve_experiment(workspace, relative, spec, result["head_commit"])
-        spec_path = resolved_dir / f"{index:02d}-{Path(relative).name}"
-        atomic_write(spec_path, canonical(execution_spec).encode())
-        # The fixed spec links the job even if the process dies before execute returns.
-        link = {
-            "spec_hash": digest(canonical(execution_spec).encode()),
-            "status": "STARTING",
+        job = load_job(job_id) if claimed_token else self.claim.execute(job_id).to_dict()
+        if claimed_token and (job["status"] != "CLAIMED" or job["attempt_token"] != claimed_token):
+            raise ResearchError("取得済み試行を照合できません")
+        if job["status"] != "CLAIMED":
+            return job
+        token, spec = job["attempt_token"], job["spec"]
+        directory = store.root / "nightly" / job_id / token
+        directory.mkdir(parents=True, mode=0o700)
+        experiments = []
+        result = {
+            "directory": str(directory),
+            "experiments": experiments,
+            "credit_settings": "operator_confirmed",
+            "usage_remaining": "unavailable",
+            "model": model.model_dump() if model else "codex-default",
         }
-        experiments.append(link)
-        jobs.update(job_id, token, "RUNNING", "固定仕様を実験ハーネスへ引継ぎ", result)
+        process = None
+        awake = None
+        workspace = None
+        branch = None
+        before = frozenset()
+        spawned = False
+        review_saved = False
+        finished = False
+        stage = "実装"
 
-        next_experiment_heartbeat = 0
+        def interrupted():
+            current = load_job(job_id)
+            return (
+                (cancelled is not None and cancelled())
+                or current["cancel_requested"]
+                or current["status"] not in {"CLAIMED", "RUNNING"}
+                or time.time() >= timestamp(spec["deadline"])
+            )
 
-        def cancel_experiment():
-            nonlocal next_experiment_heartbeat
-            if time.monotonic() >= next_experiment_heartbeat:
-                jobs.heartbeat(job_id, token)
-                next_experiment_heartbeat = time.monotonic() + 10
-            return interrupted()
+        def codex_pass(prefix, prompt, label):
+            """Codexを1回起動し終了まで監視する。止めた場合は更新後のジョブ、終了した場合はNoneを返す。"""
+            nonlocal process, spawned
+            atomic_write(directory / f"{prefix}prompt.txt", prompt.encode())
+            if interrupted():
+                return advance_job(
+                    job_id, token, "CANCELLED", "起動直前に取消または期限超過", result
+                )
+            advance_job(job_id, token, "RUNNING", f"{label}Codex起動直前", result)
+            logs = (directory / f"{prefix}events.jsonl", directory / f"{prefix}stderr.log")
+            with (
+                (directory / f"{prefix}prompt.txt").open("rb") as stdin,
+                logs[0].open("wb") as stdout,
+                logs[1].open("wb") as stderr,
+            ):
+                process = subprocess.Popen(
+                    command(executable, workspace, directory, model, final=f"{prefix}final.json"),
+                    env=vcs.environment(),
+                    cwd=workspace,
+                    stdin=stdin,
+                    stdout=stdout,
+                    stderr=stderr,
+                    start_new_session=True,
+                )
+                spawned = True
+                result[f"{prefix}pid"] = process.pid
+                advance_job(job_id, token, "RUNNING", f"{label}Codex起動済み", result)
+                next_heartbeat = 0
+                while process.poll() is None:
+                    if interrupted():
+                        stop_group(process)
+                        result[f"{prefix}exit_code"] = process.returncode
+                        return advance_job(
+                            job_id, token, "CANCELLED", "取消または夜間期限により停止", result
+                        )
+                    if log_limit_exceeded(logs):
+                        stop_group(process)
+                        result[f"{prefix}exit_code"] = process.returncode
+                        return advance_job(job_id, token, "HELD", "ログ容量上限により停止", result)
+                    if time.monotonic() >= next_heartbeat:
+                        self.heartbeat.execute(job_id, token)
+                        next_heartbeat = time.monotonic() + 10
+                    time.sleep(0.1)
+                stop_group(process)
+                result[f"{prefix}exit_code"] = process.returncode
+                process = None
+            if interrupted():
+                return advance_job(
+                    job_id, token, "CANCELLED", "Codex終了時に取消または期限超過", result
+                )
+            if log_limit_exceeded(logs):
+                return advance_job(job_id, token, "HELD", "ログ容量上限超過", result)
+            return None
 
-        execution = autonomy.execute(
-            store,
-            spec_path,
-            workspace_origin=spec["repository"],
-            cancelled=cancel_experiment,
-            # 実験の後に結果をまとめる時間を残す。
-            job_deadline=timestamp(spec["deadline"]) - WRITEUP_RESERVE_SECONDS,
-        )
-        link.update({"attempt_id": execution["attempt_id"], "status": execution["status"]})
-        if interrupted() and execution["status"] not in UNSETTLED_EXPERIMENT:
-            return jobs.update(
-                job_id, token, "CANCELLED", "実験停止・終了後に取消または期限超過", result
-            )
-        jobs.update(job_id, token, "RUNNING", "実験結果を記録", result)
-        if execution["status"] != "COMPLETED":
-            state = (
-                "UNKNOWN" if execution["status"] in UNSETTLED_EXPERIMENT else execution["status"]
-            )
-            return jobs.update(job_id, token, state, "実験の未完了・失敗を確認してください", result)
-        completed.append((execution_spec, execution))
-        return None
+        def run_experiment(resolved_dir, index, relative, completed):
+            """実験を1件実行して結果を記録する。ジョブを止めた場合は更新後のジョブ、続行ならNoneを返す。"""
+            if interrupted():
+                return advance_job(job_id, token, "CANCELLED", "実験前に取消または期限超過", result)
+            execution_spec = resolve_experiment(workspace, relative, spec, result["head_commit"])
+            spec_path = resolved_dir / f"{index:02d}-{Path(relative).name}"
+            atomic_write(spec_path, canonical(execution_spec).encode())
+            # The fixed spec links the job even if the process dies before execute returns.
+            link = {
+                "spec_hash": digest(canonical(execution_spec).encode()),
+                "status": "STARTING",
+            }
+            experiments.append(link)
+            advance_job(job_id, token, "RUNNING", "固定仕様を実験ハーネスへ引継ぎ", result)
 
-    try:
-        awake = keep_awake()
-        atomic_write(directory / "job.json", canonical(spec).encode())
-        preflight(executable, directory, timestamp(spec["deadline"]))
-        jobs.heartbeat(job_id, token)
-        if interrupted():
-            return jobs.update(job_id, token, "CANCELLED", "起動前に取消または期限超過", result)
-        workspace, branch, before = prepare_branch(spec, directory)
-        result["branch"] = branch["branch"]
-        atomic_write(directory / "output-schema.json", canonical(FINAL_SCHEMA).encode())
-        stopped = codex_pass("", implementation_prompt(store, spec, branch), "")
-        if stopped is not None:
-            return stopped
-        outcome = classify(directory, result["exit_code"])
-        result["head_commit"] = git(workspace, "rev-parse", "HEAD").decode().strip()
-        if outcome != "REPORT_PENDING":
-            return jobs.update(
-                job_id,
-                token,
-                outcome,
-                "Codex失敗または利用枠・認証の確認が必要。自動再試行なし",
-                result,
+            next_experiment_heartbeat = 0
+
+            def cancel_experiment():
+                nonlocal next_experiment_heartbeat
+                if time.monotonic() >= next_experiment_heartbeat:
+                    self.heartbeat.execute(job_id, token)
+                    next_experiment_heartbeat = time.monotonic() + 10
+                return interrupted()
+
+            execution = autonomy.execute(
+                store,
+                spec_path,
+                workspace_origin=spec["repository"],
+                cancelled=cancel_experiment,
+                # 実験の後に結果をまとめる時間を残す。
+                job_deadline=timestamp(spec["deadline"]) - WRITEUP_RESERVE_SECONDS,
             )
-        final = read_final(directory / "final.json")
-        result["brief"] = {key: final[key] for key in ("findings", "next_actions", "limitations")}
-        result["tests"] = final["tests"]
-        result["proposed_experiments"] = final["experiment_specs"]
-        if final["experiment_specs"] and not run_experiments:
-            result["brief"]["limitations"] = result["brief"]["limitations"][:9] + [
-                "実験候補は未実行。--run-experimentsと実行設定が必要です。"
-            ]
-        completed = []
-        if final["experiment_specs"] and run_experiments:
-            # 今夜の実装を実験で使えるよう、実験の前に夜間用ブランチへcommitする。
-            result["head_commit"] = commit_changes(
-                workspace, directory, before, commit_message(spec)
-            )
-            stage = "実験結果の記録"
-            resolved_dir = directory / "experiment-specs"
-            resolved_dir.mkdir(mode=0o700)
-            for index, relative in enumerate(final["experiment_specs"]):
-                stopped = run_experiment(resolved_dir, index, relative, completed)
-                if stopped is not None:
-                    return stopped
-        if completed:
-            stopped = codex_pass(
-                "writeup-",
-                writeup_prompt(store, spec, branch, completed),
-                "実験結果のまとめ：",
-            )
+            link.update({"attempt_id": execution["attempt_id"], "status": execution["status"]})
+            if interrupted() and execution["status"] not in UNSETTLED_EXPERIMENT:
+                return advance_job(
+                    job_id, token, "CANCELLED", "実験停止・終了後に取消または期限超過", result
+                )
+            advance_job(job_id, token, "RUNNING", "実験結果を記録", result)
+            if execution["status"] != "COMPLETED":
+                state = (
+                    "UNKNOWN"
+                    if execution["status"] in UNSETTLED_EXPERIMENT
+                    else execution["status"]
+                )
+                return advance_job(
+                    job_id, token, state, "実験の未完了・失敗を確認してください", result
+                )
+            completed.append((execution_spec, execution))
+            return None
+
+        try:
+            awake = keep_awake()
+            atomic_write(directory / "job.json", canonical(spec).encode())
+            preflight(executable, directory, timestamp(spec["deadline"]))
+            self.heartbeat.execute(job_id, token)
+            if interrupted():
+                return advance_job(job_id, token, "CANCELLED", "起動前に取消または期限超過", result)
+            workspace, branch, before = prepare_branch(spec, directory)
+            result["branch"] = branch["branch"]
+            atomic_write(directory / "output-schema.json", canonical(FINAL_SCHEMA).encode())
+            stopped = codex_pass("", implementation_prompt(store, spec, branch), "")
             if stopped is not None:
                 return stopped
-            try:
-                if classify(directory, result["writeup-exit_code"], "writeup-events.jsonl") != (
-                    "REPORT_PENDING"
-                ):
-                    raise ResearchError("Codexが失敗しました")
-                writeup = read_final(directory / "writeup-final.json")
-                result["analysis"] = {
-                    key: writeup[key] for key in ("findings", "next_actions", "limitations")
-                }
-                result["analysis_tests"] = writeup["tests"]
-            except ResearchError as exc:
-                # 実験結果そのものは台帳に残っている。まとめの失敗だけでジョブを失敗にしない。
-                result["analysis_error"] = str(exc)[:1000]
-        if interrupted():
-            return jobs.update(job_id, token, "CANCELLED", "報告前に取消または期限超過", result)
-        save_review(workspace, directory, spec["code_commit"], before)
-        review_saved = True
-        finish_branch(workspace, directory, spec, branch, before, stage)
-        finished = True
-        atomic_write(directory / "review.json", canonical(result).encode())
-        return jobs.update(
-            job_id,
-            token,
-            "REPORT_PENDING",
-            "Codex終了。変更・検証・実験を保存、Daily作成待ち",
-            result,
-        )
-    except BaseException as exc:
-        if process is not None:
-            try:
-                stop_group(process)
-            except OSError, subprocess.SubprocessError:
-                pass
-        current = jobs.get(job_id)
-        if current["status"] in {"CLAIMED", "RUNNING"}:
-            jobs.update(
+            outcome = classify(directory, result["exit_code"])
+            result["head_commit"] = git(workspace, "rev-parse", "HEAD").decode().strip()
+            if outcome != "REPORT_PENDING":
+                return advance_job(
+                    job_id,
+                    token,
+                    outcome,
+                    "Codex失敗または利用枠・認証の確認が必要。自動再試行なし",
+                    result,
+                )
+            final = read_final(directory / "final.json")
+            result["brief"] = {
+                key: final[key] for key in ("findings", "next_actions", "limitations")
+            }
+            result["tests"] = final["tests"]
+            result["proposed_experiments"] = final["experiment_specs"]
+            if final["experiment_specs"] and not run_experiments:
+                result["brief"]["limitations"] = result["brief"]["limitations"][:9] + [
+                    "実験候補は未実行。--run-experimentsと実行設定が必要です。"
+                ]
+            completed = []
+            if final["experiment_specs"] and run_experiments:
+                # 今夜の実装を実験で使えるよう、実験の前に夜間用ブランチへcommitする。
+                result["head_commit"] = commit_changes(
+                    workspace, directory, before, commit_message(spec)
+                )
+                stage = "実験結果の記録"
+                resolved_dir = directory / "experiment-specs"
+                resolved_dir.mkdir(mode=0o700)
+                for index, relative in enumerate(final["experiment_specs"]):
+                    stopped = run_experiment(resolved_dir, index, relative, completed)
+                    if stopped is not None:
+                        return stopped
+            if completed:
+                stopped = codex_pass(
+                    "writeup-",
+                    writeup_prompt(store, spec, branch, completed),
+                    "実験結果のまとめ：",
+                )
+                if stopped is not None:
+                    return stopped
+                try:
+                    if classify(directory, result["writeup-exit_code"], "writeup-events.jsonl") != (
+                        "REPORT_PENDING"
+                    ):
+                        raise ResearchError("Codexが失敗しました")
+                    writeup = read_final(directory / "writeup-final.json")
+                    result["analysis"] = {
+                        key: writeup[key] for key in ("findings", "next_actions", "limitations")
+                    }
+                    result["analysis_tests"] = writeup["tests"]
+                except ResearchError as exc:
+                    # 実験結果そのものは台帳に残っている。まとめの失敗だけでジョブを失敗にしない。
+                    result["analysis_error"] = str(exc)[:1000]
+            if interrupted():
+                return advance_job(job_id, token, "CANCELLED", "報告前に取消または期限超過", result)
+            save_review(workspace, directory, spec["code_commit"], before)
+            review_saved = True
+            finish_branch(workspace, directory, spec, branch, before, stage)
+            finished = True
+            atomic_write(directory / "review.json", canonical(result).encode())
+            return advance_job(
                 job_id,
                 token,
-                "UNKNOWN" if spawned else "HELD",
-                "中断または検証失敗: "
-                + (str(exc)[:1000] if isinstance(exc, ResearchError) else type(exc).__name__),
+                "REPORT_PENDING",
+                "Codex終了。変更・検証・実験を保存、Daily作成待ち",
                 result,
             )
-        if isinstance(exc, (KeyboardInterrupt, SystemExit)):
-            raise
-        # Details may contain provider data; retain logs locally, return durable state.
-        return jobs.get(job_id)
-
-    finally:
-        # Cancellation and malformed events must leave partial code review evidence too.
-        if workspace is not None and not review_saved:
-            try:
-                save_review(workspace, directory, spec["code_commit"], before)
-            except (OSError, ResearchError, subprocess.SubprocessError) as exc:
-                atomic_write(
-                    directory / "review-error.txt",
-                    (
-                        "差分保存に失敗。研究リポジトリを直接確認してください: "
-                        + type(exc).__name__
-                    ).encode(),
+        except BaseException as exc:
+            if process is not None:
+                try:
+                    stop_group(process)
+                except OSError, subprocess.SubprocessError:
+                    pass
+            current = load_job(job_id)
+            if current["status"] in {"CLAIMED", "RUNNING"}:
+                advance_job(
+                    job_id,
+                    token,
+                    "UNKNOWN" if spawned else "HELD",
+                    "中断または検証失敗: "
+                    + (str(exc)[:1000] if isinstance(exc, ResearchError) else type(exc).__name__),
+                    result,
                 )
-        # 途中で止まっても、変更を夜間用ブランチへ残して研究リポジトリを元のブランチへ戻す。
-        if branch is not None and not finished:
-            try:
-                finish_branch(workspace, directory, spec, branch, before, stage)
-            except (OSError, ResearchError, subprocess.SubprocessError) as exc:
-                atomic_write(
-                    directory / "branch-error.txt",
-                    (
-                        f"{branch['branch']}のcommitまたは元のブランチへの復帰に失敗。"
-                        "研究リポジトリを直接確認してください: " + type(exc).__name__
-                    ).encode(),
-                )
-        if awake is not None:
-            stop_keep_awake(awake)
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            # Details may contain provider data; retain logs locally, return durable state.
+            return load_job(job_id)
+
+        finally:
+            # Cancellation and malformed events must leave partial code review evidence too.
+            if workspace is not None and not review_saved:
+                try:
+                    save_review(workspace, directory, spec["code_commit"], before)
+                except (OSError, ResearchError, subprocess.SubprocessError) as exc:
+                    atomic_write(
+                        directory / "review-error.txt",
+                        (
+                            "差分保存に失敗。研究リポジトリを直接確認してください: "
+                            + type(exc).__name__
+                        ).encode(),
+                    )
+            # 途中で止まっても、変更を夜間用ブランチへ残して研究リポジトリを元のブランチへ戻す。
+            if branch is not None and not finished:
+                try:
+                    finish_branch(workspace, directory, spec, branch, before, stage)
+                except (OSError, ResearchError, subprocess.SubprocessError) as exc:
+                    atomic_write(
+                        directory / "branch-error.txt",
+                        (
+                            f"{branch['branch']}のcommitまたは元のブランチへの復帰に失敗。"
+                            "研究リポジトリを直接確認してください: " + type(exc).__name__
+                        ).encode(),
+                    )
+            if awake is not None:
+                stop_keep_awake(awake)
 
 
-def report(store, job_id, *, publish=False, refresh=False):
-    jobs = NightlyJobs(store)
-    job = jobs.get(job_id)
-    if job["status"] in {"PENDING", "CLAIMED", "RUNNING", "UNKNOWN"}:
-        raise ResearchError("実行待ち・稼働中・未照合のジョブです")
-    if "daily" in job["result"] and not refresh:
-        if not publish:
-            return job
-        saved = job["result"]["daily"]
-        records = [
-            record
-            for record in store.records()
-            if record["snapshot_hash"] == saved["snapshot_hash"]
-        ]
-        if len(records) != 1:
-            raise ResearchError("作成済みDailyを照合できません")
-        saved["sync"] = sync.after_import(
-            store, records[0], attachment=saved_report(job["result"].get("directory"))
+class ReportNightlyJob:
+    """終わった夜間ジョブのDailyを作る。publish なら配送も行う。"""
+
+    @inject
+    def __init__(
+        self,
+        store: IStateStore,
+        jobs: INightlyJobQueryRepository,
+        advance: AdvanceNightlyJob,
+        save_report: SaveNightlyReport,
+    ):
+        self.store = store
+        self.jobs = jobs
+        self.advance = advance
+        self.save_report = save_report
+
+    def execute(self, job_id, *, publish=False, refresh=False):
+        store = self.store
+
+        def load_job(job_id):
+            return self.jobs.find_by_id(job_id).to_dict()
+
+        def save_daily(job_id, status, daily_result):
+            return self.save_report.execute(job_id, status, daily_result).to_dict()
+
+        job = load_job(job_id)
+        if job["status"] in {"PENDING", "CLAIMED", "RUNNING", "UNKNOWN"}:
+            raise ResearchError("実行待ち・稼働中・未照合のジョブです")
+        if "daily" in job["result"] and not refresh:
+            if not publish:
+                return job
+            saved = job["result"]["daily"]
+            records = [
+                record
+                for record in store.records()
+                if record["snapshot_hash"] == saved["snapshot_hash"]
+            ]
+            if len(records) != 1:
+                raise ResearchError("作成済みDailyを照合できません")
+            saved["sync"] = sync.after_import(
+                store, records[0], attachment=saved_report(job["result"].get("directory"))
+            )
+            return save_daily(job_id, job["status"], saved)
+        result = job["result"]
+        brief = result.get("brief") or {
+            "findings": [f"夜間ジョブ {job_id}: {job['status']}。{job['detail']}"],
+            "next_actions": ["実行記録を照合し、次のTaskを本人と決める。"],
+            "limitations": ["研究課題の完了を確認できていません。"],
+        }
+        path = store.root / "nightly" / job_id / "daily-brief.json"
+        atomic_write(path, canonical(brief).encode())
+        result["daily"] = daily.build(
+            store, path, publish=publish, day=job["spec"]["scheduled_date"], nightly_job_id=job_id
         )
-        return jobs.save_report(job_id, job["status"], saved)
-    result = job["result"]
-    brief = result.get("brief") or {
-        "findings": [f"夜間ジョブ {job_id}: {job['status']}。{job['detail']}"],
-        "next_actions": ["実行記録を照合し、次のTaskを本人と決める。"],
-        "limitations": ["研究課題の完了を確認できていません。"],
-    }
-    path = store.root / "nightly" / job_id / "daily-brief.json"
-    atomic_write(path, canonical(brief).encode())
-    result["daily"] = daily.build(
-        store, path, publish=publish, day=job["spec"]["scheduled_date"], nightly_job_id=job_id
-    )
-    if job["status"] == "REPORT_PENDING":
-        return jobs.update(
-            job_id,
-            job["attempt_token"],
-            "COMPLETED",
-            "ローカルDaily作成済み。配送結果はDailyのsyncを参照",
-            result,
-        )
-    return jobs.save_report(job_id, job["status"], result["daily"])
+        if job["status"] == "REPORT_PENDING":
+            return self.advance.execute(
+                job_id,
+                job["attempt_token"],
+                "COMPLETED",
+                "ローカルDaily作成済み。配送結果はDailyのsyncを参照",
+                result,
+            ).to_dict()
+        return save_daily(job_id, job["status"], result["daily"])

@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import test_cloud_bridge
+from research_os.controllers.container import build_container
 from research_os.controllers.services import nightly_service
 from research_os.domain.models.clock import JST
 from research_os.domain.models.errors import ResearchError
@@ -57,12 +58,15 @@ class ServiceTests(unittest.TestCase):
         register_in_daily(self.store, spec)
 
     def poll(self):
-        return cloud_poll.poll(
-            self.store,
-            self.config,
-            executable=str(self.fixture.fake()),
-            subscription_only_confirmed=True,
-            client=self.client,
+        return (
+            build_container(self.store)
+            .get(cloud_poll.PollCloudJobs)
+            .execute(
+                self.config,
+                executable=str(self.fixture.fake()),
+                subscription_only_confirmed=True,
+                client=self.client,
+            )
         )
 
     def test_due_job_runs_once_and_next_poll_is_idle(self):
@@ -85,7 +89,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_idle_does_not_run_codex(self):
         self.rows = []
-        with patch.object(cloud_bridge, "run") as runner:
+        with patch.object(cloud_bridge.RunCloudJob, "execute") as runner:
             self.assertEqual(self.poll()["status"], "IDLE")
             runner.assert_not_called()
 
@@ -93,7 +97,7 @@ class ServiceTests(unittest.TestCase):
         with self.store.connection() as db:
             db.execute("DELETE FROM slack_proposals")
             db.commit()
-        with patch.object(cloud_bridge, "run") as runner:
+        with patch.object(cloud_bridge.RunCloudJob, "execute") as runner:
             result = self.poll()
             runner.assert_not_called()
         self.assertEqual(result["status"], "IDLE")
@@ -103,14 +107,14 @@ class ServiceTests(unittest.TestCase):
     def test_other_revision_than_daily_registration_is_not_run(self):
         # Daily登録後にCLIなど別経路で訂正されたrevisionは実行しない。
         self.task["task_revision"] += 1
-        with patch.object(cloud_bridge, "run") as runner:
+        with patch.object(cloud_bridge.RunCloudJob, "execute") as runner:
             self.assertEqual(self.poll()["status"], "IDLE")
             runner.assert_not_called()
 
     def test_past_day_is_not_backfilled_even_with_future_deadline(self):
         self.task["scheduled_date"] = (datetime.now(UTC) - timedelta(days=2)).date().isoformat()
         self.task["not_before"] = self.task["scheduled_date"] + "T01:00:00+09:00"
-        with patch.object(cloud_bridge, "run") as runner:
+        with patch.object(cloud_bridge.RunCloudJob, "execute") as runner:
             self.assertEqual(self.poll()["status"], "IDLE")
             runner.assert_not_called()
 
@@ -118,7 +122,7 @@ class ServiceTests(unittest.TestCase):
         now = time.time()
         self.task["not_before"] = datetime.fromtimestamp(now + 600, UTC).isoformat()
         self.task["scheduled_date"] = datetime.fromtimestamp(now + 600, JST).date().isoformat()
-        with patch.object(cloud_bridge, "run") as runner:
+        with patch.object(cloud_bridge.RunCloudJob, "execute") as runner:
             self.assertEqual(self.poll()["status"], "IDLE")
             runner.assert_not_called()
 
@@ -155,7 +159,7 @@ class ServiceTests(unittest.TestCase):
         with patch.object(
             self.client, "request", return_value={"jobs": self.rows, "next_cursor": "same"}
         ):
-            with patch.object(cloud_bridge, "run") as runner:
+            with patch.object(cloud_bridge.RunCloudJob, "execute") as runner:
                 with self.assertRaises(ResearchError):
                     self.poll()
                 runner.assert_not_called()
@@ -226,7 +230,7 @@ class ServiceTests(unittest.TestCase):
         token = self.fixture.root / "token"
         token.write_text("synthetic-only-" * 4)
         token.chmod(0o600)
-        with patch.object(nightly_service, "poll", return_value={"status": "IDLE"}):
+        with patch.object(cloud_poll.PollCloudJobs, "execute", return_value={"status": "IDLE"}):
             code = nightly_service.main(
                 [
                     "--state-dir",

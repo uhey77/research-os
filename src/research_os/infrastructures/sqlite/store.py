@@ -12,13 +12,14 @@ from pathlib import Path
 from research_os.domain.models.clock import now
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.record_import import load_import
+from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.validation import canonical, digest
 from research_os.domain.services.reports import render_report
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.sqlite import schema
 
 
-class Store:
+class Store(IStateStore):
     def __init__(self, root):
         self.root = Path(root).expanduser().resolve()
 

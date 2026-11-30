@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 
+from research_os.controllers.container import build_container
 from research_os.domain.models.clock import now
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.validation import canonical
@@ -23,7 +24,7 @@ from research_os.infrastructures.slack import slack_api
 from research_os.infrastructures.slack.websocket import Closed, WebSocket
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.daily import slack_daily
-from research_os.usecase.daily.daily_notion import notion_daily
+from research_os.usecase.daily.daily_notion import PublishDailyToNotion
 from research_os.usecase.daily.slack_daily import Daily, configuration
 
 
@@ -65,7 +66,8 @@ class Service:
 
     def run_once(self, daily):
         daily.refresh_local()
-        daily.morning(publish_notion=lambda job_id: notion_daily(self.store, job_id))
+        publish = build_container(self.store).get(PublishDailyToNotion)
+        daily.morning(publish_notion=publish.execute)
         for row in daily.pending():
             if self.stopping.is_set():
                 break

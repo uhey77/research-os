@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from check_autonomy import PROGRAM
 from check_live_nightly import check
 
+from research_os.controllers.container import build_container
 from research_os.domain.models.validation import canonical, digest
 from research_os.infrastructures.docker.docker_runner import docker
 from research_os.infrastructures.files import atomic_write
@@ -148,8 +149,10 @@ def main():
         ),
         flush=True,
     )
-    job = codex_runner.run(
-        store, job_spec["job_id"], subscription_only_confirmed=True, run_experiments=True
+    job = (
+        build_container(store)
+        .get(codex_runner.RunNightlyJob)
+        .execute(job_spec["job_id"], subscription_only_confirmed=True, run_experiments=True)
     )
     atomic_write(root / "run-result.json", canonical(job).encode())
     print(
@@ -208,9 +211,13 @@ def main():
     )
     check(container["HostConfig"]["NetworkMode"] == "none", "ネットワーク設定が不一致です")
     check(container["HostConfig"]["ReadonlyRootfs"], "root filesystemが読取専用ではありません")
-    report = codex_runner.report(store, job_spec["job_id"])
+    report = build_container(store).get(codex_runner.ReportNightlyJob).execute(job_spec["job_id"])
     check(report["status"] == "COMPLETED", "Daily作成が完了していません")
-    check(codex_runner.report(store, job_spec["job_id"]) == report, "Dailyが冪等ではありません")
+    check(
+        build_container(store).get(codex_runner.ReportNightlyJob).execute(job_spec["job_id"])
+        == report,
+        "Dailyが冪等ではありません",
+    )
     records = store.records()
     check(len(records) == 2, "実験1件・Daily1件以外の記録があります")
     for record in records:

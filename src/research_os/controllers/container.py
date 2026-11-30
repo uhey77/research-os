@@ -10,6 +10,7 @@ from research_os.domain.models.experiment.repository import (
     IReservationQueryRepository,
 )
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
+from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 from research_os.infrastructures.clock import SystemClock
 from research_os.infrastructures.sqlite.delivery_repository import SqliteDeliveryQueryService
@@ -34,6 +35,7 @@ class StateModule(Module):
 
     def configure(self, binder: Binder):
         binder.bind(Store, to=self.store)
+        binder.bind(IStateStore, to=self.store)
         binder.bind(IClock, to=self.clock)
         binder.bind(IUnitOfWorkFactory, to=SqliteUnitOfWorkFactory(self.store))
         binder.bind(INightlyJobQueryRepository, to=SqliteNightlyJobQueryRepository(self.store))

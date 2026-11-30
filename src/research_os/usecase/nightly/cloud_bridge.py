@@ -6,17 +6,23 @@ import threading
 import time
 from uuid import uuid4
 
+from injector import inject
+
 from research_os.domain.models import task_refs
 from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.nightly_job.spec import timestamp
+from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.validation import canonical, digest, identifier
 from research_os.infrastructures.cloudflare.bridge_journal import Journal, exclusive
 from research_os.infrastructures.cloudflare.cloudflare_client import Client, configuration
 from research_os.infrastructures.config import settings
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git import task_repository
-from research_os.usecase.nightly import codex_runner
-from research_os.usecase.nightly.nightly_jobs import NightlyJobs
+from research_os.usecase.nightly.claim_nightly_job import ClaimNightlyJob
+from research_os.usecase.nightly.codex_runner import ReportNightlyJob, RunNightlyJob
+from research_os.usecase.nightly.quarantine_nightly_job import QuarantineNightlyJob
+from research_os.usecase.nightly.register_nightly_job import RegisterNightlyJob
 
 
 def check_remote(
@@ -134,205 +140,242 @@ def deliver(client, journal, row):
     return journal.public(row["job_id"])
 
 
-def publish_daily(store, result):
+class PublishNightlyDaily:
     """完了受領後にDailyをNotion・Slackへ配送する。失敗してもジョブ結果は変えない。"""
-    if result.get("status") != "ACK":
-        return result
-    job_id = result["job_id"]
-    try:
-        job = NightlyJobs(store).get(job_id)
-        if "daily" not in job["result"]:
-            sync = {"status": "NO_DAILY"}
-        else:
-            # outboxが送信済みを記録するため、再呼出しでも二重投稿しない。
-            published = codex_runner.report(store, job_id, publish=True)
-            sync = published["result"]["daily"]["sync"]
-    except Exception as exc:  # 配送の失敗は朝のnightly report --publishで再送する
-        sync = {"status": "ERROR", "detail": str(exc)[:300]}
-    return {**result, "daily_sync": sync}
+
+    @inject
+    def __init__(self, jobs: INightlyJobQueryRepository, report: ReportNightlyJob):
+        self.jobs = jobs
+        self.report = report
+
+    def execute(self, result):
+        if result.get("status") != "ACK":
+            return result
+        job_id = result["job_id"]
+        try:
+            job = self.jobs.find_by_id(job_id).to_dict()
+            if "daily" not in job["result"]:
+                sync = {"status": "NO_DAILY"}
+            else:
+                # outboxが送信済みを記録するため、再呼出しでも二重投稿しない。
+                published = self.report.execute(job_id, publish=True)
+                sync = published["result"]["daily"]["sync"]
+        except Exception as exc:  # 配送の失敗は朝のnightly report --publishで再送する
+            sync = {"status": "ERROR", "detail": str(exc)[:300]}
+        return {**result, "daily_sync": sync}
 
 
-def run(
-    store,
-    job_id,
-    config_path,
-    *,
-    executable="codex",
-    subscription_only_confirmed=False,
-    run_experiments=False,
-    publish=False,
-    client=None,
-    expected_spec=None,
-):
-    result = _run(
-        store,
+class RunCloudJob:
+    """受付APIから受け取った1件の夜間ジョブを実行し、完了を報告する。開始の記録は再実行に使わない。"""
+
+    @inject
+    def __init__(
+        self,
+        store: IStateStore,
+        jobs: INightlyJobQueryRepository,
+        register: RegisterNightlyJob,
+        claim: ClaimNightlyJob,
+        quarantine: QuarantineNightlyJob,
+        run_job: RunNightlyJob,
+        report: ReportNightlyJob,
+        publish_daily: PublishNightlyDaily,
+    ):
+        self.store = store
+        self.jobs = jobs
+        self.register = register
+        self.claim = claim
+        self.quarantine = quarantine
+        self.run_job = run_job
+        self.report = report
+        self.publish_daily = publish_daily
+
+    def execute(
+        self,
         job_id,
         config_path,
-        executable=executable,
-        subscription_only_confirmed=subscription_only_confirmed,
-        run_experiments=run_experiments,
-        client=client,
-        expected_spec=expected_spec,
-    )
-    return publish_daily(store, result) if publish else result
+        *,
+        executable="codex",
+        subscription_only_confirmed=False,
+        run_experiments=False,
+        publish=False,
+        client=None,
+        expected_spec=None,
+    ):
+        result = self._run(
+            job_id,
+            config_path,
+            executable=executable,
+            subscription_only_confirmed=subscription_only_confirmed,
+            run_experiments=run_experiments,
+            client=client,
+            expected_spec=expected_spec,
+        )
+        return self.publish_daily.execute(result) if publish else result
 
-
-def _run(
-    store,
-    job_id,
-    config_path,
-    *,
-    executable="codex",
-    subscription_only_confirmed=False,
-    run_experiments=False,
-    client=None,
-    expected_spec=None,
-):
-    identifier(job_id, "job_id")
-    config = configuration(config_path)
-    client = client or Client(config.base_url, os.environ.get("RESEARCH_OS_MAC_TOKEN"))
-    with exclusive(store):
-        journal, jobs = Journal(store), NightlyJobs(store)
-        previous = journal.get(job_id)
-        if previous:
-            if previous["base_url"] != config.base_url:
-                raise ResearchError("保存済み接続先と設定が異なります")
-            if previous["phase"] == "FINISH_PENDING":
-                return deliver(client, journal, previous)
-            if previous["phase"] != "ACK":
-                jobs.quarantine(job_id)
+    def _run(
+        self,
+        job_id,
+        config_path,
+        *,
+        executable="codex",
+        subscription_only_confirmed=False,
+        run_experiments=False,
+        client=None,
+        expected_spec=None,
+    ):
+        store = self.store
+        identifier(job_id, "job_id")
+        config = configuration(config_path)
+        client = client or Client(config.base_url, os.environ.get("RESEARCH_OS_MAC_TOKEN"))
+        with exclusive(store):
+            journal = Journal(store)
+            previous = journal.get(job_id)
+            if previous:
+                if previous["base_url"] != config.base_url:
+                    raise ResearchError("保存済み接続先と設定が異なります")
+                if previous["phase"] == "FINISH_PENDING":
+                    return deliver(client, journal, previous)
+                if previous["phase"] != "ACK":
+                    self.quarantine.execute(job_id)
+                    journal.save(
+                        job_id,
+                        "UNKNOWN",
+                        detail="開始意図を再実行しません。元プロセスと両台帳の照合が必要",
+                    )
+                return journal.public(job_id)
+            if not subscription_only_confirmed:
+                raise ResearchError("--subscription-only-confirmedが必要です")
+            remote = client.request(f"jobs/{job_id}").get("job", {})
+            cloud_spec = remote.get("spec", {})
+            if not isinstance(cloud_spec, dict):
+                raise ResearchError("Taskの形式が不正です")
+            if expected_spec is not None and cloud_spec != expected_spec:
+                raise ResearchError("一覧取得後にTaskが変更されました。次回の取得で再確認します")
+            spec = task_repository.materialize(cloud_spec, config)
+            if (
+                spec["job_id"] != job_id
+                or remote.get("status") != "PENDING"
+                or remote.get("cancel_requested") is not False
+                or not timestamp(spec["not_before"]) <= time.time() < timestamp(spec["deadline"])
+            ):
+                raise ResearchError("開始可能なTaskではありません")
+            if any(j.job_id == job_id for j in self.jobs.find_all()):
+                raise ResearchError("同名のローカルジョブがあります。自動で紐付けません")
+            journal.reserve(job_id, config.base_url, spec)
+            monitor = None
+            try:
+                path = store.root / "nightly" / job_id / "cloud-spec.json"
+                atomic_write(path, canonical(spec).encode())
+                self.register.execute(path)
+                local_job = self.claim.execute(job_id, cloud_reserved=True).to_dict()
+                if local_job["status"] != "CLAIMED":
+                    raise ResearchError("ローカル取得に失敗しました")
+                row = journal.get(job_id)
+                claimed = client.request(
+                    f"jobs/{job_id}/claim",
+                    {
+                        "claim_id": row["claim_id"],
+                        "task_revision": spec["task_revision"],
+                    },
+                )
+                check_remote(claimed, spec, config, status="CLAIMED", token_required=True)
+                token = claimed["attempt_token"]
+                journal.save(job_id, "START_INTENT", token=token)
+                started = client.request(
+                    f"jobs/{job_id}/start",
+                    {
+                        "attempt_token": token,
+                        "task_revision": spec["task_revision"],
+                    },
+                )
+                check_remote(started, spec, config, status="RUNNING")
+                if started.get("execution_authorized") is not True:
+                    raise ResearchError("開始許可を受領できません")
+                journal.save(job_id, "RUNNING")
+                monitor = Monitor(client, job_id, token, spec, config)
+                monitor.start()
+                result = self.run_job.execute(
+                    job_id,
+                    executable=executable,
+                    subscription_only_confirmed=True,
+                    run_experiments=run_experiments,
+                    claimed_token=local_job["attempt_token"],
+                    cancelled=monitor.cancelled,
+                    model=config.codex,
+                )
+                if not monitor.cancelled() and result["status"] != "UNKNOWN":
+                    result = self.report.execute(job_id)
+                monitor.close()
+                if monitor.cancelled():
+                    self.quarantine.execute(job_id)
+                    outcome = "UNKNOWN"
+                else:
+                    outcome = result["status"]
+                if outcome not in {"COMPLETED", "FAILED", "CANCELLED", "HELD", "UNKNOWN"}:
+                    outcome = "UNKNOWN"
+                evidence = self.jobs.find_by_id(job_id).to_dict()
+                receipt = {
+                    "report_id": str(uuid4()),
+                    "outcome": outcome,
+                    "local_attempt_id": local_job["attempt_token"],
+                    "evidence_sha256": digest(canonical(evidence).encode()),
+                    "note": "Local evidence recorded; no external publication",
+                }
                 journal.save(
                     job_id,
-                    "UNKNOWN",
-                    detail="開始意図を再実行しません。元プロセスと両台帳の照合が必要",
+                    "FINISH_PENDING",
+                    receipt=receipt,
+                    evidence=evidence,
+                    detail="保存済みの完了報告のみ再送可能",
                 )
-            return journal.public(job_id)
-        if not subscription_only_confirmed:
-            raise ResearchError("--subscription-only-confirmedが必要です")
-        remote = client.request(f"jobs/{job_id}").get("job", {})
-        cloud_spec = remote.get("spec", {})
-        if not isinstance(cloud_spec, dict):
-            raise ResearchError("Taskの形式が不正です")
-        if expected_spec is not None and cloud_spec != expected_spec:
-            raise ResearchError("一覧取得後にTaskが変更されました。次回の取得で再確認します")
-        spec = task_repository.materialize(cloud_spec, config)
-        if (
-            spec["job_id"] != job_id
-            or remote.get("status") != "PENDING"
-            or remote.get("cancel_requested") is not False
-            or not timestamp(spec["not_before"]) <= time.time() < timestamp(spec["deadline"])
-        ):
-            raise ResearchError("開始可能なTaskではありません")
-        if any(j["job_id"] == job_id for j in jobs.list()):
-            raise ResearchError("同名のローカルジョブがあります。自動で紐付けません")
-        journal.reserve(job_id, config.base_url, spec)
-        monitor = None
-        try:
-            path = store.root / "nightly" / job_id / "cloud-spec.json"
-            atomic_write(path, canonical(spec).encode())
-            jobs.register(path)
-            local_job = jobs.claim(job_id, cloud_reserved=True)
-            if local_job["status"] != "CLAIMED":
-                raise ResearchError("ローカル取得に失敗しました")
+                return deliver(client, journal, journal.get(job_id))
+            except BaseException as exc:
+                if monitor:
+                    monitor.close()
+                self.quarantine.execute(job_id)
+                journal.save(job_id, "UNKNOWN", detail="通信・状態不一致または中断。自動再実行なし")
+                if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                    raise
+                return journal.public(job_id)
+
+
+class ResolveCloudJob:
+    """本人が旧プロセスを止め、両方の台帳を照合したことを記録する。再投入はしない。"""
+
+    @inject
+    def __init__(self, store: IStateStore, jobs: INightlyJobQueryRepository):
+        self.store = store
+        self.jobs = jobs
+
+    def execute(self, job_id, config_path, note, *, client=None):
+        store = self.store
+        identifier(job_id, "job_id")
+        if not isinstance(note, str) or not note.strip() or len(note) > 1000:
+            raise ResearchError("停止・照合結果を1〜1000文字のnoteで記録してください")
+        config = configuration(config_path)
+        client = client or Client(config.base_url, os.environ.get("RESEARCH_OS_MAC_TOKEN"))
+        with exclusive(store):
+            journal = Journal(store)
             row = journal.get(job_id)
-            claimed = client.request(
-                f"jobs/{job_id}/claim",
-                {
-                    "claim_id": row["claim_id"],
-                    "task_revision": spec["task_revision"],
-                },
-            )
-            check_remote(claimed, spec, config, status="CLAIMED", token_required=True)
-            token = claimed["attempt_token"]
-            journal.save(job_id, "START_INTENT", token=token)
-            started = client.request(
-                f"jobs/{job_id}/start",
-                {
-                    "attempt_token": token,
-                    "task_revision": spec["task_revision"],
-                },
-            )
-            check_remote(started, spec, config, status="RUNNING")
-            if started.get("execution_authorized") is not True:
-                raise ResearchError("開始許可を受領できません")
-            journal.save(job_id, "RUNNING")
-            monitor = Monitor(client, job_id, token, spec, config)
-            monitor.start()
-            result = codex_runner.run(
-                store,
-                job_id,
-                executable=executable,
-                subscription_only_confirmed=True,
-                run_experiments=run_experiments,
-                claimed_token=local_job["attempt_token"],
-                cancelled=monitor.cancelled,
-                model=config.codex,
-            )
-            if not monitor.cancelled() and result["status"] != "UNKNOWN":
-                result = codex_runner.report(store, job_id)
-            monitor.close()
-            if monitor.cancelled():
-                jobs.quarantine(job_id)
-                outcome = "UNKNOWN"
-            else:
-                outcome = result["status"]
-            if outcome not in {"COMPLETED", "FAILED", "CANCELLED", "HELD", "UNKNOWN"}:
-                outcome = "UNKNOWN"
-            evidence = jobs.get(job_id)
-            receipt = {
-                "report_id": str(uuid4()),
-                "outcome": outcome,
-                "local_attempt_id": local_job["attempt_token"],
-                "evidence_sha256": digest(canonical(evidence).encode()),
-                "note": "Local evidence recorded; no external publication",
-            }
-            journal.save(
-                job_id,
-                "FINISH_PENDING",
-                receipt=receipt,
-                evidence=evidence,
-                detail="保存済みの完了報告のみ再送可能",
-            )
-            return deliver(client, journal, journal.get(job_id))
-        except BaseException as exc:
-            if monitor:
-                monitor.close()
-            jobs.quarantine(job_id)
-            journal.save(job_id, "UNKNOWN", detail="通信・状態不一致または中断。自動再実行なし")
-            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
-                raise
+            if not row or row["base_url"] != config.base_url or row["phase"] == "ACK":
+                raise ResearchError("照合対象の接続記録がありません")
+            local = next((j.to_dict() for j in self.jobs.find_all() if j.job_id == job_id), None)
+            if local is not None and local["status"] not in {
+                "COMPLETED",
+                "FAILED",
+                "CANCELLED",
+                "HELD",
+            }:
+                raise ResearchError(
+                    "先に元プロセスを停止・照合し、ローカルUNKNOWNをresolveしてください"
+                )
+            remote = client.request(f"jobs/{job_id}").get("job", {})
+            cloud_spec = task_refs.reference(json.loads(row["spec_json"]))
+            if remote.get("spec") != cloud_spec or remote.get("status") not in {
+                "FAILED",
+                "CANCELLED",
+                "HELD",
+            }:
+                raise ResearchError("先に受付側の取消・UNKNOWN確定とTaskの照合が必要です")
+            journal.save(job_id, "ACK", detail="手動で停止・両台帳を照合: " + note)
             return journal.public(job_id)
-
-
-def resolve(store, job_id, config_path, note, *, client=None):
-    """Operator has stopped old processes and resolved both ledgers; never requeue."""
-    identifier(job_id, "job_id")
-    if not isinstance(note, str) or not note.strip() or len(note) > 1000:
-        raise ResearchError("停止・照合結果を1〜1000文字のnoteで記録してください")
-    config = configuration(config_path)
-    client = client or Client(config.base_url, os.environ.get("RESEARCH_OS_MAC_TOKEN"))
-    with exclusive(store):
-        journal = Journal(store)
-        row = journal.get(job_id)
-        if not row or row["base_url"] != config.base_url or row["phase"] == "ACK":
-            raise ResearchError("照合対象の接続記録がありません")
-        local = next((j for j in NightlyJobs(store).list() if j["job_id"] == job_id), None)
-        if local is not None and local["status"] not in {
-            "COMPLETED",
-            "FAILED",
-            "CANCELLED",
-            "HELD",
-        }:
-            raise ResearchError(
-                "先に元プロセスを停止・照合し、ローカルUNKNOWNをresolveしてください"
-            )
-        remote = client.request(f"jobs/{job_id}").get("job", {})
-        cloud_spec = task_refs.reference(json.loads(row["spec_json"]))
-        if remote.get("spec") != cloud_spec or remote.get("status") not in {
-            "FAILED",
-            "CANCELLED",
-            "HELD",
-        }:
-            raise ResearchError("先に受付側の取消・UNKNOWN確定とTaskの照合が必要です")
-        journal.save(job_id, "ACK", detail="手動で停止・両台帳を照合: " + note)
-        return journal.public(job_id)

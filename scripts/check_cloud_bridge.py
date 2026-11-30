@@ -7,6 +7,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from research_os.controllers.container import build_container
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 import test_nightly  # noqa: E402
 from research_os.controllers.cli import main  # noqa: E402
@@ -79,15 +81,23 @@ try:
         sys.exit(0)
     # 夜間ジョブはSlack Dailyで登録したTaskだけを実行する。
     register_in_daily(fixture.store, spec)
-    result = cloud_poll.poll(
-        fixture.store,
-        config,
-        executable=str(fixture.fake()),
-        subscription_only_confirmed=True,
+    result = (
+        build_container(fixture.store)
+        .get(cloud_poll.PollCloudJobs)
+        .execute(
+            config,
+            executable=str(fixture.fake()),
+            subscription_only_confirmed=True,
+        )
     )
     assert result["status"] == "ACK", result
     assert NightlyJobs(fixture.store).get(spec["job_id"])["status"] == "COMPLETED"
-    assert cloud_bridge.run(fixture.store, spec["job_id"], config)["status"] == "ACK"
+    assert (
+        build_container(fixture.store)
+        .get(cloud_bridge.RunCloudJob)
+        .execute(spec["job_id"], config)["status"]
+        == "ACK"
+    )
     assert command("cloud-cancel", spec["job_id"])["cancel_effect"] == "ALREADY_TERMINAL"
     print(canonical(result), flush=True)
 finally:

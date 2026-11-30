@@ -16,6 +16,7 @@ from research_os.domain.models.nightly_job.repository import INightlyJobQueryRep
 from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 from research_os.infrastructures.clock import CallableClock
 from research_os.infrastructures.sqlite.store import Store
+from research_os.usecase.daily.daily_notion import PublishDailyToNotion
 from research_os.usecase.delivery.acknowledge_webhook import AcknowledgeWebhook
 from research_os.usecase.delivery.claim_delivery import ClaimDelivery
 from research_os.usecase.delivery.enqueue_delivery import EnqueueDelivery
@@ -30,6 +31,13 @@ from research_os.usecase.experiments.settle_reservation import SettleReservation
 from research_os.usecase.nightly.advance_nightly_job import AdvanceNightlyJob
 from research_os.usecase.nightly.cancel_nightly_job import CancelNightlyJob
 from research_os.usecase.nightly.claim_nightly_job import ClaimNightlyJob
+from research_os.usecase.nightly.cloud_bridge import (
+    PublishNightlyDaily,
+    ResolveCloudJob,
+    RunCloudJob,
+)
+from research_os.usecase.nightly.cloud_poll import PollCloudJobs
+from research_os.usecase.nightly.codex_runner import ReportNightlyJob, RunNightlyJob
 from research_os.usecase.nightly.heartbeat_nightly_job import HeartbeatNightlyJob
 from research_os.usecase.nightly.quarantine_nightly_job import QuarantineNightlyJob
 from research_os.usecase.nightly.recover_nightly_jobs import RecoverNightlyJobs
@@ -39,6 +47,13 @@ from research_os.usecase.nightly.revise_nightly_job import ReviseNightlyJob
 from research_os.usecase.nightly.save_nightly_report import SaveNightlyReport
 
 USECASES = [
+    PublishDailyToNotion,
+    PublishNightlyDaily,
+    ResolveCloudJob,
+    RunCloudJob,
+    PollCloudJobs,
+    ReportNightlyJob,
+    RunNightlyJob,
     AcknowledgeWebhook,
     ClaimDelivery,
     EnqueueDelivery,

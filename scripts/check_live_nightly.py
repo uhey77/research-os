@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from research_os.controllers.container import build_container
 from research_os.domain.models.validation import canonical, digest
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git import nightly_branch
@@ -91,7 +92,11 @@ def main():
         ),
         flush=True,
     )
-    job = codex_runner.run(store, spec["job_id"], subscription_only_confirmed=True)
+    job = (
+        build_container(store)
+        .get(codex_runner.RunNightlyJob)
+        .execute(spec["job_id"], subscription_only_confirmed=True)
+    )
     atomic_write(root / "run-result.json", canonical(job).encode())
     print(
         canonical(
@@ -137,9 +142,12 @@ def main():
     check(bool(test_events), "検証コマンド成功のJSONLイベントがありません")
     for name in ("final.json", "changes.patch", "review.json", "worktree-status.txt"):
         check((directory / name).is_file(), f"成果物不足: {name}")
-    report = codex_runner.report(store, spec["job_id"])
+    report = build_container(store).get(codex_runner.ReportNightlyJob).execute(spec["job_id"])
     check(report["status"] == "COMPLETED", "Daily作成が完了していません")
-    check(codex_runner.report(store, spec["job_id"]) == report, "Dailyの再作成が冪等ではありません")
+    check(
+        build_container(store).get(codex_runner.ReportNightlyJob).execute(spec["job_id"]) == report,
+        "Dailyの再作成が冪等ではありません",
+    )
     records = store.records()
     check(
         len(records) == 1 and records[0]["record_type"] == "DAILY",

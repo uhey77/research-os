@@ -37,13 +37,13 @@ from research_os.usecase.experiments import autonomy
 from research_os.usecase.experiments.check_proposal import CheckProposal
 from research_os.usecase.experiments.register_proposal import RegisterProposal
 from research_os.usecase.nightly import (
-    cloud_bridge,
-    cloud_poll,
-    codex_runner,
     intake,
     nightly_launchd,
 )
 from research_os.usecase.nightly.cancel_nightly_job import CancelNightlyJob
+from research_os.usecase.nightly.cloud_bridge import ResolveCloudJob, RunCloudJob
+from research_os.usecase.nightly.cloud_poll import PollCloudJobs
+from research_os.usecase.nightly.codex_runner import ReportNightlyJob, RunNightlyJob
 from research_os.usecase.nightly.recover_nightly_jobs import RecoverNightlyJobs
 from research_os.usecase.nightly.register_nightly_job import RegisterNightlyJob
 from research_os.usecase.nightly.resolve_nightly_job import ResolveNightlyJob
@@ -527,18 +527,16 @@ def _add_nightly(commands):
         "resolve": lambda store, args: (
             _use(store, ResolveNightlyJob).execute(args.job_id, args.note).to_dict()
         ),
-        "run": lambda store, args: codex_runner.run(
-            store,
+        "run": lambda store, args: _use(store, RunNightlyJob).execute(
             args.job_id,
             executable=args.codex,
             subscription_only_confirmed=args.subscription_only_confirmed,
             run_experiments=args.run_experiments,
         ),
-        "report": lambda store, args: codex_runner.report(
-            store, args.job_id, publish=args.publish, refresh=args.refresh
+        "report": lambda store, args: _use(store, ReportNightlyJob).execute(
+            args.job_id, publish=args.publish, refresh=args.refresh
         ),
-        "cloud-run": lambda store, args: cloud_bridge.run(
-            store,
+        "cloud-run": lambda store, args: _use(store, RunCloudJob).execute(
             args.job_id,
             args.config,
             executable=args.codex,
@@ -546,8 +544,8 @@ def _add_nightly(commands):
             run_experiments=args.run_experiments,
             publish=args.publish_daily,
         ),
-        "cloud-resolve": lambda store, args: cloud_bridge.resolve(
-            store, args.job_id, args.config, args.note
+        "cloud-resolve": lambda store, args: _use(store, ResolveCloudJob).execute(
+            args.job_id, args.config, args.note
         ),
     }
     for action, handler in job_handlers.items():
@@ -630,8 +628,7 @@ def _add_nightly(commands):
     )
     poll = night_actions.add_parser("cloud-poll", help="当日の実行可能ジョブを最大1件取得")
     poll.set_defaults(
-        handler=lambda store, args: cloud_poll.poll(
-            store,
+        handler=lambda store, args: _use(store, PollCloudJobs).execute(
             args.config,
             executable=args.codex,
             subscription_only_confirmed=args.subscription_only_confirmed,
