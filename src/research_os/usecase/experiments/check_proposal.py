@@ -1,12 +1,16 @@
 """登録済みの実行仕様を読み直して照合する。本人承認とOS隔離が揃うまで実行できない。"""
 
+from injector import inject
+
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.experiment.proposal import BLOCKERS
+from research_os.domain.models.experiment.repository import IProposalQueryRepository
 from research_os.infrastructures.git.experiment_sources import verify_sources
 
 
 class CheckProposal:
-    def __init__(self, queries):
+    @inject
+    def __init__(self, queries: IProposalQueryRepository):
         self.queries = queries
 
     def execute(self, project, experiment, revision):

@@ -1,10 +1,15 @@
 """SlackのWebhookが受理したことを、送信成功として記録する（メッセージIDはない）。"""
 
+from injector import inject
+
 from research_os.domain.models.clock import now
+from research_os.domain.models.delivery.repository import IDeliveryQueryService
+from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 
 
 class AcknowledgeWebhook:
-    def __init__(self, uow, queries):
+    @inject
+    def __init__(self, uow: IUnitOfWorkFactory, queries: IDeliveryQueryService):
         self.uow = uow
         self.queries = queries
 

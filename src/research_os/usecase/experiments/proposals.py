@@ -4,7 +4,7 @@
 """
 
 from research_os.infrastructures.sqlite.experiment_repository import SqliteProposalQueryRepository
-from research_os.infrastructures.sqlite.unit_of_work import SqliteUnitOfWork
+from research_os.infrastructures.sqlite.unit_of_work import SqliteUnitOfWorkFactory
 from research_os.usecase.experiments.check_proposal import CheckProposal
 from research_os.usecase.experiments.register_proposal import RegisterProposal
 
@@ -12,7 +12,7 @@ from research_os.usecase.experiments.register_proposal import RegisterProposal
 class Proposals:
     def __init__(self, store):
         self.queries = SqliteProposalQueryRepository(store)
-        self._register = RegisterProposal(lambda: SqliteUnitOfWork(store))
+        self._register = RegisterProposal(SqliteUnitOfWorkFactory(store))
         self._check = CheckProposal(self.queries)
 
     def register(self, path):

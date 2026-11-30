@@ -2,15 +2,19 @@
 
 from pathlib import Path
 
+from injector import inject
+
 from research_os.domain.models.clock import now
 from research_os.domain.models.experiment.proposal import ExperimentProposal
 from research_os.domain.models.experiment.spec import validate
+from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 from research_os.domain.models.validation import parse_json
 from research_os.infrastructures.git.experiment_sources import verify_sources
 
 
 class RegisterProposal:
-    def __init__(self, uow):
+    @inject
+    def __init__(self, uow: IUnitOfWorkFactory):
         self.uow = uow
 
     def execute(self, path):

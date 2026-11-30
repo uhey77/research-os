@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Local-first research records with explicit execution approval"
 requires-python = "==3.14.*"
 dependencies = [
+    "injector==0.24.0",
     "pydantic==2.13.5",
 ]
 
@@ -105,6 +106,7 @@ ignore_imports = [
     "research_os.usecase.nightly.intake -> research_os.infrastructures.config.settings",
     "research_os.usecase.nightly.intake -> research_os.infrastructures.files",
     "research_os.usecase.nightly.intake -> research_os.infrastructures.git.task_repository",
+    "research_os.usecase.nightly.nightly_jobs -> research_os.infrastructures.clock",
     "research_os.usecase.nightly.nightly_jobs -> research_os.infrastructures.sqlite.nightly_job_repository",
     "research_os.usecase.nightly.nightly_jobs -> research_os.infrastructures.sqlite.unit_of_work",
     "research_os.usecase.nightly.nightly_launchd -> research_os.infrastructures.cloudflare.cloudflare_client",

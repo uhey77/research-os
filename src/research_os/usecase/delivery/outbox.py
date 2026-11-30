@@ -4,7 +4,7 @@
 """
 
 from research_os.infrastructures.sqlite.delivery_repository import SqliteDeliveryQueryService
-from research_os.infrastructures.sqlite.unit_of_work import SqliteUnitOfWork
+from research_os.infrastructures.sqlite.unit_of_work import SqliteUnitOfWorkFactory
 from research_os.usecase.delivery.acknowledge_webhook import AcknowledgeWebhook
 from research_os.usecase.delivery.claim_delivery import ClaimDelivery
 from research_os.usecase.delivery.enqueue_delivery import EnqueueDelivery
@@ -16,9 +16,7 @@ from research_os.usecase.delivery.retry_delivery import RetryDelivery
 
 class Outbox:
     def __init__(self, store):
-        def uow():
-            return SqliteUnitOfWork(store)
-
+        uow = SqliteUnitOfWorkFactory(store)
         self.queries = SqliteDeliveryQueryService(store)
         self._enqueue = EnqueueDelivery(uow, self.queries)
         self._claim = ClaimDelivery(uow, self.queries)

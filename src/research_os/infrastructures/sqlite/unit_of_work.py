@@ -1,6 +1,6 @@
 """SQLite の Unit of Work。BEGIN IMMEDIATE で書き込みロックを取ってから読む。"""
 
-from research_os.domain.models.unit_of_work import IUnitOfWork
+from research_os.domain.models.unit_of_work import IUnitOfWork, IUnitOfWorkFactory
 from research_os.infrastructures.sqlite.cloud_bridge_repository import SqliteCloudBridgeRepository
 from research_os.infrastructures.sqlite.delivery_repository import (
     SqliteDeliveryRepository,
@@ -49,3 +49,11 @@ class SqliteUnitOfWork(IUnitOfWork):
                 self.db.rollback()
         finally:
             self._connection.__exit__(exc_type, exc, traceback)
+
+
+class SqliteUnitOfWorkFactory(IUnitOfWorkFactory):
+    def __init__(self, store):
+        self.store = store
+
+    def __call__(self):
+        return SqliteUnitOfWork(self.store)

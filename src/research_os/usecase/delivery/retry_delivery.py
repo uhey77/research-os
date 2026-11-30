@@ -1,10 +1,15 @@
 """未配送が確認された配送（FAILED）を、送信待ちに戻す。新しい版があれば置き換え済みにする。"""
 
+from injector import inject
+
 from research_os.domain.models.clock import now
+from research_os.domain.models.delivery.repository import IDeliveryQueryService
+from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 
 
 class RetryDelivery:
-    def __init__(self, uow, queries):
+    @inject
+    def __init__(self, uow: IUnitOfWorkFactory, queries: IDeliveryQueryService):
         self.uow = uow
         self.queries = queries
 

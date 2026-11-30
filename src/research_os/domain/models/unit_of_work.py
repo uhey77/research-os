@@ -36,3 +36,10 @@ class IUnitOfWork(ABC):
 
     @abstractmethod
     def commit(self) -> None: ...
+
+
+class IUnitOfWorkFactory(ABC):
+    """書き込みのたびに新しい UoW を作る。"""
+
+    @abstractmethod
+    def __call__(self) -> IUnitOfWork: ...

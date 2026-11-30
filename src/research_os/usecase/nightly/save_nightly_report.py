@@ -1,8 +1,14 @@
 """終わった夜間ジョブに、作成したDailyの結果を記録する。"""
 
+from injector import inject
+
+from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
+from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
+
 
 class SaveNightlyReport:
-    def __init__(self, uow, queries):
+    @inject
+    def __init__(self, uow: IUnitOfWorkFactory, queries: INightlyJobQueryRepository):
         self.uow = uow
         self.queries = queries
 

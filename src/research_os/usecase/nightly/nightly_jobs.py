@@ -3,12 +3,11 @@
 段階3で Injector から各ユースケースを直接受け取る形にしたら、この窓口は消す。
 """
 
-from datetime import UTC, datetime
-
+from research_os.infrastructures.clock import CallableClock, SystemClock
 from research_os.infrastructures.sqlite.nightly_job_repository import (
     SqliteNightlyJobQueryRepository,
 )
-from research_os.infrastructures.sqlite.unit_of_work import SqliteUnitOfWork
+from research_os.infrastructures.sqlite.unit_of_work import SqliteUnitOfWorkFactory
 from research_os.usecase.nightly.advance_nightly_job import AdvanceNightlyJob
 from research_os.usecase.nightly.cancel_nightly_job import CancelNightlyJob
 from research_os.usecase.nightly.claim_nightly_job import ClaimNightlyJob
@@ -23,11 +22,8 @@ from research_os.usecase.nightly.save_nightly_report import SaveNightlyReport
 
 class NightlyJobs:
     def __init__(self, store, *, clock=None):
-        clock = clock or (lambda: datetime.now(UTC).timestamp())
-
-        def uow():
-            return SqliteUnitOfWork(store)
-
+        clock = CallableClock(clock) if clock else SystemClock()
+        uow = SqliteUnitOfWorkFactory(store)
         self.queries = SqliteNightlyJobQueryRepository(store)
         self._register = RegisterNightlyJob(uow, self.queries)
         self._revise = ReviseNightlyJob(uow, self.queries)

@@ -12,8 +12,12 @@ import sys
 from pathlib import Path
 
 from research_os import research
+from research_os.controllers.container import build_container
 from research_os.domain.models.clock import now
+from research_os.domain.models.delivery.repository import IDeliveryQueryService
 from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.experiment.repository import IProposalQueryRepository
+from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.services.reports import render_context
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.files import atomic_write
@@ -24,10 +28,14 @@ from research_os.infrastructures.slack import slack_api
 from research_os.infrastructures.slack.slack import configure, send_one
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.daily import daily, daily_launchd, slack_daily
-from research_os.usecase.delivery.outbox import Outbox
+from research_os.usecase.delivery.enqueue_delivery import EnqueueDelivery
+from research_os.usecase.delivery.recover_deliveries import RecoverDeliveries
+from research_os.usecase.delivery.resolve_delivery import ResolveDelivery
+from research_os.usecase.delivery.retry_delivery import RetryDelivery
 from research_os.usecase.delivery.sync import after_import, configure_immediate, notify, prepare
 from research_os.usecase.experiments import autonomy
-from research_os.usecase.experiments.proposals import Proposals
+from research_os.usecase.experiments.check_proposal import CheckProposal
+from research_os.usecase.experiments.register_proposal import RegisterProposal
 from research_os.usecase.nightly import (
     cloud_bridge,
     cloud_poll,
@@ -35,12 +43,21 @@ from research_os.usecase.nightly import (
     intake,
     nightly_launchd,
 )
-from research_os.usecase.nightly.nightly_jobs import NightlyJobs
+from research_os.usecase.nightly.cancel_nightly_job import CancelNightlyJob
+from research_os.usecase.nightly.recover_nightly_jobs import RecoverNightlyJobs
+from research_os.usecase.nightly.register_nightly_job import RegisterNightlyJob
+from research_os.usecase.nightly.resolve_nightly_job import ResolveNightlyJob
+from research_os.usecase.nightly.revise_nightly_job import ReviseNightlyJob
 from research_os.usecase.records.backup import create_backup, restore_backup
 
 # 長時間の処理（自動実験・Daily・夜間ジョブ）で「完了していない」とみなす状態。
 UNFINISHED = {"FAILED", "CANCELLED", "UNKNOWN", "HELD", "FINISH_PENDING", "BLOCKED"}
 UNFINISHED_LOCAL = {"FAILED", "CANCELLED", "UNKNOWN", "HELD"}
+
+
+def _use(store, cls):
+    """ユースケース・読み取り用リポジトリを、組み立ての場所から取り出す。"""
+    return build_container(store).get(cls)
 
 
 def main(argv=None):
@@ -171,7 +188,7 @@ def _verified_records(store):
 
 
 def status(store, args):
-    deliveries = Outbox(store).list()
+    deliveries = _use(store, IDeliveryQueryService).find_all()
     return [
         {
             "project_id": r["spec"]["project_id"],
@@ -198,7 +215,9 @@ def status(store, args):
 def build_context(store, args):
     records = _verified_records(store)
     path = store.root / "context" / "latest.md"
-    atomic_write(path, render_context(records, now(), Outbox(store).list()).encode())
+    atomic_write(
+        path, render_context(records, now(), _use(store, IDeliveryQueryService).find_all()).encode()
+    )
     return {"context": str(path)}
 
 
@@ -213,19 +232,21 @@ def _add_delivery(commands):
     enqueue.add_argument("experiment_id")
     enqueue.add_argument("--destination", required=True, help="例: notion:research-home")
     enqueue.set_defaults(
-        handler=lambda store, args: Outbox(store).enqueue(
+        handler=lambda store, args: _use(store, EnqueueDelivery).execute(
             args.project_id, args.experiment_id, args.destination
         )
     )
     actions.add_parser("list", help="送信内容・配送履歴を確認").set_defaults(
-        handler=lambda store, args: Outbox(store).list()
+        handler=lambda store, args: _use(store, IDeliveryQueryService).find_all()
     )
     actions.add_parser("recover", help="期限切れの配送試行をUNKNOWNにする").set_defaults(
-        handler=lambda store, args: Outbox(store).recover()
+        handler=lambda store, args: _use(store, RecoverDeliveries).execute()
     )
     retry = actions.add_parser("retry", help="未配送が確認されたFAILEDを再試行待ちにする")
     retry.add_argument("event_id")
-    retry.set_defaults(handler=lambda store, args: Outbox(store).retry(args.event_id))
+    retry.set_defaults(
+        handler=lambda store, args: _use(store, RetryDelivery).execute(args.event_id)
+    )
     resolve = actions.add_parser("resolve", help="旧送信処理を停止し、外部で照合した結果を記録")
     resolve.add_argument("event_id")
     resolve.add_argument("--outcome", choices=["SUCCEEDED", "FAILED"], required=True)
@@ -234,7 +255,7 @@ def _add_delivery(commands):
     )
     resolve.add_argument("--external-id", help="配送成功を確認したページ・メッセージID")
     resolve.set_defaults(
-        handler=lambda store, args: Outbox(store).resolve(
+        handler=lambda store, args: _use(store, ResolveDelivery).execute(
             args.event_id, args.outcome, args.note, args.external_id
         )
     )
@@ -374,14 +395,20 @@ def _add_execution(commands):
     exp_actions = experiment.add_subparsers(dest="experiment_action", required=True)
     registration = exp_actions.add_parser("register")
     registration.add_argument("spec_file", type=Path)
-    registration.set_defaults(handler=lambda store, args: Proposals(store).register(args.spec_file))
-    exp_actions.add_parser("list").set_defaults(handler=lambda store, args: Proposals(store).list())
+    registration.set_defaults(
+        handler=lambda store, args: _use(store, RegisterProposal).execute(args.spec_file)
+    )
+    exp_actions.add_parser("list").set_defaults(
+        handler=lambda store, args: [
+            p.to_dict() for p in _use(store, IProposalQueryRepository).find_all()
+        ]
+    )
     preflight = exp_actions.add_parser("check")
     preflight.add_argument("project_id")
     preflight.add_argument("experiment_id")
     preflight.add_argument("--revision", type=int, required=True)
     preflight.set_defaults(
-        handler=lambda store, args: Proposals(store).check(
+        handler=lambda store, args: _use(store, CheckProposal).execute(
             args.project_id, args.experiment_id, args.revision
         ),
         exit_code=lambda result: 0 if result["executable"] else 3,
@@ -474,22 +501,32 @@ def _add_nightly(commands):
     nightly = commands.add_parser("nightly", help="夜間ジョブの登録・ローカル実行・報告")
     nightly.set_defaults(exit_code=_nightly_exit_code)
     night_actions = nightly.add_subparsers(dest="nightly_action", required=True)
-    for action in ("register", "revise"):
+    for action, usecase in (("register", RegisterNightlyJob), ("revise", ReviseNightlyJob)):
         sub = night_actions.add_parser(action)
         sub.add_argument("spec_file", type=Path)
         sub.set_defaults(
-            handler=lambda store, args, action=action: getattr(NightlyJobs(store), action)(
-                args.spec_file
+            handler=lambda store, args, usecase=usecase: (
+                _use(store, usecase).execute(args.spec_file).to_dict()
             )
         )
-    for action in ("list", "recover"):
-        night_actions.add_parser(action).set_defaults(
-            handler=lambda store, args, action=action: getattr(NightlyJobs(store), action)()
-        )
+    night_actions.add_parser("list").set_defaults(
+        handler=lambda store, args: [
+            job.to_dict() for job in _use(store, INightlyJobQueryRepository).find_all()
+        ]
+    )
+    night_actions.add_parser("recover").set_defaults(
+        handler=lambda store, args: [
+            job.to_dict() for job in _use(store, RecoverNightlyJobs).execute()
+        ]
+    )
     job_handlers = {
-        "show": lambda store, args: NightlyJobs(store).get(args.job_id),
-        "cancel": lambda store, args: NightlyJobs(store).cancel(args.job_id),
-        "resolve": lambda store, args: NightlyJobs(store).resolve(args.job_id, args.note),
+        "show": lambda store, args: (
+            _use(store, INightlyJobQueryRepository).find_by_id(args.job_id).to_dict()
+        ),
+        "cancel": lambda store, args: _use(store, CancelNightlyJob).execute(args.job_id).to_dict(),
+        "resolve": lambda store, args: (
+            _use(store, ResolveNightlyJob).execute(args.job_id, args.note).to_dict()
+        ),
         "run": lambda store, args: codex_runner.run(
             store,
             args.job_id,
@@ -628,7 +665,7 @@ def _add_nightly(commands):
 def morning_preview(store, args):
     jobs = [
         j
-        for j in NightlyJobs(store).list()
+        for j in (job.to_dict() for job in _use(store, INightlyJobQueryRepository).find_all())
         if j["project_id"] == args.project_id and j["scheduled_date"] == args.day
     ]
     return {"text": slack_daily.morning_text(args.day, jobs[-1] if jobs else None)}

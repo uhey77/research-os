@@ -1,7 +1,10 @@
 """leaseが切れた送信試行を、送信結果不明（UNKNOWN）にする。自動では再送しない。"""
 
+from injector import inject
+
 from research_os.domain.models.clock import now
 from research_os.domain.models.delivery.status import DeliveryStatus
+from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 
 
 def expire_deliveries(uow):
@@ -19,7 +22,8 @@ def expire_deliveries(uow):
 
 
 class RecoverDeliveries:
-    def __init__(self, uow):
+    @inject
+    def __init__(self, uow: IUnitOfWorkFactory):
         self.uow = uow
 
     def execute(self):

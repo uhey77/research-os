@@ -1,8 +1,14 @@
 """夜間ジョブの取消を要求する。"""
 
+from injector import inject
+
+from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
+from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
+
 
 class CancelNightlyJob:
-    def __init__(self, uow, queries):
+    @inject
+    def __init__(self, uow: IUnitOfWorkFactory, queries: INightlyJobQueryRepository):
         self.uow = uow
         self.queries = queries
 

@@ -3,12 +3,17 @@
 呼び出し元は、旧送信処理が止まっていることと、送信先での結果を確かめてある前提。
 """
 
+from injector import inject
+
 from research_os.domain.models.clock import now
 from research_os.domain.models.delivery.delivery import Delivery
+from research_os.domain.models.delivery.repository import IDeliveryQueryService
+from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 
 
 class ResolveDelivery:
-    def __init__(self, uow, queries):
+    @inject
+    def __init__(self, uow: IUnitOfWorkFactory, queries: IDeliveryQueryService):
         self.uow = uow
         self.queries = queries
 

@@ -1,11 +1,16 @@
 """要確認（UNKNOWN）のジョブを、本人が照合した根拠つきで失敗として閉じる。"""
 
+from injector import inject
+
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.nightly_job.job import require_resolution_note
+from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
+from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 
 
 class ResolveNightlyJob:
-    def __init__(self, uow, queries):
+    @inject
+    def __init__(self, uow: IUnitOfWorkFactory, queries: INightlyJobQueryRepository):
         self.uow = uow
         self.queries = queries
 

@@ -6,16 +6,14 @@
 from research_os.infrastructures.sqlite.experiment_repository import (
     SqliteReservationQueryRepository,
 )
-from research_os.infrastructures.sqlite.unit_of_work import SqliteUnitOfWork
+from research_os.infrastructures.sqlite.unit_of_work import SqliteUnitOfWorkFactory
 from research_os.usecase.experiments.reserve_experiment_time import ReserveExperimentTime
 from research_os.usecase.experiments.settle_reservation import SettleReservation
 
 
 class Reservations:
     def __init__(self, store):
-        def uow():
-            return SqliteUnitOfWork(store)
-
+        uow = SqliteUnitOfWorkFactory(store)
         self.queries = SqliteReservationQueryRepository(store)
         self._reserve = ReserveExperimentTime(uow)
         self._settle = SettleReservation(uow)

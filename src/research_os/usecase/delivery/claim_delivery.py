@@ -5,15 +5,20 @@
 
 from uuid import uuid4
 
+from injector import inject
+
 from research_os.domain.models.clock import now
+from research_os.domain.models.delivery.repository import IDeliveryQueryService
 from research_os.domain.models.delivery.rules import time_after
 from research_os.domain.models.delivery.status import SUPERSEDABLE
+from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 from research_os.domain.services.delivery_selection import select_next_delivery
 from research_os.usecase.delivery.recover_deliveries import expire_deliveries
 
 
 class ClaimDelivery:
-    def __init__(self, uow, queries):
+    @inject
+    def __init__(self, uow: IUnitOfWorkFactory, queries: IDeliveryQueryService):
         self.uow = uow
         self.queries = queries
 

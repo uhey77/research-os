@@ -1,12 +1,17 @@
 """送信処理が、送信試行の結果を記録する。FAILED は未配送が確認できたときだけ使う。"""
 
+from injector import inject
+
 from research_os.domain.models.clock import now
 from research_os.domain.models.delivery.delivery import Delivery
+from research_os.domain.models.delivery.repository import IDeliveryQueryService
 from research_os.domain.models.delivery.rules import time_after
+from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 
 
 class FinishDelivery:
-    def __init__(self, uow, queries):
+    @inject
+    def __init__(self, uow: IUnitOfWorkFactory, queries: IDeliveryQueryService):
         self.uow = uow
         self.queries = queries
 

@@ -82,7 +82,7 @@ class Delivery(BaseModel):
         )
 
     @property
-    def key(self):
+    def key(self) -> tuple[str, str, str]:
         """同じ送信先・実験。この単位で1件ずつ送る。"""
         return (self.destination, self.project_id, self.experiment_id)
 

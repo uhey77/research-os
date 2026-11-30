@@ -36,7 +36,7 @@ class ExperimentProposal(BaseModel):
         )
 
     @property
-    def key(self):
+    def key(self) -> tuple[str, str, int]:
         return (self.project_id, self.experiment_id, self.revision)
 
     def ensure_unchanged(self, registered):
