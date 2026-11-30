@@ -55,7 +55,7 @@ Workerのテストはリポジトリ直下の `.venv` のPythonを使うため�
 
 | ディレクトリ | 置くもの |
 |---|---|
-| `controllers/` | CLI（`cli.py`）と常駐サービスの起動口（`services/`）。依存の組み立てもここで行う |
+| `controllers/` | CLI（入口は `cli.py`、サブコマンドは機能ごとに `commands/`）と常駐サービスの起動口（`services/`）。依存の組み立て（`container.py`）もここで行う |
 | `usecase/<機能>/` | ユースケース。夜間ジョブの実行、Daily、Notion・Slackへの配送、実験など |
 | `domain/models/`・`domain/services/` | 業務のルール。夜間ジョブの状態、Task参照、実験仕様、記録種別、レポートなど |
 | `infrastructures/` | SQLite（DBファイル単位のバックアップ・復元を含む）・Cloudflare・Codex・Docker・Git・Slack・Notion・launchd・設定ファイルの実装 |
