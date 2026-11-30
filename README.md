@@ -21,7 +21,7 @@ Docker内での実行、日次の時間予算、重複抑止、数値検査、Ma
 
 ## 起動
 
-Python 3.14系に固定しています（`.python-version` と `requires-python`）。実行時の依存はPydanticだけです（設定ファイルのparse。バージョンはpyproject.tomlとuv.lockで固定）。
+Python は 3.14.10 を使います（`.python-version`）。`requires-python` は `>=3.14.10,<3.15` で、セキュリティ修正版の 3.14.10（`ssl` での漏えいCAの不信任・`tarfile` のリンク拒否など）を下限にしています。実行時の依存はPydanticだけです（設定ファイルのparse。バージョンはpyproject.tomlとuv.lockで固定）。
 
 ```bash
 uv sync --locked
