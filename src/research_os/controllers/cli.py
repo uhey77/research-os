@@ -22,12 +22,13 @@ from research_os.domain.services.reports import render_context
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git import task_repository
+from research_os.infrastructures.launchd import daily_launchd, nightly_launchd
 from research_os.infrastructures.notion.notion_http import configure as configure_notion
 from research_os.infrastructures.slack import slack_api
 from research_os.infrastructures.slack.slack import configure
 from research_os.infrastructures.sqlite.backup import create_backup, restore_backup
 from research_os.infrastructures.sqlite.store import Store
-from research_os.usecase.daily import daily_launchd, slack_daily
+from research_os.usecase.daily import slack_daily
 from research_os.usecase.daily.daily import BuildDaily
 from research_os.usecase.delivery.enqueue_delivery import EnqueueDelivery
 from research_os.usecase.delivery.export_to_notion import ExportToNotion
@@ -50,14 +51,11 @@ from research_os.usecase.experiments.autonomy import (
 )
 from research_os.usecase.experiments.check_proposal import CheckProposal
 from research_os.usecase.experiments.register_proposal import RegisterProposal
-from research_os.usecase.nightly import (
-    intake,
-    nightly_launchd,
-)
 from research_os.usecase.nightly.cancel_nightly_job import CancelNightlyJob
 from research_os.usecase.nightly.cloud_bridge import ResolveCloudJob, RunCloudJob
 from research_os.usecase.nightly.cloud_poll import PollCloudJobs
 from research_os.usecase.nightly.codex_runner import ReportNightlyJob, RunNightlyJob
+from research_os.usecase.nightly.intake import EnqueueCloudJob, ManageCloudJob
 from research_os.usecase.nightly.recover_nightly_jobs import RecoverNightlyJobs
 from research_os.usecase.nightly.register_nightly_job import RegisterNightlyJob
 from research_os.usecase.nightly.resolve_nightly_job import ResolveNightlyJob
@@ -610,7 +608,7 @@ def _add_nightly(commands):
         else:
             sub.add_argument("job_id")
         sub.set_defaults(
-            handler=lambda store, args, operation=operation: intake.manage(
+            handler=lambda store, args, operation=operation: _use(store, ManageCloudJob).execute(
                 operation,
                 args.config,
                 reference_path=getattr(args, "reference_file", None),
@@ -631,8 +629,7 @@ def _add_nightly(commands):
     enq.add_argument("--weekly", action="store_true")
     enq.add_argument("--dry-run", action="store_true", help="送信・設定更新をせず内容だけ表示")
     enq.set_defaults(
-        handler=lambda store, args: intake.enqueue(
-            store,
+        handler=lambda store, args: _use(store, EnqueueCloudJob).execute(
             args.config,
             args.project_id,
             args.task_id,

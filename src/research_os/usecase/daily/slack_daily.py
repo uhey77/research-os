@@ -24,19 +24,20 @@ from pathlib import Path
 from research_os import research
 from research_os.domain.models import settings
 from research_os.domain.models.clock import JST, now
-from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.errors import HTTPStatusError, ResearchError
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.nightly_job.spec import night_window
 from research_os.domain.models.nightly_job.status import ACTIVE, STATUS_LABELS
 from research_os.domain.models.text import shorten
 from research_os.domain.models.validation import canonical, parse_json
 from research_os.domain.services.file_writer import IFileWriter
-from research_os.infrastructures.cloudflare import cloudflare_client
+from research_os.domain.services.intake_api import IIntakeApi
 from research_os.infrastructures.codex import codex_process
 from research_os.infrastructures.git import nightly_branch, research_repo, vcs
 from research_os.infrastructures.git.research_repo import TASK_FIELDS
 from research_os.infrastructures.slack.slack_api import SlackError, markdown_blocks, split_text
 from research_os.usecase.nightly import intake
+from research_os.usecase.nightly.intake import EnqueueCloudJob, ManageCloudJob
 
 REGISTER = re.compile(r"(登録|登録して|登録する|これで登録|登録お願いします)(ください)?[。!！]?")
 CANCEL = re.compile(r"(取消|取り消し|取り消して|今夜は取消)(ください)?[。!！]?")
@@ -123,8 +124,14 @@ class Daily:
         merge_pr=None,
         clock=None,
         files: IFileWriter,
+        intake_api: IIntakeApi,
+        enqueue: EnqueueCloudJob,
+        manage: ManageCloudJob,
     ):
         self.files = files
+        self.intake_api = intake_api
+        self.enqueue = enqueue
+        self.manage = manage
         self.store = store
         self.config = config
         self.bridge_path = Path(bridge_path)
@@ -395,7 +402,7 @@ class Daily:
         )
 
     def repository(self):
-        config = cloudflare_client.configuration(self.bridge_path)
+        config = self.intake_api.configuration(self.bridge_path)
         local = config.projects.get(self.config.project_id)
         if not local:
             raise ResearchError("接続設定に対象projectがありません")
@@ -476,10 +483,10 @@ class Daily:
         """今夜の枠のjob IDと、受付APIに登録済みならその状態を返す。"""
         start, _ = self.window()
         job_id = f"{self.config.project_id}-{start:%Y%m%d}"
-        config = cloudflare_client.configuration(self.bridge_path)
+        config = self.intake_api.configuration(self.bridge_path)
         try:
             response = self._intake().request("jobs/" + job_id)
-        except cloudflare_client.HTTPStatusError as exc:
+        except HTTPStatusError as exc:
             if exc.code == 404:
                 return job_id, None
             raise
@@ -573,8 +580,7 @@ class Daily:
                 )
                 db.commit()
             proposal.update(task_id=task_id, task_revision=revision, commit_sha=commit)
-        result = intake.enqueue(
-            self.store,
+        result = self.enqueue.execute(
             self.bridge_path,
             project,
             proposal["task_id"],
@@ -608,7 +614,9 @@ class Daily:
         job_id, existing = self.tonight()
         if existing is None:
             return f"今夜の枠（{job_id}）には何も登録されていません。"
-        result = intake.manage("cancel", self.bridge_path, job_id=job_id, client=self._intake())
+        result = self.manage.execute(
+            "cancel", self.bridge_path, job_id=job_id, client=self._intake()
+        )
         messages = {
             "CANCELLED": "取り消しました。",
             "STOP_REQUESTED": "実行中のため停止を依頼しました。停止の完了は朝の報告で確認してください。",

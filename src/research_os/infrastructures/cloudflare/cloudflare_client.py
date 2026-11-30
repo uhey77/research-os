@@ -1,13 +1,15 @@
 """Cloudflare受付APIのHTTPクライアントと接続設定。"""
 
 import json
+import os
 import urllib.error
 import urllib.parse
 import urllib.request
 
 from research_os.domain.models import settings
-from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.errors import HTTPStatusError, ResearchError
 from research_os.domain.models.validation import canonical
+from research_os.domain.services.intake_api import IIntakeApi, IIntakeClient
 from research_os.infrastructures import net
 from research_os.infrastructures.config import credentials
 from research_os.infrastructures.config.config_files import load_settings
@@ -17,13 +19,7 @@ def configuration(path) -> settings.BridgeConfig:
     return load_settings(settings.BridgeConfig, path, "接続設定")
 
 
-class HTTPStatusError(ResearchError):
-    def __init__(self, code):
-        super().__init__(f"受付APIがHTTP {code}を返しました")
-        self.code = code
-
-
-class Client:
+class Client(IIntakeClient):
     def __init__(self, base_url, token, *, token_name="RESEARCH_OS_MAC_TOKEN"):
         if (
             not isinstance(token, str)
@@ -69,3 +65,11 @@ def token_file(path):
     # Validate using the same rules as HTTP authentication, without making a request.
     Client("http://127.0.0.1", token)
     return token
+
+
+class CloudflareIntakeApi(IIntakeApi):
+    def configuration(self, path):
+        return configuration(path)
+
+    def connect(self, base_url, token_name="RESEARCH_OS_MAC_TOKEN", default=None):
+        return Client(base_url, os.environ.get(token_name, default), token_name=token_name)

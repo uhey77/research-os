@@ -122,3 +122,9 @@ def build(config: BridgeConfig, project_id, task_id, job_id, not_before, deadlin
 class GitTaskRepository(ITaskRepository):
     def materialize(self, value, config):
         return materialize(value, config)
+
+    def build(self, config, project_id, task_id, job_id, not_before, deadline, *, weekly=False):
+        return build(config, project_id, task_id, job_id, not_before, deadline, weekly=weekly)
+
+    def resolve_commit(self, repository, ref, *, fetch=True):
+        return resolve_commit(repository, ref, fetch=fetch)

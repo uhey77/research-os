@@ -123,7 +123,7 @@ Research OSは利用者の`~/.codex/config.toml`を読まない（`--ignore-user
 |---|---|
 | `usecase/daily/slack_daily.py` | 受信の絞り込み、会話・Task案・登録・取消、朝の報告 |
 | `controllers/services/slack_daily_service.py` | 常駐処理。Socket Modeで受信し、別スレッドで順に処理 |
-| `usecase/daily/daily_launchd.py` | launchd設定の生成 |
+| `infrastructures/launchd/daily_launchd.py` | launchd設定の生成 |
 | `infrastructures/slack/slack_api.py` | Slack Web API（Bot・Appトークン）。トークン保存 |
 | `infrastructures/slack/websocket.py` | Socket Mode用の最小WebSocketクライアント（標準ライブラリのみ） |
 

@@ -8,9 +8,10 @@ from uuid import uuid4
 from research_os.domain.models.clock import now
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.validation import canonical
+from research_os.domain.services.bridge_journal import IBridgeJournal
 
 
-class Journal:
+class Journal(IBridgeJournal):
     def __init__(self, store):
         self.store = store
         with store.connection():
@@ -65,6 +66,9 @@ class Journal:
                 ),
             )
             db.commit()
+
+    def exclusive(self):
+        return exclusive(self.store)
 
     def public(self, job_id):
         row = self.get(job_id)

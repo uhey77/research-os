@@ -1,7 +1,6 @@
 """Single-job intake adapter. Durable start intent is never replayed as execution."""
 
 import json
-import os
 import threading
 import time
 from uuid import uuid4
@@ -14,10 +13,10 @@ from research_os.domain.models.nightly_job.repository import INightlyJobQueryRep
 from research_os.domain.models.nightly_job.spec import timestamp
 from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.validation import canonical, digest, identifier
+from research_os.domain.services.bridge_journal import IBridgeJournal
 from research_os.domain.services.file_writer import IFileWriter
+from research_os.domain.services.intake_api import IIntakeApi
 from research_os.domain.services.task_repository import ITaskRepository
-from research_os.infrastructures.cloudflare.bridge_journal import Journal, exclusive
-from research_os.infrastructures.cloudflare.cloudflare_client import Client, configuration
 from research_os.usecase.nightly.claim_nightly_job import ClaimNightlyJob
 from research_os.usecase.nightly.codex_runner import ReportNightlyJob, RunNightlyJob
 from research_os.usecase.nightly.quarantine_nightly_job import QuarantineNightlyJob
@@ -180,7 +179,11 @@ class RunCloudJob:
         publish_daily: PublishNightlyDaily,
         files: IFileWriter,
         tasks: ITaskRepository,
+        intake: IIntakeApi,
+        journal: IBridgeJournal,
     ):
+        self.intake = intake
+        self.journal = journal
         self.tasks = tasks
         self.files = files
         self.store = store
@@ -228,10 +231,10 @@ class RunCloudJob:
     ):
         store = self.store
         identifier(job_id, "job_id")
-        config = configuration(config_path)
-        client = client or Client(config.base_url, os.environ.get("RESEARCH_OS_MAC_TOKEN"))
-        with exclusive(store):
-            journal = Journal(store)
+        config = self.intake.configuration(config_path)
+        client = client or self.intake.connect(config.base_url)
+        with self.journal.exclusive():
+            journal = self.journal
             previous = journal.get(job_id)
             if previous:
                 if previous["base_url"] != config.base_url:
@@ -274,6 +277,8 @@ class RunCloudJob:
                 if local_job["status"] != "CLAIMED":
                     raise ResearchError("ローカル取得に失敗しました")
                 row = journal.get(job_id)
+                if row is None:
+                    raise ResearchError("接続台帳にジョブがありません")
                 claimed = client.request(
                     f"jobs/{job_id}/claim",
                     {
@@ -346,19 +351,24 @@ class ResolveCloudJob:
     """本人が旧プロセスを止め、両方の台帳を照合したことを記録する。再投入はしない。"""
 
     @inject
-    def __init__(self, store: IStateStore, jobs: INightlyJobQueryRepository):
-        self.store = store
+    def __init__(
+        self,
+        jobs: INightlyJobQueryRepository,
+        intake: IIntakeApi,
+        journal: IBridgeJournal,
+    ):
+        self.intake = intake
+        self.journal = journal
         self.jobs = jobs
 
     def execute(self, job_id, config_path, note, *, client=None):
-        store = self.store
         identifier(job_id, "job_id")
         if not isinstance(note, str) or not note.strip() or len(note) > 1000:
             raise ResearchError("停止・照合結果を1〜1000文字のnoteで記録してください")
-        config = configuration(config_path)
-        client = client or Client(config.base_url, os.environ.get("RESEARCH_OS_MAC_TOKEN"))
-        with exclusive(store):
-            journal = Journal(store)
+        config = self.intake.configuration(config_path)
+        client = client or self.intake.connect(config.base_url)
+        with self.journal.exclusive():
+            journal = self.journal
             row = journal.get(job_id)
             if not row or row["base_url"] != config.base_url or row["phase"] == "ACK":
                 raise ResearchError("照合対象の接続記録がありません")

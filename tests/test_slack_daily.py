@@ -27,6 +27,7 @@ from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.nightly_job import branch as nightly_job_branch
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.validation import canonical
+from research_os.domain.services.intake_api import IIntakeApi
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.codex import codex_process
 from research_os.infrastructures.config.config_files import load_slack_daily_config
@@ -36,6 +37,7 @@ from research_os.infrastructures.slack import slack_api, websocket
 from research_os.infrastructures.slack.slack_api import SlackError, split_text
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.daily import slack_daily
+from research_os.usecase.nightly.intake import EnqueueCloudJob, ManageCloudJob
 
 CHANNEL, USER = "C0TEST", "U0OWNER"
 GIT_IDENTITY = {
@@ -246,6 +248,9 @@ class SlackDailyTests(unittest.TestCase):
             self.slack,
             jobs=build_container(self.store).get(INightlyJobQueryRepository),
             files=AtomicFileWriter(),
+            intake_api=build_container(self.store).get(IIntakeApi),
+            enqueue=build_container(self.store).get(EnqueueCloudJob),
+            manage=build_container(self.store).get(ManageCloudJob),
             intake_client=self.intake,
             chat=self.chat,
             clock=lambda: self.now,
@@ -975,6 +980,9 @@ class SlackDailyTests(unittest.TestCase):
             self.slack,
             jobs=build_container(self.store).get(INightlyJobQueryRepository),
             files=AtomicFileWriter(),
+            intake_api=build_container(self.store).get(IIntakeApi),
+            enqueue=build_container(self.store).get(EnqueueCloudJob),
+            manage=build_container(self.store).get(ManageCloudJob),
             chat=self.chat,
             clock=lambda: self.now,
         )

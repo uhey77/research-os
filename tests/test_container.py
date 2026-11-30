@@ -17,8 +17,10 @@ from research_os.domain.models.experiment.repository import (
 )
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
+from research_os.domain.services.bridge_journal import IBridgeJournal
 from research_os.domain.services.experiment_sources import IExperimentSources, IExperimentWorkspace
 from research_os.domain.services.file_writer import IFileWriter
+from research_os.domain.services.intake_api import IIntakeApi
 from research_os.domain.services.nightly_branch import INightlyBranch
 from research_os.domain.services.task_repository import ITaskRepository
 from research_os.infrastructures.clock import CallableClock
@@ -64,6 +66,7 @@ from research_os.usecase.nightly.cloud_bridge import (
 from research_os.usecase.nightly.cloud_poll import PollCloudJobs
 from research_os.usecase.nightly.codex_runner import ReportNightlyJob, RunNightlyJob
 from research_os.usecase.nightly.heartbeat_nightly_job import HeartbeatNightlyJob
+from research_os.usecase.nightly.intake import EnqueueCloudJob, ManageCloudJob
 from research_os.usecase.nightly.quarantine_nightly_job import QuarantineNightlyJob
 from research_os.usecase.nightly.recover_nightly_jobs import RecoverNightlyJobs
 from research_os.usecase.nightly.register_nightly_job import RegisterNightlyJob
@@ -72,6 +75,8 @@ from research_os.usecase.nightly.revise_nightly_job import ReviseNightlyJob
 from research_os.usecase.nightly.save_nightly_report import SaveNightlyReport
 
 USECASES = [
+    EnqueueCloudJob,
+    ManageCloudJob,
     BuildDaily,
     AutonomyStatus,
     CollectExperiment,
@@ -116,6 +121,8 @@ USECASES = [
     SaveNightlyReport,
 ]
 PORTS = [
+    IBridgeJournal,
+    IIntakeApi,
     IExperimentSources,
     IExperimentWorkspace,
     INightlyBranch,

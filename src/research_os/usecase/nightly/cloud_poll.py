@@ -1,6 +1,5 @@
 """受付APIを定期取得し、今夜の夜間ジョブを1件実行する。"""
 
-import os
 from datetime import datetime
 from urllib.parse import urlencode
 
@@ -14,7 +13,8 @@ from research_os.domain.models.nightly_job.spec import timestamp
 from research_os.domain.models.nightly_job.status import ACTIVE
 from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.validation import identifier
-from research_os.infrastructures.cloudflare import bridge_journal, cloudflare_client
+from research_os.domain.services.bridge_journal import IBridgeJournal
+from research_os.domain.services.intake_api import IIntakeApi
 from research_os.usecase.daily import slack_daily
 from research_os.usecase.nightly.cloud_bridge import RunCloudJob
 
@@ -26,8 +26,15 @@ class PollCloudJobs:
 
     @inject
     def __init__(
-        self, store: IStateStore, jobs: INightlyJobQueryRepository, run_cloud: RunCloudJob
+        self,
+        store: IStateStore,
+        jobs: INightlyJobQueryRepository,
+        run_cloud: RunCloudJob,
+        intake: IIntakeApi,
+        journal: IBridgeJournal,
     ):
+        self.intake = intake
+        self.journal = journal
         self.store = store
         self.jobs = jobs
         self.run_cloud = run_cloud
@@ -48,15 +55,13 @@ class PollCloudJobs:
         Slack Dailyの「登録」で入れたTaskだけを実行する。別経路で登録されたTaskは取得しない。
         """
         store = self.store
-        config = cloudflare_client.configuration(config_path)
-        client = client or cloudflare_client.Client(
-            config.base_url, os.environ.get("RESEARCH_OS_MAC_TOKEN")
-        )
+        config = self.intake.configuration(config_path)
+        client = client or self.intake.connect(config.base_url)
         if not subscription_only_confirmed:
             raise ResearchError("--subscription-only-confirmedが必要です")
-        journal = bridge_journal.Journal(store)
+        journal = self.journal
         # Probe ownership before deciding an interrupted worker needs reconciliation.
-        with bridge_journal.exclusive(store):
+        with self.journal.exclusive():
             pending = journal.unsettled()
             known = journal.job_ids()
             if pending:

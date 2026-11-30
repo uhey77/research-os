@@ -19,6 +19,7 @@ from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.validation import canonical
 from research_os.domain.services.file_writer import IFileWriter
+from research_os.domain.services.intake_api import IIntakeApi
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.cloudflare.cloudflare_client import token_file
 from research_os.infrastructures.config.config_files import load_slack_daily_config
@@ -29,6 +30,7 @@ from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.daily import slack_daily
 from research_os.usecase.daily.daily_notion import PublishDailyToNotion
 from research_os.usecase.daily.slack_daily import Daily
+from research_os.usecase.nightly.intake import EnqueueCloudJob, ManageCloudJob
 
 
 class Service:
@@ -135,6 +137,9 @@ def build(args):
     container = build_container(store)
     jobs = container.get(INightlyJobQueryRepository)
     files = container.get(IFileWriter)
+    intake_api = container.get(IIntakeApi)
+    enqueue = container.get(EnqueueCloudJob)
+    manage = container.get(ManageCloudJob)
     dailies = [
         Daily(
             store,
@@ -143,6 +148,9 @@ def build(args):
             bot,
             jobs=jobs,
             files=files,
+            intake_api=intake_api,
+            enqueue=enqueue,
+            manage=manage,
             codex=args.codex,
             intake_client=intake_client,
         )

@@ -1,6 +1,6 @@
 """依存の組み立て（Composition Root）。インターフェースに実装を結び付けるのはここだけ。"""
 
-from injector import Binder, Injector, Module
+from injector import Binder, CallableProvider, Injector, Module
 
 from research_os.domain.models.clock import IClock
 from research_os.domain.models.delivery.repository import (
@@ -15,11 +15,15 @@ from research_os.domain.models.experiment.repository import (
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
+from research_os.domain.services.bridge_journal import IBridgeJournal
 from research_os.domain.services.experiment_sources import IExperimentSources, IExperimentWorkspace
 from research_os.domain.services.file_writer import IFileWriter
+from research_os.domain.services.intake_api import IIntakeApi
 from research_os.domain.services.nightly_branch import INightlyBranch
 from research_os.domain.services.task_repository import ITaskRepository
 from research_os.infrastructures.clock import SystemClock
+from research_os.infrastructures.cloudflare.bridge_journal import Journal
+from research_os.infrastructures.cloudflare.cloudflare_client import CloudflareIntakeApi
 from research_os.infrastructures.files import AtomicFileWriter
 from research_os.infrastructures.git.experiment_sources import GitExperimentSources
 from research_os.infrastructures.git.experiment_workspace import GitExperimentWorkspace
@@ -58,6 +62,9 @@ class StateModule(Module):
         binder.bind(IExperimentWorkspace, to=GitExperimentWorkspace(files))
         binder.bind(INightlyBranch, to=GitNightlyBranch())
         binder.bind(ITaskRepository, to=GitTaskRepository())
+        binder.bind(IIntakeApi, to=CloudflareIntakeApi())
+        # 作るときに台帳ファイルの権限を直すので、使うときに初めて作る
+        binder.bind(IBridgeJournal, to=CallableProvider(lambda: Journal(self.store)))
         binder.bind(IUnitOfWorkFactory, to=SqliteUnitOfWorkFactory(self.store))
         binder.bind(INightlyJobQueryRepository, to=SqliteNightlyJobQueryRepository(self.store))
         binder.bind(IDeliveryQueryService, to=SqliteDeliveryQueryService(self.store))
