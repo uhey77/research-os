@@ -23,10 +23,10 @@ from research_os.domain.models.validation import (
     parse_json,
     require_text,
 )
+from research_os.domain.services.file_writer import IFileWriter
 from research_os.domain.services.reports import render_report
 from research_os.infrastructures.docker import docker_runner
 from research_os.infrastructures.docker.docker_runner import DockerAdapter, image_id
-from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git.experiment_sources import git, verify_sources
 from research_os.usecase.daily.daily import BuildDaily
 from research_os.usecase.delivery.sync import SyncAfterImport
@@ -39,7 +39,8 @@ class ConfigureAutonomy:
     """自動実行を許可する研究リポジトリ・Dockerイメージ・日次の時間予算を設定する。"""
 
     @inject
-    def __init__(self, store: IStateStore):
+    def __init__(self, store: IStateStore, files: IFileWriter):
+        self.files = files
         self.store = store
 
     def execute(self, repository, project_id, image, daily_seconds, cpus=2, memory="2g"):
@@ -63,7 +64,7 @@ class ConfigureAutonomy:
             "cpus": cpus,
             "memory": memory,
         }
-        atomic_write(store.root / "autonomy.json", canonical(policy).encode())
+        self.files.write(store.root / "autonomy.json", canonical(policy).encode())
         return policy
 
 
@@ -101,7 +102,9 @@ class CollectExperiment:
         coordinator: Coordinator,
         settle: SettleReservation,
         sync_after_import: SyncAfterImport,
+        files: IFileWriter,
     ):
+        self.files = files
         self.store = store
         self.coordinator = coordinator
         self.settle = settle
@@ -135,7 +138,7 @@ class CollectExperiment:
             if set(metrics) != {"value"}:
                 raise ResearchError("各runのmetrics.jsonはvalueだけを持つ数値結果にしてください")
             target = workspace / "collected" / (run["key"] + ".json")
-            atomic_write(target, canonical({**evaluation, **metrics}).encode())
+            self.files.write(target, canonical({**evaluation, **metrics}).encode())
             manifest["runs"].append(
                 {
                     "run_id": run["key"],
@@ -144,7 +147,7 @@ class CollectExperiment:
                 }
             )
         manifest_path = workspace / "collected" / "import.json"
-        atomic_write(manifest_path, canonical(manifest).encode())
+        self.files.write(manifest_path, canonical(manifest).encode())
         imported_spec, summary, blobs, _ = load_import(manifest_path)
         receipt = {
             "attempt_id": attempt_id,
@@ -190,8 +193,8 @@ class CollectExperiment:
         )
         if public_output.resolve() != expected_output:
             raise ResearchError("出力先が自動実験の結果領域外です")
-        atomic_write(public_output / "report.md", render_report(record).encode())
-        atomic_write(
+        self.files.write(public_output / "report.md", render_report(record).encode())
+        self.files.write(
             public_output / "record-location.json",
             canonical({"artifact_path": record["artifact_path"]}).encode(),
         )
@@ -319,7 +322,9 @@ class ReconcileExperiment:
         coordinator: Coordinator,
         settle: SettleReservation,
         collect: CollectExperiment,
+        files: IFileWriter,
     ):
+        self.files = files
         self.store = store
         self.coordinator = coordinator
         self.settle = settle
@@ -349,7 +354,7 @@ class ReconcileExperiment:
             if state["Running"] or state["Status"] not in {"created", "exited", "dead"}:
                 raise ResearchError("まだ稼働中または状態不明です。再投入しません")
             if state["Status"] == "exited":
-                atomic_write(
+                self.files.write(
                     workspace / (run["key"] + ".log"), docker_runner.docker("logs", name).encode()
                 )
             states.append(state)

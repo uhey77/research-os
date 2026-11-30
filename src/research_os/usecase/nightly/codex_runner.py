@@ -11,6 +11,7 @@ from research_os.domain.models.nightly_job.repository import INightlyJobQueryRep
 from research_os.domain.models.nightly_job.spec import timestamp
 from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.validation import canonical, digest, parse_json
+from research_os.domain.services.file_writer import IFileWriter
 from research_os.infrastructures.codex.codex_process import (
     FINAL_SCHEMA,
     command,
@@ -22,7 +23,6 @@ from research_os.infrastructures.codex.codex_process import (
     stop_group,
     stop_keep_awake,
 )
-from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git import vcs
 from research_os.infrastructures.git.nightly_branch import (
     NIGHTLY_HEAD,
@@ -194,7 +194,9 @@ class RunNightlyJob:
         advance: AdvanceNightlyJob,
         heartbeat: HeartbeatNightlyJob,
         execute_experiment: ExecuteExperiment,
+        files: IFileWriter,
     ):
+        self.files = files
         self.store = store
         self.jobs = jobs
         self.claim = claim
@@ -264,7 +266,7 @@ class RunNightlyJob:
         def codex_pass(prefix, prompt, label):
             """Codexを1回起動し終了まで監視する。止めた場合は更新後のジョブ、終了した場合はNoneを返す。"""
             nonlocal process, spawned
-            atomic_write(directory / f"{prefix}prompt.txt", prompt.encode())
+            self.files.write(directory / f"{prefix}prompt.txt", prompt.encode())
             if interrupted():
                 return advance_job(
                     job_id, token, "CANCELLED", "起動直前に取消または期限超過", result
@@ -321,7 +323,7 @@ class RunNightlyJob:
                 return advance_job(job_id, token, "CANCELLED", "実験前に取消または期限超過", result)
             execution_spec = resolve_experiment(workspace, relative, spec, result["head_commit"])
             spec_path = resolved_dir / f"{index:02d}-{Path(relative).name}"
-            atomic_write(spec_path, canonical(execution_spec).encode())
+            self.files.write(spec_path, canonical(execution_spec).encode())
             # The fixed spec links the job even if the process dies before execute returns.
             link = {
                 "spec_hash": digest(canonical(execution_spec).encode()),
@@ -366,14 +368,14 @@ class RunNightlyJob:
 
         try:
             awake = keep_awake()
-            atomic_write(directory / "job.json", canonical(spec).encode())
+            self.files.write(directory / "job.json", canonical(spec).encode())
             preflight(executable, directory, timestamp(spec["deadline"]))
             self.heartbeat.execute(job_id, token)
             if interrupted():
                 return advance_job(job_id, token, "CANCELLED", "起動前に取消または期限超過", result)
             workspace, branch, before = prepare_branch(spec, directory)
             result["branch"] = branch["branch"]
-            atomic_write(directory / "output-schema.json", canonical(FINAL_SCHEMA).encode())
+            self.files.write(directory / "output-schema.json", canonical(FINAL_SCHEMA).encode())
             stopped = codex_pass("", implementation_prompt(store, spec, branch), "")
             if stopped is not None:
                 return stopped
@@ -437,7 +439,7 @@ class RunNightlyJob:
             review_saved = True
             finish_branch(workspace, directory, spec, branch, before, stage)
             finished = True
-            atomic_write(directory / "review.json", canonical(result).encode())
+            self.files.write(directory / "review.json", canonical(result).encode())
             return advance_job(
                 job_id,
                 token,
@@ -472,7 +474,7 @@ class RunNightlyJob:
                 try:
                     save_review(workspace, directory, spec["code_commit"], before)
                 except (OSError, ResearchError, subprocess.SubprocessError) as exc:
-                    atomic_write(
+                    self.files.write(
                         directory / "review-error.txt",
                         (
                             "差分保存に失敗。研究リポジトリを直接確認してください: "
@@ -484,7 +486,7 @@ class RunNightlyJob:
                 try:
                     finish_branch(workspace, directory, spec, branch, before, stage)
                 except (OSError, ResearchError, subprocess.SubprocessError) as exc:
-                    atomic_write(
+                    self.files.write(
                         directory / "branch-error.txt",
                         (
                             f"{branch['branch']}のcommitまたは元のブランチへの復帰に失敗。"
@@ -507,7 +509,9 @@ class ReportNightlyJob:
         save_report: SaveNightlyReport,
         sync_after_import: SyncAfterImport,
         build_daily: BuildDaily,
+        files: IFileWriter,
     ):
+        self.files = files
         self.store = store
         self.jobs = jobs
         self.advance = advance
@@ -549,7 +553,7 @@ class ReportNightlyJob:
             "limitations": ["研究課題の完了を確認できていません。"],
         }
         path = store.root / "nightly" / job_id / "daily-brief.json"
-        atomic_write(path, canonical(brief).encode())
+        self.files.write(path, canonical(brief).encode())
         result["daily"] = self.build_daily.execute(
             path, publish=publish, day=job["spec"]["scheduled_date"], nightly_job_id=job_id
         )

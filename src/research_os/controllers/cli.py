@@ -25,6 +25,7 @@ from research_os.infrastructures.git import task_repository
 from research_os.infrastructures.notion.notion_http import configure as configure_notion
 from research_os.infrastructures.slack import slack_api
 from research_os.infrastructures.slack.slack import configure
+from research_os.infrastructures.sqlite.backup import create_backup, restore_backup
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.daily import daily_launchd, slack_daily
 from research_os.usecase.daily.daily import BuildDaily
@@ -61,7 +62,6 @@ from research_os.usecase.nightly.recover_nightly_jobs import RecoverNightlyJobs
 from research_os.usecase.nightly.register_nightly_job import RegisterNightlyJob
 from research_os.usecase.nightly.resolve_nightly_job import ResolveNightlyJob
 from research_os.usecase.nightly.revise_nightly_job import ReviseNightlyJob
-from research_os.usecase.records.backup import create_backup, restore_backup
 
 # 長時間の処理（自動実験・Daily・夜間ジョブ）で「完了していない」とみなす状態。
 UNFINISHED = {"FAILED", "CANCELLED", "UNKNOWN", "HELD", "FINISH_PENDING", "BLOCKED"}

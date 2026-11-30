@@ -22,6 +22,7 @@ from datetime import time as clock_time
 from pathlib import Path
 
 from research_os import research
+from research_os.domain.models import settings
 from research_os.domain.models.clock import JST, now
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
@@ -29,10 +30,9 @@ from research_os.domain.models.nightly_job.spec import night_window
 from research_os.domain.models.nightly_job.status import ACTIVE, STATUS_LABELS
 from research_os.domain.models.text import shorten
 from research_os.domain.models.validation import canonical, parse_json
+from research_os.domain.services.file_writer import IFileWriter
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.codex import codex_process
-from research_os.infrastructures.config import settings
-from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git import nightly_branch, research_repo, vcs
 from research_os.infrastructures.git.research_repo import TASK_FIELDS
 from research_os.infrastructures.slack.slack_api import SlackError, markdown_blocks, split_text
@@ -87,11 +87,6 @@ MORNING_GIVE_UP = clock_time(12, 0)
 SYNC_INTERVAL = 10 * 60
 
 
-def configuration(path) -> settings.SlackDailyConfig:
-    """Slack Dailyの設定を読む。1研究だけの旧形式もそのまま読める。"""
-    return settings.load(settings.SlackDailyConfig, path, "Slack Daily設定")
-
-
 def adopt_legacy(store, config: settings.SlackDailyConfig):
     """1研究だった頃の受信箱・朝の報告（チャンネル・projectが空）を先頭の研究に引き継ぐ。"""
     first = config.studies[0]
@@ -127,7 +122,9 @@ class Daily:
         pr_state=None,
         merge_pr=None,
         clock=None,
+        files: IFileWriter,
     ):
+        self.files = files
         self.store = store
         self.config = config
         self.bridge_path = Path(bridge_path)
@@ -425,8 +422,8 @@ class Daily:
     def _codex_chat(self, prompt, thread):
         directory = self.store.root / "slack-daily" / "turns" / (thread + "-" + str(time.time_ns()))
         directory.mkdir(parents=True, mode=0o700)
-        atomic_write(directory / "prompt.txt", prompt.encode())
-        atomic_write(directory / "output-schema.json", canonical(REPLY_SCHEMA).encode())
+        self.files.write(directory / "prompt.txt", prompt.encode())
+        self.files.write(directory / "output-schema.json", canonical(REPLY_SCHEMA).encode())
         with (
             (directory / "prompt.txt").open("rb") as stdin,
             (directory / "events.jsonl").open("wb") as stdout,

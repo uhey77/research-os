@@ -2,9 +2,9 @@
 
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.cloudflare.cloudflare_client import token_file
+from research_os.infrastructures.config.config_files import load_slack_daily_config
 from research_os.infrastructures.launchd import launchd
 from research_os.infrastructures.slack import slack_api
-from research_os.usecase.daily.slack_daily import configuration
 
 LABEL = "com.research-os.slack-daily"
 
@@ -13,7 +13,7 @@ def launchd_write(store, config_path, bridge_path, intake_token_path, output, *,
     config_path, bridge_path, intake_token_path, output = launchd.absolute(
         config_path, bridge_path, intake_token_path, output
     )
-    configuration(config_path)
+    load_slack_daily_config(config_path)
     cloudflare_client.configuration(bridge_path)
     token_file(intake_token_path)
     slack_api.read_token(store, "bot")

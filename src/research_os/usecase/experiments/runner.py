@@ -16,7 +16,7 @@ from research_os.domain.models.experiment.spec import validate
 from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 from research_os.domain.models.validation import canonical, digest, parse_json
-from research_os.infrastructures.files import atomic_write
+from research_os.domain.services.file_writer import IFileWriter
 from research_os.infrastructures.git.experiment_sources import git, verify_sources
 
 
@@ -28,7 +28,7 @@ class UnconfiguredAdapter:
         raise ResearchError("本人承認とOS隔離を検証する実行アダプターが未設定です")
 
 
-def stage(spec, destination):
+def stage(spec, destination, files: IFileWriter):
     """Copy fixed Git files and verified inputs without following archive links."""
     validate(spec)
     verify_sources(spec)
@@ -57,7 +57,7 @@ def stage(spec, destination):
             if mode == b"120000":
                 links.append((target, content.decode()))
                 continue
-            atomic_write(target, content)
+            files.write(target, content)
             target.chmod(0o500 if mode == b"100755" else 0o400)
         for target, link in links:
             if Path(link).is_absolute():
@@ -82,13 +82,13 @@ def stage(spec, destination):
             if digest(data) != item["sha256"]:
                 raise ResearchError("準備中に入力ファイルが変わりました")
             relative = f"inputs/{index:06d}"
-            atomic_write(destination / relative, data)
+            files.write(destination / relative, data)
             (destination / relative).chmod(0o400)
             copied.append(
                 {"original_path": item["path"], "staged_path": relative, "sha256": item["sha256"]}
             )
-        atomic_write(destination / "inputs.json", canonical({"files": copied}).encode())
-        atomic_write(destination / "spec.json", canonical(spec).encode())
+        files.write(destination / "inputs.json", canonical({"files": copied}).encode())
+        files.write(destination / "spec.json", canonical(spec).encode())
         (destination / "output").mkdir()
         return {
             "directory": str(destination),
@@ -115,7 +115,9 @@ class Coordinator:
         uow: IUnitOfWorkFactory,
         queries: IExecutionAttemptQueryRepository,
         clock: IClock,
+        files: IFileWriter,
     ):
+        self.files = files
         self.store, self.adapter = store, UnconfiguredAdapter()
         self.clock, self.sleep = clock, time.sleep
         self.uow = uow
@@ -160,7 +162,7 @@ class Coordinator:
         deadline = self.clock() + spec["limits"]["max_elapsed_seconds"]
         try:
             workspace = self.store.root / "execution" / attempt
-            stage(spec, workspace)
+            stage(spec, workspace, self.files)
             for run in spec["runs"]:
                 spawn_attempted = False
                 if cancelled() or self.clock() >= deadline:

@@ -18,15 +18,17 @@ from research_os.domain.models.clock import now
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.validation import canonical
+from research_os.domain.services.file_writer import IFileWriter
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.cloudflare.cloudflare_client import token_file
+from research_os.infrastructures.config.config_files import load_slack_daily_config
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.slack import slack_api
 from research_os.infrastructures.slack.websocket import Closed, WebSocket
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.daily import slack_daily
 from research_os.usecase.daily.daily_notion import PublishDailyToNotion
-from research_os.usecase.daily.slack_daily import Daily, configuration
+from research_os.usecase.daily.slack_daily import Daily
 
 
 class Service:
@@ -120,7 +122,7 @@ class Service:
 
 def build(args):
     store = Store(args.state_dir)
-    config = configuration(args.config)
+    config = load_slack_daily_config(args.config)
     bot = slack_api.Client(slack_api.read_token(store, "bot"))
     app = slack_api.Client(slack_api.read_token(store, "app"))
     bridge = cloudflare_client.configuration(args.bridge_config)
@@ -130,7 +132,9 @@ def build(args):
         token_name="RESEARCH_OS_INTAKE_TOKEN",
     )
     slack_daily.adopt_legacy(store, config)
-    jobs = build_container(store).get(INightlyJobQueryRepository)
+    container = build_container(store)
+    jobs = container.get(INightlyJobQueryRepository)
+    files = container.get(IFileWriter)
     dailies = [
         Daily(
             store,
@@ -138,6 +142,7 @@ def build(args):
             args.bridge_config,
             bot,
             jobs=jobs,
+            files=files,
             codex=args.codex,
             intake_client=intake_client,
         )

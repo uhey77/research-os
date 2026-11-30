@@ -5,6 +5,7 @@ import test_experiments
 from research_os.controllers.container import build_container
 from research_os.domain.models.errors import ResearchError
 from research_os.infrastructures.clock import CallableClock
+from research_os.infrastructures.files import AtomicFileWriter
 from research_os.infrastructures.git.experiment_sources import git
 from research_os.infrastructures.sqlite.experiment_repository import quarantine_restored_runs
 from research_os.usecase.experiments.runner import Coordinator, stage
@@ -55,7 +56,7 @@ class RunnerTests(unittest.TestCase):
     def test_stage_uses_committed_code_and_copies_input(self):
         (self.fixture.repo / "main.py").write_text("changed")
         destination = self.fixture.root / "staged"
-        stage(self.spec, destination)
+        stage(self.spec, destination, AtomicFileWriter())
         self.assertEqual((destination / "code/main.py").read_text(), 'print("synthetic fixture")\n')
         self.fixture.data.write_text("changed input")
         self.assertEqual((destination / "inputs/000000").read_text(), "synthetic input")
@@ -154,12 +155,12 @@ class StagingLinkTests(unittest.TestCase):
             )
             fixture.spec["code_commit"] = git(fixture.repo, "rev-parse", "HEAD").decode().strip()
             if allowed:
-                stage(fixture.spec, fixture.root / folder)
+                stage(fixture.spec, fixture.root / folder, AtomicFileWriter())
                 self.assertEqual(
                     (fixture.root / folder / "code/link.py").read_text(),
                     'print("synthetic fixture")\n',
                 )
             else:
                 with self.assertRaises(ResearchError):
-                    stage(fixture.spec, fixture.root / folder)
+                    stage(fixture.spec, fixture.root / folder, AtomicFileWriter())
                 self.assertFalse((fixture.root / folder).exists())

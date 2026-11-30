@@ -15,7 +15,9 @@ from research_os.domain.models.experiment.repository import (
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
+from research_os.domain.services.file_writer import IFileWriter
 from research_os.infrastructures.clock import SystemClock
+from research_os.infrastructures.files import AtomicFileWriter
 from research_os.infrastructures.sqlite.delivery_repository import (
     SqliteDeliveryQueryService,
     SqliteDestinationBindingQueryRepository,
@@ -43,6 +45,7 @@ class StateModule(Module):
         binder.bind(Store, to=self.store)
         binder.bind(IStateStore, to=self.store)
         binder.bind(IClock, to=self.clock)
+        binder.bind(IFileWriter, to=AtomicFileWriter())
         binder.bind(IUnitOfWorkFactory, to=SqliteUnitOfWorkFactory(self.store))
         binder.bind(INightlyJobQueryRepository, to=SqliteNightlyJobQueryRepository(self.store))
         binder.bind(IDeliveryQueryService, to=SqliteDeliveryQueryService(self.store))

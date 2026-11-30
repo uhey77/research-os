@@ -12,6 +12,7 @@ from unittest.mock import patch
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.validation import digest
 from research_os.domain.services.reports import render_context
+from research_os.infrastructures.sqlite.backup import create_backup, restore_backup
 from research_os.infrastructures.sqlite.store import Store
 from research_os.research.multilingual_embedding_geometry.dcld_unit_comparison import (
     ASSETS,
@@ -21,7 +22,6 @@ from research_os.research.multilingual_embedding_geometry.dcld_unit_comparison i
     LOGBOOK,
     load_dcld_unit_comparison,
 )
-from research_os.usecase.records.backup import create_backup, restore_backup
 
 
 class DcldUnitComparisonTests(unittest.TestCase):

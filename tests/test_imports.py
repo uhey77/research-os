@@ -10,8 +10,8 @@ from typing import Any
 from research_os.controllers.cli import main
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.record_import import load_import
+from research_os.infrastructures.sqlite.backup import create_backup, restore_backup
 from research_os.infrastructures.sqlite.store import Store
-from research_os.usecase.records.backup import create_backup, restore_backup
 
 
 class ImportTests(unittest.TestCase):

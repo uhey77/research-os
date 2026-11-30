@@ -10,8 +10,8 @@ from research_os.controllers.container import build_container
 from research_os.domain.models.errors import ResearchError
 from research_os.infrastructures.net import NoRedirect
 from research_os.infrastructures.slack.slack import configure, post
+from research_os.infrastructures.sqlite.backup import create_backup
 from research_os.usecase.delivery.send_to_slack import SendToSlack
-from research_os.usecase.records.backup import create_backup
 
 URL = "https://hooks.slack.com/services/T123/B123/secret"
 

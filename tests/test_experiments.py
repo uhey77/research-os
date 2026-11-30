@@ -8,10 +8,10 @@ from typing import Any
 from research_os.controllers.container import build_container
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.validation import digest
+from research_os.infrastructures.sqlite.backup import create_backup, restore_backup
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.experiments.check_proposal import CheckProposal
 from research_os.usecase.experiments.register_proposal import RegisterProposal
-from research_os.usecase.records.backup import create_backup, restore_backup
 
 
 class ProposalTests(unittest.TestCase):

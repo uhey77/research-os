@@ -12,8 +12,8 @@ from threading import Barrier
 from ledgers import Outbox
 from research_os.controllers.cli import main
 from research_os.domain.models.errors import ResearchError
+from research_os.infrastructures.sqlite.backup import create_backup, restore_backup
 from research_os.infrastructures.sqlite.store import Store
-from research_os.usecase.records.backup import create_backup, restore_backup
 
 
 class OutboxTests(unittest.TestCase):

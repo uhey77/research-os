@@ -9,6 +9,7 @@ from pathlib import Path
 from research_os.domain.models.clock import JST
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.nightly_job.spec import validate
+from research_os.domain.models.settings import BridgeConfig
 from research_os.domain.models.task_refs import (
     BODY_FIELDS,
     TEXT_FIELDS,
@@ -16,7 +17,6 @@ from research_os.domain.models.task_refs import (
     validate_reference,
 )
 from research_os.domain.models.validation import identifier, parse_json
-from research_os.infrastructures.config.settings import BridgeConfig
 from research_os.infrastructures.git.vcs import git
 
 

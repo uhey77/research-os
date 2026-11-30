@@ -51,14 +51,14 @@ Workerのテストはリポジトリ直下の `.venv` のPythonを使うため�
 
 ## コードの構成
 
-`src/research_os/` の下を層ごとに分け、各層の中を機能（`nightly`・`daily`・`delivery`・`experiments`・`records`）で分けています。
+`src/research_os/` の下を層ごとに分け、各層の中を機能（`nightly`・`daily`・`delivery`・`experiments`）で分けています。
 
 | ディレクトリ | 置くもの |
 |---|---|
 | `controllers/` | CLI（`cli.py`）と常駐サービスの起動口（`services/`）。依存の組み立てもここで行う |
-| `usecase/<機能>/` | ユースケース。夜間ジョブの実行、Daily、Notion・Slackへの配送、実験、バックアップなど |
+| `usecase/<機能>/` | ユースケース。夜間ジョブの実行、Daily、Notion・Slackへの配送、実験など |
 | `domain/models/`・`domain/services/` | 業務のルール。夜間ジョブの状態、Task参照、実験仕様、記録種別、レポートなど |
-| `infrastructures/` | SQLite・Cloudflare・Codex・Docker・Git・Slack・Notion・launchd・設定ファイルの実装 |
+| `infrastructures/` | SQLite（DBファイル単位のバックアップ・復元を含む）・Cloudflare・Codex・Docker・Git・Slack・Notion・launchd・設定ファイルの実装 |
 | `research/<研究>/` | 研究固有の処理（下記） |
 
 依存してよい向きは controllers → usecase・infrastructures → research → domain です。ユースケースは、domain に定義したインターフェース（`IUnitOfWorkFactory`・`IClock`・読み取り用リポジトリなど）をコンストラクタで受け取ります。インターフェースに実装を結び付けるのは `controllers/container.py`（Injector）だけです。usecase と infrastructures は互いに import しません。[import-linter](https://import-linter.readthedocs.io/)（`uv run lint-imports`）が `pyproject.toml` の `[tool.importlinter]` に従って検査します。リファクタの途中のため、usecase がインフラを直接使う既知の違反は `ignore_imports` に載せてあり、新しい違反だけを落とします。違反を解消したら一覧から消してください（消し忘れると `lint-imports` が失敗します）。import はすべて `research_os.` から始まる絶対参照で、ファイルの先頭に書きます（ruff の `TID252`・`PLC0415` で検査）。テストが差し替える関数は `from パッケージ import モジュール` で取り込み、`モジュール.関数()` と呼びます。関数の中でクラスを定義しません（テストの偽物もモジュールの先頭に置き、必要な値はコンストラクタで受け取る）。`# noqa`・`# type: ignore` で検査を外すのは、外す理由をコメントに書ける1〜2か所に限ります。

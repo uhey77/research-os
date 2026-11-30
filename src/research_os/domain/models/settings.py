@@ -1,4 +1,4 @@
-"""設定ファイル（接続設定・Slack Daily設定）の型。外から読む設定はここでparseする。
+"""設定ファイル（接続設定・Slack Daily設定）の型と検査。ファイルの読み込みは infrastructures にある。
 
 JSONはまず `validation.parse_json`（重複キーの拒否など）で読み、Pydanticのstrict modeで
 型へ変換する。変換後の値は検証済みとして扱い、使う側で再検証しない。
@@ -7,7 +7,6 @@ JSONはまず `validation.parse_json`（重複キーの拒否など）で読み�
 import re
 import urllib.parse
 from datetime import time
-from pathlib import Path
 from typing import Annotated, Literal, get_args
 
 from pydantic import (
@@ -22,7 +21,6 @@ from pydantic import (
 )
 
 from research_os.domain.models.errors import ResearchError
-from research_os.domain.models.validation import parse_json
 
 
 class Settings(BaseModel):
@@ -43,10 +41,6 @@ def parse[T: Settings](model: type[T], value, label) -> T:
         raise ResearchError(
             f"{label}の{where}が不正です" + (f"：{reason}" if reason else "")
         ) from None
-
-
-def load[T: Settings](model: type[T], path, label) -> T:
-    return parse(model, parse_json(Path(path).read_bytes()), label)
 
 
 Identifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")]

@@ -8,8 +8,9 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from research_os.domain.models import settings
 from research_os.domain.models.errors import ResearchError
-from research_os.infrastructures.config import settings
+from research_os.infrastructures.config.config_files import load_settings
 
 STUDY = {
     "channel_id": "C0TEST",
@@ -92,7 +93,7 @@ class ParseTests(unittest.TestCase):
             path = Path(temp) / "bridge.json"
             path.write_text(json.dumps(BRIDGE)[:-1] + ', "mac_id": "other"}')
             with self.assertRaisesRegex(ResearchError, "重複"):
-                settings.load(settings.BridgeConfig, path, "接続設定")
+                load_settings(settings.BridgeConfig, path, "接続設定")
 
 
 if __name__ == "__main__":

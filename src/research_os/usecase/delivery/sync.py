@@ -12,8 +12,8 @@ from research_os.domain.models.delivery.repository import (
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.validation import canonical
+from research_os.domain.services.file_writer import IFileWriter
 from research_os.domain.services.reports import supports_sync
-from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.notion import notion_http
 from research_os.infrastructures.slack.slack import webhook_secret_path
 from research_os.usecase.delivery.deliver_to_notion import DeliverToNotion
@@ -137,7 +137,10 @@ class ConfigureImmediateSync:
     """取り込み直後の同期（Notion保存→Slack通知）を有効にする。接続先を先に確かめる。"""
 
     @inject
-    def __init__(self, store: IStateStore, bindings: IDestinationBindingQueryRepository):
+    def __init__(
+        self, store: IStateStore, bindings: IDestinationBindingQueryRepository, files: IFileWriter
+    ):
+        self.files = files
         self.store = store
         self.bindings = bindings
 
@@ -160,7 +163,7 @@ class ConfigureImmediateSync:
             "research_page_id": research,
             "slack_destination": slack_destination,
         }
-        atomic_write(store.root / "immediate-sync.json", canonical(config).encode())
+        self.files.write(store.root / "immediate-sync.json", canonical(config).encode())
         return {"enabled": True, **config}
 
 

@@ -6,11 +6,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from research_os.domain.models import settings
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.nightly_job.spec import remaining_timeout
+from research_os.domain.models.settings import CodexSettings
 from research_os.domain.models.validation import parse_json
-from research_os.infrastructures.config import settings
-from research_os.infrastructures.config.settings import CodexSettings
 from research_os.infrastructures.git import vcs
 
 MAX_LOG_BYTES = 32 * 1024 * 1024

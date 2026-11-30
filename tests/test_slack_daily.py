@@ -21,13 +21,15 @@ from ledgers import NightlyJobs
 from research_os import research
 from research_os.controllers.container import build_container
 from research_os.controllers.services.slack_daily_service import Service
+from research_os.domain.models import settings
 from research_os.domain.models.clock import JST
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.validation import canonical
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.codex import codex_process
-from research_os.infrastructures.config import settings
+from research_os.infrastructures.config.config_files import load_slack_daily_config
+from research_os.infrastructures.files import AtomicFileWriter
 from research_os.infrastructures.git import nightly_branch, research_repo
 from research_os.infrastructures.slack import slack_api, websocket
 from research_os.infrastructures.slack.slack_api import SlackError, split_text
@@ -242,6 +244,7 @@ class SlackDailyTests(unittest.TestCase):
             self.bridge,
             self.slack,
             jobs=build_container(self.store).get(INightlyJobQueryRepository),
+            files=AtomicFileWriter(),
             intake_client=self.intake,
             chat=self.chat,
             clock=lambda: self.now,
@@ -951,10 +954,10 @@ class SlackDailyTests(unittest.TestCase):
     def test_configuration_rejects_unknown_fields(self):
         path = self.root / "slack-daily.json"
         path.write_text(json.dumps(self.config))
-        self.assertEqual(slack_daily.configuration(path).user_id, USER)
+        self.assertEqual(load_slack_daily_config(path).user_id, USER)
         path.write_text(json.dumps({**self.config, "extra": 1}))
         with self.assertRaises(ResearchError):
-            slack_daily.configuration(path)
+            load_slack_daily_config(path)
 
     # ---- 複数の研究（チャンネルごとの振り分け） --------------------------------
 
@@ -968,6 +971,7 @@ class SlackDailyTests(unittest.TestCase):
             self.bridge,
             self.slack,
             jobs=build_container(self.store).get(INightlyJobQueryRepository),
+            files=AtomicFileWriter(),
             chat=self.chat,
             clock=lambda: self.now,
         )
@@ -978,13 +982,13 @@ class SlackDailyTests(unittest.TestCase):
         first = {k: self.config[k] for k in settings.StudyChannel.model_fields}
         second = {**first, "channel_id": "C0SECOND", "project_id": "second"}
         path.write_text(json.dumps({**shared, "studies": [first, second]}))
-        config = slack_daily.configuration(path)
+        config = load_slack_daily_config(path)
         self.assertEqual([c.project_id for c in config.dailies()], ["synthetic", "second"])
         self.assertEqual(config.dailies()[1].user_id, USER)
         # 旧形式（1研究）は studies 1件として読む。
         path.write_text(json.dumps(self.config))
         self.assertEqual(
-            slack_daily.configuration(path).studies,
+            load_slack_daily_config(path).studies,
             [settings.StudyChannel.model_validate(first)],
         )
         for invalid in (
@@ -994,7 +998,7 @@ class SlackDailyTests(unittest.TestCase):
         ):
             path.write_text(json.dumps({**shared, "studies": invalid}))
             with self.assertRaises(ResearchError):
-                slack_daily.configuration(path)
+                load_slack_daily_config(path)
 
     def test_each_study_accepts_and_processes_only_its_channel(self):
         second = self.second_study()

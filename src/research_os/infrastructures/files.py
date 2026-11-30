@@ -4,6 +4,8 @@ import os
 import tempfile
 from pathlib import Path
 
+from research_os.domain.services.file_writer import IFileWriter
+
 
 def atomic_write(path, data):
     path = Path(path)
@@ -17,3 +19,8 @@ def atomic_write(path, data):
         os.replace(temporary, path)
     finally:
         Path(temporary).unlink(missing_ok=True)
+
+
+class AtomicFileWriter(IFileWriter):
+    def write(self, path, data):
+        atomic_write(path, data)

@@ -8,16 +8,15 @@ from uuid import uuid4
 
 from injector import inject
 
-from research_os.domain.models import task_refs
+from research_os.domain.models import settings, task_refs
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.nightly_job.spec import timestamp
 from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.validation import canonical, digest, identifier
+from research_os.domain.services.file_writer import IFileWriter
 from research_os.infrastructures.cloudflare.bridge_journal import Journal, exclusive
 from research_os.infrastructures.cloudflare.cloudflare_client import Client, configuration
-from research_os.infrastructures.config import settings
-from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git import task_repository
 from research_os.usecase.nightly.claim_nightly_job import ClaimNightlyJob
 from research_os.usecase.nightly.codex_runner import ReportNightlyJob, RunNightlyJob
@@ -179,7 +178,9 @@ class RunCloudJob:
         run_job: RunNightlyJob,
         report: ReportNightlyJob,
         publish_daily: PublishNightlyDaily,
+        files: IFileWriter,
     ):
+        self.files = files
         self.store = store
         self.jobs = jobs
         self.register = register
@@ -265,7 +266,7 @@ class RunCloudJob:
             monitor = None
             try:
                 path = store.root / "nightly" / job_id / "cloud-spec.json"
-                atomic_write(path, canonical(spec).encode())
+                self.files.write(path, canonical(spec).encode())
                 self.register.execute(path)
                 local_job = self.claim.execute(job_id, cloud_reserved=True).to_dict()
                 if local_job["status"] != "CLAIMED":

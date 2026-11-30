@@ -5,14 +5,16 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from research_os.domain.models import settings
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.validation import canonical
 from research_os.infrastructures import net
-from research_os.infrastructures.config import credentials, settings
+from research_os.infrastructures.config import credentials
+from research_os.infrastructures.config.config_files import load_settings
 
 
 def configuration(path) -> settings.BridgeConfig:
-    return settings.load(settings.BridgeConfig, path, "接続設定")
+    return load_settings(settings.BridgeConfig, path, "接続設定")
 
 
 class HTTPStatusError(ResearchError):
