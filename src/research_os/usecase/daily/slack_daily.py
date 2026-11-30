@@ -24,6 +24,7 @@ from pathlib import Path
 from research_os import research
 from research_os.domain.models.clock import JST, now
 from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.nightly_job.spec import night_window
 from research_os.domain.models.nightly_job.status import ACTIVE, STATUS_LABELS
 from research_os.domain.models.text import shorten
@@ -36,7 +37,6 @@ from research_os.infrastructures.git import nightly_branch, research_repo, vcs
 from research_os.infrastructures.git.research_repo import TASK_FIELDS
 from research_os.infrastructures.slack.slack_api import SlackError, markdown_blocks, split_text
 from research_os.usecase.nightly import intake
-from research_os.usecase.nightly.nightly_jobs import NightlyJobs
 
 REGISTER = re.compile(r"(登録|登録して|登録する|これで登録|登録お願いします)(ください)?[。!！]?")
 CANCEL = re.compile(r"(取消|取り消し|取り消して|今夜は取消)(ください)?[。!！]?")
@@ -118,6 +118,7 @@ class Daily:
         bridge_path,
         slack,
         *,
+        jobs: INightlyJobQueryRepository,
         codex="codex",
         intake_client=None,
         chat=None,
@@ -131,6 +132,7 @@ class Daily:
         self.config = config
         self.bridge_path = Path(bridge_path)
         self.slack = slack
+        self.jobs = jobs
         self.codex = codex
         self.intake_client = intake_client
         self.chat = chat or self._codex_chat
@@ -339,7 +341,7 @@ class Daily:
     def prompt(self, thread, git_state=None):
         project = self.config.project_id
         repository = self.repository()
-        jobs = [j for j in NightlyJobs(self.store).list() if j["project_id"] == project]
+        jobs = [j.to_dict() for j in self.jobs.find_all() if j.project_id == project]
         latest = jobs[-1] if jobs else None
         night = "なし"
         if latest:
@@ -633,7 +635,7 @@ class Daily:
                 return None
         jobs = [
             j
-            for j in NightlyJobs(self.store).list()
+            for j in (job.to_dict() for job in self.jobs.find_all())
             if j["project_id"] == self.config.project_id and j["scheduled_date"] == day
         ]
         job = jobs[-1] if jobs else None

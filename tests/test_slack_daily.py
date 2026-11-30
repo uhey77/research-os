@@ -17,10 +17,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from ledgers import NightlyJobs
 from research_os import research
+from research_os.controllers.container import build_container
 from research_os.controllers.services.slack_daily_service import Service
 from research_os.domain.models.clock import JST
 from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.validation import canonical
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.codex import codex_process
@@ -30,7 +33,6 @@ from research_os.infrastructures.slack import slack_api, websocket
 from research_os.infrastructures.slack.slack_api import SlackError, split_text
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.daily import slack_daily
-from research_os.usecase.nightly.nightly_jobs import NightlyJobs
 
 CHANNEL, USER = "C0TEST", "U0OWNER"
 GIT_IDENTITY = {
@@ -175,6 +177,7 @@ class SlackDailyTests(unittest.TestCase):
             settings.DailySettings.model_validate(self.config),
             self.bridge,
             self.slack,
+            jobs=build_container(self.store).get(INightlyJobQueryRepository),
             intake_client=self.intake,
             chat=self.chat,
             clock=lambda: self.now,
@@ -902,7 +905,13 @@ class SlackDailyTests(unittest.TestCase):
             {**self.config, "channel_id": "C0SECOND", "project_id": "second"}
         )
         return slack_daily.Daily(
-            self.store, config, self.bridge, self.slack, chat=self.chat, clock=lambda: self.now
+            self.store,
+            config,
+            self.bridge,
+            self.slack,
+            jobs=build_container(self.store).get(INightlyJobQueryRepository),
+            chat=self.chat,
+            clock=lambda: self.now,
         )
 
     def test_configuration_accepts_studies_and_legacy_form(self):

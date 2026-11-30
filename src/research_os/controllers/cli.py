@@ -26,7 +26,8 @@ from research_os.infrastructures.notion.notion_http import configure as configur
 from research_os.infrastructures.slack import slack_api
 from research_os.infrastructures.slack.slack import configure
 from research_os.infrastructures.sqlite.store import Store
-from research_os.usecase.daily import daily, daily_launchd, slack_daily
+from research_os.usecase.daily import daily_launchd, slack_daily
+from research_os.usecase.daily.daily import BuildDaily
 from research_os.usecase.delivery.enqueue_delivery import EnqueueDelivery
 from research_os.usecase.delivery.export_to_notion import ExportToNotion
 from research_os.usecase.delivery.recover_deliveries import RecoverDeliveries
@@ -475,7 +476,9 @@ def _add_execution(commands):
     daily_parser.add_argument("--brief", type=Path, help="考察・次の作業・限界のJSON")
     daily_parser.add_argument("--publish", action="store_true")
     daily_parser.set_defaults(
-        handler=lambda store, args: daily.build(store, args.brief, publish=args.publish),
+        handler=lambda store, args: _use(store, BuildDaily).execute(
+            args.brief, publish=args.publish
+        ),
         exit_code=_operation_exit_code,
     )
 

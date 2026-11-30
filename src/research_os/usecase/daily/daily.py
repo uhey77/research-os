@@ -3,15 +3,17 @@
 from datetime import datetime
 from pathlib import Path
 
-from research_os.controllers.container import build_container
+from injector import inject
+
 from research_os.domain.models.clock import JST
+from research_os.domain.models.delivery.repository import IDeliveryQueryService
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.kinds import JOB_STATUS
+from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
+from research_os.domain.models.state_store import IStateStore
 from research_os.domain.models.validation import canonical, digest, parse_json
-from research_os.usecase.delivery.outbox import Outbox
-from research_os.usecase.delivery.sync import after_import
+from research_os.usecase.delivery.sync import SyncAfterImport
 from research_os.usecase.experiments.runner import Coordinator
-from research_os.usecase.nightly.nightly_jobs import NightlyJobs
 
 # Dailyは研究横断の記録として、この固定のproject_idに保存する。
 DAILY_PROJECT = "research-daily"
@@ -19,114 +21,132 @@ DAILY_PROJECT = "research-daily"
 VALIDATION = {"VALID": "適合", "INVALID": "不適合"}
 
 
-def build(store, brief=None, *, publish=False, day=None, nightly_job_id=None):
-    day = day or datetime.now(JST).date().isoformat()
-    if datetime.strptime(day, "%Y-%m-%d").date().isoformat() != day:
-        raise ResearchError("日付はYYYY-MM-DDで指定してください")
-    analysis = {
-        "findings": ["AIによる考察は未実施です。"],
-        "next_actions": ["研究計画と最新の実験ログを確認する。"],
-        "limitations": ["ローカル台帳の確認のみ。新しい実験を実行した証拠ではありません。"],
-    }
-    if brief:
-        analysis = parse_json(Path(brief).read_bytes())
-        if set(analysis) != {"findings", "next_actions", "limitations"} or any(
-            not isinstance(values, list)
-            or not values
-            or any(not isinstance(v, str) or not v.strip() or len(v) > 2000 for v in values)
-            or len(values) > 10
-            for values in analysis.values()
-        ):
-            raise ResearchError(
-                "Daily考察はfindings/next_actions/limitationsの文字列配列が必要です（各1〜10件、2000文字以内）"
-            )
-    records = store.records()
-    observations = []
-    for record in records:
-        if record.get("record_type") == "DAILY":
-            continue
-        store.verify(record)
-        spec = record["spec"]
-        observations.append(
-            f"{spec['experiment_id']}（第{spec['revision']}版）：数値検査 "
-            + VALIDATION.get(
-                record["summary"]["validation_status"], record["summary"]["validation_status"]
-            )
-        )
-        if len(observations) == 20:
-            break
-    for attempt in _executions(store)[-10:]:
-        observations.append(f"実験の実行 {attempt['attempt_id']}：{attempt['status']}")
-    for item in Outbox(store).list():
-        if item["project_id"] != DAILY_PROJECT and item["status"] not in {
-            "SUCCEEDED",
-            "SUPERSEDED",
-        }:
-            observations.append(
-                f"未完了の配送：{item['experiment_id']} → {item['destination']}（{item['status']}）"
-            )
-    night_jobs = NightlyJobs(store).list()
-    night_observations = [
-        f"夜間ジョブ {job['job_id']}（Task {job['spec']['task_id']}）："
-        + JOB_STATUS.get(job["status"], job["status"])
-        + ("" if job["status"] == "COMPLETED" else f"。{job['detail']}")
-        for job in night_jobs[-10:]
-    ]
-    observations = night_observations + observations
-    summary = {
-        "kind": "daily",
-        "analysis_performed": brief is not None,
-        "validation_status": "VALID",
-        "observations": observations[:40],
-        **analysis,
-        "planned_runs": 0,
-        "valid_runs": 0,
-        "value": None,
-        "runs": [],
-    }
-    if nightly_job_id is not None:
-        job = NightlyJobs(store).get(nightly_job_id)
-        summary.update(nightly_sections(store, job, records))
-    latest = store.latest(DAILY_PROJECT, "DAILY-" + day)
-    if latest and latest["summary"] == summary:
-        store.verify(latest)
-        record, created = latest, False
-    else:
-        spec = {
-            "schema_version": 1,
-            "project_id": DAILY_PROJECT,
-            "experiment_id": "DAILY-" + day,
-            "revision": latest["spec"]["revision"] + 1 if latest else 1,
-            "question": "研究の現在地・考察・次の作業",
-            "runs": [],
-            "evaluation": {
-                "metric": "研究状況",
-                "unit": "記録",
-                "comparison_group": "Daily",
-                "aggregation": "none",
-                "evaluator_revision": "daily-v1",
-            },
+class BuildDaily:
+    """その日のDailyを作る。台帳から観測した事実と、AIの考察を分けて記録する。"""
+
+    @inject
+    def __init__(
+        self,
+        store: IStateStore,
+        jobs: INightlyJobQueryRepository,
+        deliveries: IDeliveryQueryService,
+        coordinator: Coordinator,
+        sync_after_import: SyncAfterImport,
+    ):
+        self.store = store
+        self.jobs = jobs
+        self.deliveries = deliveries
+        self.coordinator = coordinator
+        self.sync_after_import = sync_after_import
+
+    def execute(self, brief=None, *, publish=False, day=None, nightly_job_id=None):
+        store = self.store
+        day = day or datetime.now(JST).date().isoformat()
+        if datetime.strptime(day, "%Y-%m-%d").date().isoformat() != day:
+            raise ResearchError("日付はYYYY-MM-DDで指定してください")
+        analysis = {
+            "findings": ["AIによる考察は未実施です。"],
+            "next_actions": ["研究計画と最新の実験ログを確認する。"],
+            "limitations": ["ローカル台帳の確認のみ。新しい実験を実行した証拠ではありません。"],
         }
-        blobs = {"daily.json": canonical({"spec": spec, "summary": summary}).encode()}
-        record, created = store.save_import(
-            spec, summary, blobs, digest(blobs["daily.json"]), record_type="DAILY"
-        )
-    return {
-        "created": created,
-        "project_id": record["spec"]["project_id"],
-        "experiment_id": record["spec"]["experiment_id"],
-        "revision": record["spec"]["revision"],
-        "snapshot_hash": record["snapshot_hash"],
-        "report": str(Path(record["artifact_path"]) / "report.md"),
-        "sync": after_import(store, record) if publish else {"status": "LOCAL_ONLY"},
-    }
+        if brief:
+            analysis = parse_json(Path(brief).read_bytes())
+            if set(analysis) != {"findings", "next_actions", "limitations"} or any(
+                not isinstance(values, list)
+                or not values
+                or any(not isinstance(v, str) or not v.strip() or len(v) > 2000 for v in values)
+                or len(values) > 10
+                for values in analysis.values()
+            ):
+                raise ResearchError(
+                    "Daily考察はfindings/next_actions/limitationsの文字列配列が必要です（各1〜10件、2000文字以内）"
+                )
+        records = store.records()
+        observations = []
+        for record in records:
+            if record.get("record_type") == "DAILY":
+                continue
+            store.verify(record)
+            spec = record["spec"]
+            observations.append(
+                f"{spec['experiment_id']}（第{spec['revision']}版）：数値検査 "
+                + VALIDATION.get(
+                    record["summary"]["validation_status"], record["summary"]["validation_status"]
+                )
+            )
+            if len(observations) == 20:
+                break
+        for attempt in self.coordinator.list()[-10:]:
+            observations.append(f"実験の実行 {attempt['attempt_id']}：{attempt['status']}")
+        for item in self.deliveries.find_all():
+            if item["project_id"] != DAILY_PROJECT and item["status"] not in {
+                "SUCCEEDED",
+                "SUPERSEDED",
+            }:
+                observations.append(
+                    f"未完了の配送：{item['experiment_id']} → {item['destination']}（{item['status']}）"
+                )
+        night_jobs = [j.to_dict() for j in self.jobs.find_all()]
+        night_observations = [
+            f"夜間ジョブ {job['job_id']}（Task {job['spec']['task_id']}）："
+            + JOB_STATUS.get(job["status"], job["status"])
+            + ("" if job["status"] == "COMPLETED" else f"。{job['detail']}")
+            for job in night_jobs[-10:]
+        ]
+        observations = night_observations + observations
+        summary = {
+            "kind": "daily",
+            "analysis_performed": brief is not None,
+            "validation_status": "VALID",
+            "observations": observations[:40],
+            **analysis,
+            "planned_runs": 0,
+            "valid_runs": 0,
+            "value": None,
+            "runs": [],
+        }
+        if nightly_job_id is not None:
+            job = self.jobs.find_by_id(nightly_job_id).to_dict()
+            summary.update(nightly_sections(store, job, records, self.coordinator.list()))
+        latest = store.latest(DAILY_PROJECT, "DAILY-" + day)
+        if latest and latest["summary"] == summary:
+            store.verify(latest)
+            record, created = latest, False
+        else:
+            spec = {
+                "schema_version": 1,
+                "project_id": DAILY_PROJECT,
+                "experiment_id": "DAILY-" + day,
+                "revision": latest["spec"]["revision"] + 1 if latest else 1,
+                "question": "研究の現在地・考察・次の作業",
+                "runs": [],
+                "evaluation": {
+                    "metric": "研究状況",
+                    "unit": "記録",
+                    "comparison_group": "Daily",
+                    "aggregation": "none",
+                    "evaluator_revision": "daily-v1",
+                },
+            }
+            blobs = {"daily.json": canonical({"spec": spec, "summary": summary}).encode()}
+            record, created = store.save_import(
+                spec, summary, blobs, digest(blobs["daily.json"]), record_type="DAILY"
+            )
+        return {
+            "created": created,
+            "project_id": record["spec"]["project_id"],
+            "experiment_id": record["spec"]["experiment_id"],
+            "revision": record["spec"]["revision"],
+            "snapshot_hash": record["snapshot_hash"],
+            "report": str(Path(record["artifact_path"]) / "report.md"),
+            "sync": self.sync_after_import.execute(record) if publish else {"status": "LOCAL_ONLY"},
+        }
 
 
-def nightly_sections(store, job, records):
+def nightly_sections(store, job, records, attempts):
     """Keep pre-execution model text separate from verified, post-execution facts."""
     planning = job["result"].get("brief")
     facts = []
-    attempts = _executions(store)
     for link in job["result"].get("experiments", []):
         matching = [a for a in attempts if a["spec_hash"] == link["spec_hash"]]
         if len(matching) > 1:
@@ -212,8 +232,3 @@ def nightly_sections(store, job, records):
         "execution_observations": facts,
         **written,
     }
-
-
-def _executions(store):
-    """実験の試行の一覧。Daily をクラスにするまでの一時的な取り出し方（組み立ての場所を使う）。"""
-    return build_container(store).get(Coordinator).list()

@@ -16,6 +16,7 @@ from typing import Any
 from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
+from ledgers import NightlyJobs
 from research_os.controllers.cli import main
 from research_os.controllers.container import build_container
 from research_os.domain.models.errors import ResearchError
@@ -32,7 +33,6 @@ from research_os.usecase.delivery.sync import SyncAfterImport
 from research_os.usecase.experiments.autonomy import ExecuteExperiment
 from research_os.usecase.experiments.runner import Coordinator
 from research_os.usecase.nightly import codex_runner
-from research_os.usecase.nightly.nightly_jobs import NightlyJobs
 from research_os.usecase.records.backup import create_backup, restore_backup
 
 FAKE = r"""

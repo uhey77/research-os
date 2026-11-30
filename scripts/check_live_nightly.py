@@ -12,7 +12,7 @@ from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git import nightly_branch
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.nightly import codex_runner
-from research_os.usecase.nightly.nightly_jobs import NightlyJobs
+from research_os.usecase.nightly.register_nightly_job import RegisterNightlyJob
 
 BASE = "# Synthetic nightly check\n\nThis repository contains synthetic data only.\n"
 ADDITION = "\n## 動作確認\n\n夜間ランナーの合成TaskでREADMEを更新しました。\n"
@@ -84,8 +84,7 @@ def main():
         root / "source-before.json",
         canonical({"files": before, "commit": commit, "status": original_status}).encode(),
     )
-    jobs = NightlyJobs(store)
-    jobs.register(path)
+    build_container(store).get(RegisterNightlyJob).execute(path)
     print(
         canonical(
             {"check_directory": str(root), "status": "STARTING", "deadline": spec["deadline"]}

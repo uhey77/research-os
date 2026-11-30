@@ -28,7 +28,7 @@ from research_os.infrastructures.docker import docker_runner
 from research_os.infrastructures.docker.docker_runner import DockerAdapter, image_id
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git.experiment_sources import git, verify_sources
-from research_os.usecase.daily.daily import build
+from research_os.usecase.daily.daily import BuildDaily
 from research_os.usecase.delivery.sync import SyncAfterImport
 from research_os.usecase.experiments.reserve_experiment_time import ReserveExperimentTime
 from research_os.usecase.experiments.runner import Coordinator
@@ -217,12 +217,14 @@ class ExecuteExperiment:
         reserve: ReserveExperimentTime,
         settle: SettleReservation,
         collect: CollectExperiment,
+        build_daily: BuildDaily,
     ):
         self.store = store
         self.coordinator = coordinator
         self.reserve = reserve
         self.settle = settle
         self.collect = collect
+        self.build_daily = build_daily
 
     def execute(
         self, spec_path, *, workspace_origin=None, cancelled=lambda: False, job_deadline=None
@@ -296,14 +298,14 @@ class ExecuteExperiment:
                 attempts = [r for r in self.coordinator.list() if r["spec_hash"] == fingerprint]
                 if not attempts or all(r["status"] == "FAILED" for r in attempts):
                     self.settle.execute(fingerprint, "FAILED")
-                build(store, publish=True)
+                self.build_daily.execute(publish=True)
             except Exception:
                 pass  # Preserve the original execution error and durable UNKNOWN state.
             raise
         if result["status"] not in {"UNKNOWN", "COLLECTING", "RUNNING", "STARTING"}:
             self.settle.execute(fingerprint, result["status"])
         if result["status"] in {"FAILED", "CANCELLED", "UNKNOWN"} and "sync" not in result:
-            result["notification"] = build(store, publish=True)
+            result["notification"] = self.build_daily.execute(publish=True)
         return result
 
 

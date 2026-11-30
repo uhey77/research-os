@@ -5,7 +5,6 @@ from uuid import UUID
 
 from injector import inject
 
-from research_os.controllers.container import build_container
 from research_os.domain.models.delivery.repository import (
     IDeliveryQueryService,
     IDestinationBindingQueryRepository,
@@ -210,12 +209,3 @@ class SyncAfterImport:
             "status": "DONE" if sent.get("status") == "SUCCEEDED" else "SLACK_PENDING",
             "slack": sent,
         }
-
-
-def after_import(store, record, attachment=None):
-    """まだクラスになっていない日次の処理（daily.build）から呼ぶための、一時的な入口。
-
-    daily を依存を受け取るクラスにしたら消す。それまでは組み立ての場所から
-    SyncAfterImport を取り出して呼ぶ（usecase から controllers への参照は既知の違反として扱う）。
-    """
-    return build_container(store).get(SyncAfterImport).execute(record, attachment)

@@ -11,16 +11,16 @@ from check_autonomy import PROGRAM
 from check_live_nightly import check
 
 from research_os.controllers.container import build_container
+from research_os.domain.models.delivery.repository import IDeliveryQueryService
 from research_os.domain.models.validation import canonical, digest
 from research_os.infrastructures.docker.docker_runner import docker
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git import nightly_branch
 from research_os.infrastructures.sqlite.store import Store
-from research_os.usecase.delivery.outbox import Outbox
 from research_os.usecase.experiments import autonomy
 from research_os.usecase.experiments.runner import Coordinator
 from research_os.usecase.nightly import codex_runner
-from research_os.usecase.nightly.nightly_jobs import NightlyJobs
+from research_os.usecase.nightly.register_nightly_job import RegisterNightlyJob
 
 PREPARE = """import hashlib, json, subprocess
 from pathlib import Path
@@ -137,8 +137,7 @@ def main():
     atomic_write(
         root / "source-before.json", canonical({"files": before, "commit": commit}).encode()
     )
-    jobs = NightlyJobs(store)
-    jobs.register(path)
+    build_container(store).get(RegisterNightlyJob).execute(path)
     os.environ["HARNESS_SECRET_SENTINEL"] = "synthetic-not-a-secret"
     print(
         canonical(
@@ -224,7 +223,10 @@ def main():
     check(len(records) == 2, "実験1件・Daily1件以外の記録があります")
     for record in records:
         store.verify(record)
-    check(not Outbox(store).list(), "外部配送が登録されています")
+    check(
+        not build_container(store).get(IDeliveryQueryService).find_all(),
+        "外部配送が登録されています",
+    )
     check(
         report["result"]["daily"]["sync"] == {"status": "LOCAL_ONLY"}, "Dailyが外部同期されました"
     )

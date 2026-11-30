@@ -19,6 +19,7 @@ from research_os.domain.models.nightly_job.repository import INightlyJobQueryRep
 from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 from research_os.infrastructures.clock import CallableClock
 from research_os.infrastructures.sqlite.store import Store
+from research_os.usecase.daily.daily import BuildDaily
 from research_os.usecase.daily.daily_notion import PublishDailyToNotion
 from research_os.usecase.delivery.acknowledge_webhook import AcknowledgeWebhook
 from research_os.usecase.delivery.claim_delivery import ClaimDelivery
@@ -67,6 +68,7 @@ from research_os.usecase.nightly.revise_nightly_job import ReviseNightlyJob
 from research_os.usecase.nightly.save_nightly_report import SaveNightlyReport
 
 USECASES = [
+    BuildDaily,
     AutonomyStatus,
     CollectExperiment,
     ConfigureAutonomy,

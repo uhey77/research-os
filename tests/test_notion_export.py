@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 import test_dcld_unit_comparison
+from ledgers import Outbox
 from research_os.controllers.cli import main
 from research_os.controllers.container import build_container
 from research_os.domain.models.errors import ResearchError
@@ -12,7 +13,6 @@ from research_os.research.multilingual_embedding_geometry.dcld_unit_comparison i
     load_dcld_unit_comparison,
 )
 from research_os.usecase.delivery.export_to_notion import ExportToNotion
-from research_os.usecase.delivery.outbox import Outbox
 
 
 class NotionExportTests(unittest.TestCase):

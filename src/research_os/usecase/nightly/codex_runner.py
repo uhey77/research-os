@@ -35,7 +35,7 @@ from research_os.infrastructures.git.nightly_branch import (
     save_review,
     saved_report,
 )
-from research_os.usecase.daily import daily
+from research_os.usecase.daily.daily import BuildDaily
 from research_os.usecase.delivery.sync import SyncAfterImport
 from research_os.usecase.experiments.autonomy import ExecuteExperiment
 from research_os.usecase.nightly.advance_nightly_job import AdvanceNightlyJob
@@ -506,12 +506,14 @@ class ReportNightlyJob:
         advance: AdvanceNightlyJob,
         save_report: SaveNightlyReport,
         sync_after_import: SyncAfterImport,
+        build_daily: BuildDaily,
     ):
         self.store = store
         self.jobs = jobs
         self.advance = advance
         self.save_report = save_report
         self.sync_after_import = sync_after_import
+        self.build_daily = build_daily
 
     def execute(self, job_id, *, publish=False, refresh=False):
         store = self.store
@@ -548,8 +550,8 @@ class ReportNightlyJob:
         }
         path = store.root / "nightly" / job_id / "daily-brief.json"
         atomic_write(path, canonical(brief).encode())
-        result["daily"] = daily.build(
-            store, path, publish=publish, day=job["spec"]["scheduled_date"], nightly_job_id=job_id
+        result["daily"] = self.build_daily.execute(
+            path, publish=publish, day=job["spec"]["scheduled_date"], nightly_job_id=job_id
         )
         if job["status"] == "REPORT_PENDING":
             return self.advance.execute(

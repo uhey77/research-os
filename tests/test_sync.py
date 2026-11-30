@@ -2,9 +2,9 @@ import unittest
 from unittest.mock import patch
 
 import test_notion_export
+from ledgers import Outbox
 from research_os.controllers.container import build_container
 from research_os.domain.models.errors import ResearchError
-from research_os.usecase.delivery.outbox import Outbox
 from research_os.usecase.delivery.send_to_slack import SendToSlack
 from research_os.usecase.delivery.sync import NotifySlack, PrepareSync
 

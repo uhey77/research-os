@@ -32,8 +32,8 @@ class DailyTests(unittest.TestCase):
         self.store = Store(Path(self.tmp.name) / "state")
 
     def test_daily_idempotent_and_no_fake_experiment(self):
-        first = daily.build(self.store, day="2026-09-22")
-        second = daily.build(self.store, day="2026-09-22")
+        first = build_container(self.store).get(daily.BuildDaily).execute(day="2026-09-22")
+        second = build_container(self.store).get(daily.BuildDaily).execute(day="2026-09-22")
         self.assertTrue(first["created"])
         self.assertFalse(second["created"])
         record = self.store.records()[0]
@@ -53,27 +53,31 @@ class DailyTests(unittest.TestCase):
         props = exported["request"]["pages"][0]["properties"]
         self.assertEqual(props["Explanation"], "実験")
         self.assertEqual(props["date:日付:start"], "2026-09-22")
-        self.assertFalse(daily.build(self.store, day="2026-09-22")["created"])
+        self.assertFalse(
+            build_container(self.store).get(daily.BuildDaily).execute(day="2026-09-22")["created"]
+        )
 
     def test_analysis_change_keeps_previous_revision(self):
-        daily.build(self.store, day="2026-09-22")
+        build_container(self.store).get(daily.BuildDaily).execute(day="2026-09-22")
         brief = Path(self.tmp.name) / "brief.json"
         brief.write_text(
             json.dumps(
                 {"findings": ["Observed"], "next_actions": ["Next"], "limitations": ["Limit"]}
             )
         )
-        daily.build(self.store, brief, day="2026-09-22")
+        build_container(self.store).get(daily.BuildDaily).execute(brief, day="2026-09-22")
         self.assertEqual(sorted(r["spec"]["revision"] for r in self.store.records()), [1, 2])
-        self.assertFalse(daily.build(self.store, brief, day="2026-09-22")["created"])
+        self.assertFalse(
+            build_container(self.store)
+            .get(daily.BuildDaily)
+            .execute(brief, day="2026-09-22")["created"]
+        )
 
     def test_publish_uses_receipt_gated_sync(self):
-        with patch(
-            "research_os.usecase.daily.daily.after_import", return_value={"status": "DONE"}
-        ) as sync:
-            daily.build(self.store, publish=False)
+        with patch.object(SyncAfterImport, "execute", return_value={"status": "DONE"}) as sync:
+            build_container(self.store).get(daily.BuildDaily).execute(publish=False)
             sync.assert_not_called()
-            daily.build(self.store, publish=True)
+            build_container(self.store).get(daily.BuildDaily).execute(publish=True)
             self.assertEqual(sync.call_count, 1)
 
 

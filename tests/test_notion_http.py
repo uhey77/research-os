@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import test_dcld_unit_comparison
 import test_notion_export
+from ledgers import Outbox
 from research_os.controllers.cli import main
 from research_os.controllers.container import build_container
 from research_os.infrastructures.notion.notion_http import (
@@ -23,8 +24,7 @@ from research_os.research.multilingual_embedding_geometry.dcld_unit_comparison i
 )
 from research_os.usecase.daily import daily
 from research_os.usecase.delivery.deliver_to_notion import DeliverToNotion
-from research_os.usecase.delivery.outbox import Outbox
-from research_os.usecase.delivery.sync import NotifySlack, SyncAfterImport, after_import
+from research_os.usecase.delivery.sync import NotifySlack, SyncAfterImport
 
 
 class FakeNotion:
@@ -203,7 +203,7 @@ class NotionHttpTests(unittest.TestCase):
         self.assertFalse(any(method == "DELETE" for method, _, _ in self.client.writes))
 
     def test_daily_blocks_have_no_title_heading_or_hash(self):
-        daily.build(self.store, day="2026-09-27")
+        build_container(self.store).get(daily.BuildDaily).execute(day="2026-09-27")
         record = self.store.latest(daily.DAILY_PROJECT, "DAILY-2026-09-27")
         blocks = report_blocks(record, attachment={"type": "embed", "embed": {}})
         self.assertEqual(blocks[0]["type"], "embed")
@@ -260,7 +260,10 @@ class NotionHttpTests(unittest.TestCase):
 
     def test_disabled_hook_has_no_network(self):
         with patch.object(DeliverToNotion, "execute") as send:
-            self.assertEqual(after_import(self.store, self.record)["status"], "NOT_CONFIGURED")
+            self.assertEqual(
+                build_container(self.store).get(SyncAfterImport).execute(self.record)["status"],
+                "NOT_CONFIGURED",
+            )
             send.assert_not_called()
 
     def test_failed_notion_never_notifies(self):
@@ -275,7 +278,10 @@ class NotionHttpTests(unittest.TestCase):
             patch.object(DeliverToNotion, "execute", return_value={"status": "UNKNOWN"}),
             patch.object(NotifySlack, "execute") as notify,
         ):
-            self.assertEqual(after_import(self.store, self.record)["status"], "NOTION_PENDING")
+            self.assertEqual(
+                build_container(self.store).get(SyncAfterImport).execute(self.record)["status"],
+                "NOTION_PENDING",
+            )
             notify.assert_not_called()
         self.assertEqual(Outbox(self.store).list(), [])
 

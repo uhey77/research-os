@@ -16,6 +16,7 @@ from pathlib import Path
 from research_os.controllers.container import build_container
 from research_os.domain.models.clock import now
 from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
 from research_os.domain.models.validation import canonical
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.cloudflare.cloudflare_client import token_file
@@ -129,8 +130,17 @@ def build(args):
         token_name="RESEARCH_OS_INTAKE_TOKEN",
     )
     slack_daily.adopt_legacy(store, config)
+    jobs = build_container(store).get(INightlyJobQueryRepository)
     dailies = [
-        Daily(store, study, args.bridge_config, bot, codex=args.codex, intake_client=intake_client)
+        Daily(
+            store,
+            study,
+            args.bridge_config,
+            bot,
+            jobs=jobs,
+            codex=args.codex,
+            intake_client=intake_client,
+        )
         for study in config.dailies()
     ]
     return Service(store, dailies, app, status_path=store.root / "slack-daily-status.json")

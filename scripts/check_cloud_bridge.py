@@ -13,9 +13,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 import test_nightly  # noqa: E402
 from research_os.controllers.cli import main  # noqa: E402
 from research_os.domain.models import task_refs  # noqa: E402
+from research_os.domain.models.nightly_job.repository import (  # noqa: E402
+    INightlyJobQueryRepository,
+)
 from research_os.domain.models.validation import canonical  # noqa: E402
 from research_os.usecase.nightly import cloud_bridge, cloud_poll
-from research_os.usecase.nightly.nightly_jobs import NightlyJobs  # noqa: E402
 from test_cloud_bridge import install_task  # noqa: E402
 from test_nightly_service import register_in_daily  # noqa: E402
 
@@ -77,7 +79,7 @@ try:
     if "--cancel" in sys.argv:
         assert command("cloud-cancel", spec["job_id"])["cancel_effect"] == "CANCELLED"
         assert command("cloud-cancel", spec["job_id"])["cancel_effect"] == "CANCELLED"
-        assert NightlyJobs(fixture.store).list() == []
+        assert build_container(fixture.store).get(INightlyJobQueryRepository).find_all() == []
         sys.exit(0)
     # 夜間ジョブはSlack Dailyで登録したTaskだけを実行する。
     register_in_daily(fixture.store, spec)
@@ -91,7 +93,8 @@ try:
         )
     )
     assert result["status"] == "ACK", result
-    assert NightlyJobs(fixture.store).get(spec["job_id"])["status"] == "COMPLETED"
+    jobs = build_container(fixture.store).get(INightlyJobQueryRepository)
+    assert jobs.find_by_id(spec["job_id"]).status == "COMPLETED"
     assert (
         build_container(fixture.store)
         .get(cloud_bridge.RunCloudJob)
