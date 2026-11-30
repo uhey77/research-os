@@ -7,10 +7,15 @@ from uuid import uuid4
 
 from research_os.domain.models.clock import now
 from research_os.domain.models.errors import ResearchError
-from research_os.domain.models.experiment import validate
+from research_os.domain.models.experiment.execution import UNSETTLED, ExecutionAttempt
+from research_os.domain.models.experiment.spec import validate
 from research_os.domain.models.validation import canonical, digest, parse_json
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git.experiment_sources import git, verify_sources
+from research_os.infrastructures.sqlite.experiment_repository import (
+    SqliteExecutionAttemptQueryRepository,
+)
+from research_os.infrastructures.sqlite.unit_of_work import SqliteUnitOfWork
 
 
 class UnconfiguredAdapter:
@@ -94,13 +99,6 @@ def stage(spec, destination):
         raise
 
 
-def quarantine_restored_runs(db):
-    db.execute(
-        "UPDATE execution_attempts SET status='UNKNOWN', detail=? WHERE status IN ('STARTING','RUNNING')",
-        ("バックアップから復元。元プロセスの停止・照合が必要",),
-    )
-
-
 class Coordinator:
     """The adapter must enforce authorization, environment, network and process isolation.
 
@@ -111,31 +109,18 @@ class Coordinator:
     def __init__(self, store, adapter=None, *, clock=time.time, sleep=time.sleep):
         self.store, self.adapter = store, adapter or UnconfiguredAdapter()
         self.clock, self.sleep = clock, sleep
+        self.uow = lambda: SqliteUnitOfWork(store)
+        self.queries = SqliteExecutionAttemptQueryRepository(store)
 
     def event(self, attempt, status, detail="", exit_code=None):
-        with self.store.connection() as db:
-            db.execute("BEGIN IMMEDIATE")
-            db.execute(
-                "UPDATE execution_attempts SET status=?,detail=?,exit_code=?,finished_at=? WHERE attempt_id=?",
-                (
-                    status,
-                    detail,
-                    exit_code,
-                    None if status in {"STARTING", "RUNNING"} else now(),
-                    attempt,
-                ),
-            )
-            db.execute(
-                "INSERT INTO execution_events(attempt_id,observed_at,status,detail) VALUES (?,?,?,?)",
-                (attempt, now(), status, detail),
-            )
-            db.commit()
+        with self.uow() as uow:
+            execution = uow.executions.find_by_id(attempt)
+            execution.record(status=status, detail=detail, exit_code=exit_code, now=now())
+            uow.executions.update(execution)
+            uow.commit()
 
     def list(self):
-        with self.store.connection() as db:
-            return [
-                dict(r) for r in db.execute("SELECT * FROM execution_attempts ORDER BY started_at")
-            ]
+        return [execution.to_dict() for execution in self.queries.find_all()]
 
     def execute(self, spec, *, cancelled=lambda: False):
         spec = validate(spec)
@@ -144,21 +129,17 @@ class Coordinator:
         self.adapter.authorize(fingerprint, spec)
         # A single whole-spec attempt; per-run outcomes are retained in its event stream.
         attempt = str(uuid4())
-        with self.store.connection() as db:
-            db.execute("BEGIN IMMEDIATE")
-            if db.execute(
-                "SELECT 1 FROM execution_attempts WHERE status IN ('STARTING','RUNNING','UNKNOWN','COLLECTING')"
-            ).fetchone():
-                raise ResearchError("未完了または未照合の実行があります")
-            if db.execute(
-                "SELECT 1 FROM execution_attempts WHERE spec_hash=?", (fingerprint,)
-            ).fetchone():
-                raise ResearchError("同じ仕様の再投入はできません。新しい承認対象が必要です")
-            db.execute(
-                "INSERT INTO execution_attempts VALUES (?,?,?,?,?,NULL,NULL,?)",
-                (attempt, fingerprint, "*", "STARTING", now(), ""),
+        with self.uow() as uow:
+            uow.executions.create(
+                ExecutionAttempt.start(
+                    attempt_id=attempt,
+                    spec_hash=fingerprint,
+                    now=now(),
+                    has_unsettled=uow.executions.exists_with_status(UNSETTLED),
+                    has_same_spec=uow.executions.exists_with_spec_hash(fingerprint),
+                )
             )
-            db.commit()
+            uow.commit()
         process = None
         spawn_attempted = False
         deadline = self.clock() + spec["limits"]["max_elapsed_seconds"]

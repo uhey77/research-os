@@ -7,6 +7,11 @@ from research_os.domain.models.delivery.repository import (
     IDeliveryRepository,
     IExternalObjectRepository,
 )
+from research_os.domain.models.experiment.repository import (
+    IExecutionAttemptRepository,
+    IProposalRepository,
+    IReservationRepository,
+)
 from research_os.domain.models.historical_import.repository import IImportRecordRepository
 from research_os.domain.models.nightly_job.repository import INightlyJobRepository
 
@@ -19,6 +24,9 @@ class IUnitOfWork(ABC):
     deliveries: IDeliveryRepository
     external_objects: IExternalObjectRepository
     import_records: IImportRecordRepository
+    executions: IExecutionAttemptRepository
+    proposals: IProposalRepository
+    reservations: IReservationRepository
 
     @abstractmethod
     def __enter__(self) -> IUnitOfWork: ...

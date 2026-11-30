@@ -1,4 +1,4 @@
-"""実験仕様の検査。"""
+"""実験仕様（spec）の検査。"""
 
 import re
 from pathlib import Path

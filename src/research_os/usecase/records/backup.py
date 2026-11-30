@@ -13,8 +13,8 @@ from research_os.domain.models.validation import canonical, digest
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.sqlite import schema
 from research_os.infrastructures.sqlite.delivery_repository import quarantine_restored_deliveries
+from research_os.infrastructures.sqlite.experiment_repository import quarantine_restored_runs
 from research_os.infrastructures.sqlite.nightly_job_repository import quarantine_restored_jobs
-from research_os.usecase.experiments.runner import quarantine_restored_runs
 
 
 def _new_destination(path):

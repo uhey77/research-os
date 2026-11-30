@@ -22,12 +22,12 @@ from research_os.infrastructures.notion.notion_export import export_notion
 from research_os.infrastructures.notion.notion_http import configure as configure_notion
 from research_os.infrastructures.slack import slack_api
 from research_os.infrastructures.slack.slack import configure, send_one
-from research_os.infrastructures.sqlite.proposals import Proposals
 from research_os.infrastructures.sqlite.store import Store
 from research_os.usecase.daily import daily, daily_launchd, slack_daily
 from research_os.usecase.delivery.outbox import Outbox
 from research_os.usecase.delivery.sync import after_import, configure_immediate, notify, prepare
 from research_os.usecase.experiments import autonomy
+from research_os.usecase.experiments.proposals import Proposals
 from research_os.usecase.nightly import (
     cloud_bridge,
     cloud_poll,

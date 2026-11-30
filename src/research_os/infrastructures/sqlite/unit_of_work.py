@@ -6,6 +6,11 @@ from research_os.infrastructures.sqlite.delivery_repository import (
     SqliteDeliveryRepository,
     SqliteExternalObjectRepository,
 )
+from research_os.infrastructures.sqlite.experiment_repository import (
+    SqliteExecutionAttemptRepository,
+    SqliteProposalRepository,
+    SqliteReservationRepository,
+)
 from research_os.infrastructures.sqlite.import_record_repository import (
     SqliteImportRecordRepository,
 )
@@ -29,6 +34,9 @@ class SqliteUnitOfWork(IUnitOfWork):
         self.deliveries = SqliteDeliveryRepository(self.db)
         self.external_objects = SqliteExternalObjectRepository(self.db)
         self.import_records = SqliteImportRecordRepository(self.db, self.store)
+        self.executions = SqliteExecutionAttemptRepository(self.db)
+        self.proposals = SqliteProposalRepository(self.db)
+        self.reservations = SqliteReservationRepository(self.db)
         return self
 
     def commit(self):

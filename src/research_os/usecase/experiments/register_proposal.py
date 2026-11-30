@@ -1,0 +1,32 @@
+"""実行仕様を候補として登録する。同じ実験ID・revisionの仕様は差し替えられない。"""
+
+from pathlib import Path
+
+from research_os.domain.models.clock import now
+from research_os.domain.models.experiment.proposal import ExperimentProposal
+from research_os.domain.models.experiment.spec import validate
+from research_os.domain.models.validation import parse_json
+from research_os.infrastructures.git.experiment_sources import verify_sources
+
+
+class RegisterProposal:
+    def __init__(self, uow):
+        self.uow = uow
+
+    def execute(self, path):
+        spec = validate(parse_json(Path(path).read_bytes()))
+        checks = verify_sources(spec)
+        proposal = ExperimentProposal.from_spec(spec, now())
+        with self.uow() as uow:
+            registered = uow.proposals.find_by_key(*proposal.key)
+            proposal.ensure_unchanged(registered)
+            if registered is None:
+                uow.proposals.create(proposal)
+            uow.commit()
+        return {
+            "created": registered is None,
+            "spec_hash": proposal.spec_hash,
+            "status": "READY_FOR_APPROVAL",
+            "checks": checks,
+            "executable": False,
+        }

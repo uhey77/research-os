@@ -5,9 +5,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from research_os.domain.models.clock import JST, now
+from research_os.domain.models.clock import JST
 from research_os.domain.models.errors import ResearchError
-from research_os.domain.models.experiment import integer, validate
+from research_os.domain.models.experiment.spec import integer, validate
 from research_os.domain.models.record_import import load_import
 from research_os.domain.models.validation import (
     canonical,
@@ -23,6 +23,7 @@ from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git.experiment_sources import git, verify_sources
 from research_os.usecase.daily.daily import build
 from research_os.usecase.delivery.sync import after_import
+from research_os.usecase.experiments.reservations import Reservations
 from research_os.usecase.experiments.runner import Coordinator
 
 
@@ -52,11 +53,7 @@ def configure(store, repository, project_id, image, daily_seconds, cpus=2, memor
 
 def status(store):
     path = store.root / "autonomy.json"
-    with store.connection() as db:
-        reservations = [
-            dict(row)
-            for row in db.execute("SELECT * FROM autonomy_reservations ORDER BY created_at")
-        ]
+    reservations = Reservations(store).list()
     return {
         "enabled": path.exists(),
         "policy": parse_json(path.read_bytes()) if path.exists() else None,
@@ -112,24 +109,10 @@ def execute(store, spec_path, *, workspace_origin=None, cancelled=lambda: False,
         raise ResearchError("実験の開始前に取消または期限超過")
     adapter = DockerAdapter(policy, fingerprint, deadline)
     adapter.authorize(fingerprint, spec)
-    with store.connection() as db:
-        db.execute("BEGIN IMMEDIATE")
-        if db.execute("SELECT 1 FROM autonomy_reservations WHERE status='RESERVED'").fetchone():
-            raise ResearchError("未完了の予約があります。実プロセスを照合してください")
-        used = db.execute(
-            "SELECT COALESCE(SUM(seconds),0) FROM autonomy_reservations WHERE day=?", (day,)
-        ).fetchone()[0]
-        if used + allowance > policy["daily_seconds"]:
-            raise ResearchError("本日の実験時間上限を超えます")
-        if db.execute(
-            "SELECT 1 FROM autonomy_reservations WHERE spec_hash=?", (fingerprint,)
-        ).fetchone():
-            raise ResearchError("同じ実行仕様は予約済みです。自動再試行しません")
-        db.execute(
-            "INSERT INTO autonomy_reservations VALUES (?,?,?,?,?)",
-            (fingerprint, day, allowance, "RESERVED", now()),
-        )
-        db.commit()
+    reservations = Reservations(store)
+    reservations.reserve(
+        spec_hash=fingerprint, day=day, seconds=allowance, daily_seconds=policy["daily_seconds"]
+    )
     # Reservations are charged at the full cap, even on failure; crashes never refund budget.
     try:
         result = Coordinator(store, adapter).execute(
@@ -148,23 +131,13 @@ def execute(store, spec_path, *, workspace_origin=None, cancelled=lambda: False,
         try:
             attempts = [r for r in Coordinator(store).list() if r["spec_hash"] == fingerprint]
             if not attempts or all(r["status"] == "FAILED" for r in attempts):
-                with store.connection() as db:
-                    db.execute(
-                        "UPDATE autonomy_reservations SET status='FAILED' WHERE spec_hash=?",
-                        (fingerprint,),
-                    )
-                    db.commit()
+                reservations.settle(fingerprint, "FAILED")
             build(store, publish=True)
         except Exception:
             pass  # Preserve the original execution error and durable UNKNOWN state.
         raise
     if result["status"] not in {"UNKNOWN", "COLLECTING", "RUNNING", "STARTING"}:
-        with store.connection() as db:
-            db.execute(
-                "UPDATE autonomy_reservations SET status=? WHERE spec_hash=?",
-                (result["status"], fingerprint),
-            )
-            db.commit()
+        reservations.settle(fingerprint, result["status"])
     if result["status"] in {"FAILED", "CANCELLED", "UNKNOWN"} and "sync" not in result:
         result["notification"] = build(store, publish=True)
     return result
@@ -259,12 +232,7 @@ def collect(store, attempt_id):
     )
     state = "COMPLETED" if summary["validation_status"] == "VALID" else "FAILED"
     coordinator.event(attempt_id, state, "成果物を自動収集・検査して保存", 0)
-    with store.connection() as db:
-        db.execute(
-            "UPDATE autonomy_reservations SET status=? WHERE spec_hash=?",
-            (state, attempt["spec_hash"]),
-        )
-        db.commit()
+    Reservations(store).settle(attempt["spec_hash"], state)
     return {
         "attempt_id": attempt_id,
         "status": state,
@@ -308,10 +276,5 @@ def reconcile(store, attempt_id):
     coordinator.event(attempt_id, state, "記録されたコンテナの停止状態を照合。自動再実行なし")
     if completed:
         return collect(store, attempt_id)
-    with store.connection() as db:
-        db.execute(
-            "UPDATE autonomy_reservations SET status='FAILED' WHERE spec_hash=?",
-            (attempt["spec_hash"],),
-        )
-        db.commit()
+    Reservations(store).settle(attempt["spec_hash"], "FAILED")
     return {"attempt_id": attempt_id, "status": state}

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from research_os.domain.models.errors import ResearchError
-from research_os.domain.models.experiment import sha
+from research_os.domain.models.experiment.spec import sha
 from research_os.domain.models.validation import digest, parse_json, require_text
 from research_os.infrastructures.git import vcs
 

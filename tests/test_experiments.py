@@ -7,8 +7,8 @@ from typing import Any
 
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.validation import digest
-from research_os.infrastructures.sqlite.proposals import Proposals
 from research_os.infrastructures.sqlite.store import Store
+from research_os.usecase.experiments.proposals import Proposals
 from research_os.usecase.records.backup import create_backup, restore_backup
 
 
