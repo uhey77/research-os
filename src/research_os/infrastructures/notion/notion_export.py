@@ -6,7 +6,7 @@ from uuid import UUID
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.validation import canonical, digest
 from research_os.domain.services.reports import kind_for, render_report, supports_sync
-from research_os.infrastructures.sqlite.outbox import Outbox
+from research_os.usecase.delivery.outbox import Outbox
 
 
 def notion_report_text(record):

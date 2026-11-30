@@ -8,10 +8,10 @@ import test_dcld_unit_comparison
 from research_os.controllers.cli import main
 from research_os.domain.models.errors import ResearchError
 from research_os.infrastructures.notion.notion_export import export_notion
-from research_os.infrastructures.sqlite.outbox import Outbox
 from research_os.research.multilingual_embedding_geometry.dcld_unit_comparison import (
     load_dcld_unit_comparison,
 )
+from research_os.usecase.delivery.outbox import Outbox
 
 
 class NotionExportTests(unittest.TestCase):

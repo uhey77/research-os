@@ -4,8 +4,8 @@ from uuid import UUID
 
 from research_os.infrastructures.git import nightly_branch
 from research_os.infrastructures.notion.notion_http import deliver
-from research_os.infrastructures.sqlite.outbox import Outbox
 from research_os.usecase.daily.daily import DAILY_PROJECT
+from research_os.usecase.delivery.outbox import Outbox
 from research_os.usecase.delivery.sync import immediate_config
 from research_os.usecase.nightly import codex_runner
 

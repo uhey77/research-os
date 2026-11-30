@@ -7,7 +7,7 @@ from research_os.domain.models.clock import JST
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.kinds import JOB_STATUS
 from research_os.domain.models.validation import canonical, digest, parse_json
-from research_os.infrastructures.sqlite.outbox import Outbox
+from research_os.usecase.delivery.outbox import Outbox
 from research_os.usecase.delivery.sync import after_import
 from research_os.usecase.experiments.runner import Coordinator
 from research_os.usecase.nightly.nightly_jobs import NightlyJobs

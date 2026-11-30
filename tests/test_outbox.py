@@ -11,8 +11,8 @@ from threading import Barrier
 
 from research_os.controllers.cli import main
 from research_os.domain.models.errors import ResearchError
-from research_os.infrastructures.sqlite.outbox import Outbox
 from research_os.infrastructures.sqlite.store import Store
+from research_os.usecase.delivery.outbox import Outbox
 from research_os.usecase.records.backup import create_backup, restore_backup
 
 

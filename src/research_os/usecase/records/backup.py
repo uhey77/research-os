@@ -12,8 +12,8 @@ from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.validation import canonical, digest
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.sqlite import schema
+from research_os.infrastructures.sqlite.delivery_repository import quarantine_restored_deliveries
 from research_os.infrastructures.sqlite.nightly_job_repository import quarantine_restored_jobs
-from research_os.infrastructures.sqlite.outbox import quarantine_restored_deliveries
 from research_os.usecase.experiments.runner import quarantine_restored_runs
 
 

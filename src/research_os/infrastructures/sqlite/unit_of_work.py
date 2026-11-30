@@ -2,6 +2,13 @@
 
 from research_os.domain.models.unit_of_work import IUnitOfWork
 from research_os.infrastructures.sqlite.cloud_bridge_repository import SqliteCloudBridgeRepository
+from research_os.infrastructures.sqlite.delivery_repository import (
+    SqliteDeliveryRepository,
+    SqliteExternalObjectRepository,
+)
+from research_os.infrastructures.sqlite.import_record_repository import (
+    SqliteImportRecordRepository,
+)
 from research_os.infrastructures.sqlite.nightly_job_repository import SqliteNightlyJobRepository
 
 
@@ -19,6 +26,9 @@ class SqliteUnitOfWork(IUnitOfWork):
             raise
         self.nightly_jobs = SqliteNightlyJobRepository(self.db)
         self.cloud_bridge = SqliteCloudBridgeRepository(self.db)
+        self.deliveries = SqliteDeliveryRepository(self.db)
+        self.external_objects = SqliteExternalObjectRepository(self.db)
+        self.import_records = SqliteImportRecordRepository(self.db, self.store)
         return self
 
     def commit(self):

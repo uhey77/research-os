@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import test_notion_export
 from research_os.domain.models.errors import ResearchError
-from research_os.infrastructures.sqlite.outbox import Outbox
+from research_os.usecase.delivery.outbox import Outbox
 from research_os.usecase.delivery.sync import notify, prepare
 
 

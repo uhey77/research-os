@@ -10,7 +10,7 @@ from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.notion import notion_http
 from research_os.infrastructures.notion.notion_export import export_notion
 from research_os.infrastructures.slack.slack import _secret_path, send_one
-from research_os.infrastructures.sqlite.outbox import Outbox
+from research_os.usecase.delivery.outbox import Outbox
 
 
 def prepare(store, notion_destination, data_source_id, research_page_id, slack_destination):

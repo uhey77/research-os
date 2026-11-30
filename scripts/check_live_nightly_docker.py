@@ -14,8 +14,8 @@ from research_os.domain.models.validation import canonical, digest
 from research_os.infrastructures.docker.docker_runner import docker
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.git import nightly_branch
-from research_os.infrastructures.sqlite.outbox import Outbox
 from research_os.infrastructures.sqlite.store import Store
+from research_os.usecase.delivery.outbox import Outbox
 from research_os.usecase.experiments import autonomy
 from research_os.usecase.experiments.runner import Coordinator
 from research_os.usecase.nightly import codex_runner

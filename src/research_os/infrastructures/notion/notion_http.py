@@ -19,7 +19,7 @@ from research_os.infrastructures import net
 from research_os.infrastructures.config import credentials
 from research_os.infrastructures.files import atomic_write
 from research_os.infrastructures.notion.notion_export import export_notion, notion_report_text
-from research_os.infrastructures.sqlite.outbox import Outbox
+from research_os.usecase.delivery.outbox import Outbox
 
 VERSION = "2025-09-03"
 # 無料ワークスペースの添付上限（5 MiB）。

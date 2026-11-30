@@ -3,6 +3,11 @@
 from abc import ABC, abstractmethod
 
 from research_os.domain.models.cloud_bridge.repository import ICloudBridgeRepository
+from research_os.domain.models.delivery.repository import (
+    IDeliveryRepository,
+    IExternalObjectRepository,
+)
+from research_os.domain.models.historical_import.repository import IImportRecordRepository
 from research_os.domain.models.nightly_job.repository import INightlyJobRepository
 
 
@@ -11,6 +16,9 @@ class IUnitOfWork(ABC):
 
     nightly_jobs: INightlyJobRepository
     cloud_bridge: ICloudBridgeRepository
+    deliveries: IDeliveryRepository
+    external_objects: IExternalObjectRepository
+    import_records: IImportRecordRepository
 
     @abstractmethod
     def __enter__(self) -> IUnitOfWork: ...

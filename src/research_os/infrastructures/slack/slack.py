@@ -12,7 +12,7 @@ from research_os.domain.models.validation import canonical, digest
 from research_os.infrastructures import net
 from research_os.infrastructures.config import credentials
 from research_os.infrastructures.files import atomic_write
-from research_os.infrastructures.sqlite.outbox import Outbox
+from research_os.usecase.delivery.outbox import Outbox
 
 
 def _secret_path(store, destination):

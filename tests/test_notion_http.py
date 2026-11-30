@@ -18,11 +18,11 @@ from research_os.infrastructures.notion.notion_http import (
     deliver,
     report_blocks,
 )
-from research_os.infrastructures.sqlite.outbox import Outbox
 from research_os.research.multilingual_embedding_geometry.dcld_unit_comparison import (
     load_dcld_unit_comparison,
 )
 from research_os.usecase.daily import daily
+from research_os.usecase.delivery.outbox import Outbox
 from research_os.usecase.delivery.sync import after_import
 
 
