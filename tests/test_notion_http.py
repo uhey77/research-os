@@ -1,4 +1,6 @@
+import contextlib
 import copy
+import io
 import json
 import tempfile
 import unittest
@@ -7,14 +9,23 @@ from typing import Any
 from unittest.mock import patch
 from uuid import uuid4
 
+import test_dcld_unit_comparison
 import test_notion_export
-from research_os import daily
-from research_os.notion_http import NotionFailure, deliver, report_blocks
-from research_os.outbox import Outbox
-from research_os.studies.multilingual_embedding_geometry.dcld_unit_comparison import (
+from ledgers import Outbox
+from research_os.controllers.cli import main
+from research_os.controllers.container import build_container
+from research_os.infrastructures.git.vcs import GitReader
+from research_os.infrastructures.notion.notion_http import (
+    Client,
+    NotionFailure,
+    report_blocks,
+)
+from research_os.research.multilingual_embedding_geometry.dcld_unit_comparison import (
     load_dcld_unit_comparison,
 )
-from research_os.sync import after_import
+from research_os.usecase.daily import daily
+from research_os.usecase.delivery.deliver_to_notion import DeliverToNotion
+from research_os.usecase.delivery.sync import NotifySlack, SyncAfterImport
 
 
 class FakeNotion:
@@ -109,15 +120,18 @@ class NotionHttpTests(unittest.TestCase):
         self.client = FakeNotion(self.source)
 
     def send(self, attachment=None):
-        return deliver(
-            self.store,
-            "dclg",
-            "DCLG-2026-09-20-UNIT-COMPARISON",
-            "notion:test",
-            self.source,
-            self.research,
-            self.client,
-            attachment=attachment,
+        return (
+            build_container(self.store)
+            .get(DeliverToNotion)
+            .execute(
+                "dclg",
+                "DCLG-2026-09-20-UNIT-COMPARISON",
+                "notion:test",
+                self.source,
+                self.research,
+                self.client,
+                attachment=attachment,
+            )
         )
 
     def report(self, page_id):
@@ -153,7 +167,7 @@ class NotionHttpTests(unittest.TestCase):
         self.client.blocks[pid].append(note)
         page["properties"]["Title"] = {"title": [{"text": {"content": "本人のタイトル"}}]}
         page["properties"]["Explanation"] = {"select": {"name": "参考"}}
-        self.store.save_import(*load_dcld_unit_comparison(self.repo, revision=2))
+        self.store.save_import(*load_dcld_unit_comparison(self.repo, revision=2, git=GitReader()))
         self.assertEqual(self.send()["status"], "SUCCEEDED")
         self.assertEqual(len(self.client.pages), 1)
         self.assertEqual(self.client.blocks[pid][-1], note)
@@ -184,13 +198,13 @@ class NotionHttpTests(unittest.TestCase):
         pid = self.client.page["id"]
         note = self.note("レポートの間に書いたメモ")
         self.client.blocks[pid].insert(1, note)
-        self.store.save_import(*load_dcld_unit_comparison(self.repo, revision=2))
+        self.store.save_import(*load_dcld_unit_comparison(self.repo, revision=2, git=GitReader()))
         self.assertEqual(self.send()["status"], "UNKNOWN")
         self.assertIn(note, self.client.blocks[pid])
         self.assertFalse(any(method == "DELETE" for method, _, _ in self.client.writes))
 
     def test_daily_blocks_have_no_title_heading_or_hash(self):
-        daily.build(self.store, day="2026-09-27")
+        build_container(self.store).get(daily.BuildDaily).execute(day="2026-09-27")
         record = self.store.latest(daily.DAILY_PROJECT, "DAILY-2026-09-27")
         blocks = report_blocks(record, attachment={"type": "embed", "embed": {}})
         self.assertEqual(blocks[0]["type"], "embed")
@@ -204,7 +218,7 @@ class NotionHttpTests(unittest.TestCase):
         self.assertEqual(self.send()["status"], "SUCCEEDED")
         pid = self.client.page["id"]
         self.client.blocks[pid] = [b for b in self.client.blocks[pid] if b["type"] != "divider"]
-        self.store.save_import(*load_dcld_unit_comparison(self.repo, revision=2))
+        self.store.save_import(*load_dcld_unit_comparison(self.repo, revision=2, git=GitReader()))
         self.assertEqual(self.send()["status"], "UNKNOWN")
 
     def test_html_report_is_attached_first(self):
@@ -246,8 +260,11 @@ class NotionHttpTests(unittest.TestCase):
         self.assertNotIn(str(self.store.root), json.dumps(blocks))
 
     def test_disabled_hook_has_no_network(self):
-        with patch("research_os.notion_http.deliver") as send:
-            self.assertEqual(after_import(self.store, self.record)["status"], "NOT_CONFIGURED")
+        with patch.object(DeliverToNotion, "execute") as send:
+            self.assertEqual(
+                build_container(self.store).get(SyncAfterImport).execute(self.record)["status"],
+                "NOT_CONFIGURED",
+            )
             send.assert_not_called()
 
     def test_failed_notion_never_notifies(self):
@@ -259,33 +276,29 @@ class NotionHttpTests(unittest.TestCase):
         }
         (self.store.root / "immediate-sync.json").write_text(json.dumps(config))
         with (
-            patch("research_os.notion_http.deliver", return_value={"status": "UNKNOWN"}),
-            patch("research_os.sync.notify") as notify,
+            patch.object(DeliverToNotion, "execute", return_value={"status": "UNKNOWN"}),
+            patch.object(NotifySlack, "execute") as notify,
         ):
-            self.assertEqual(after_import(self.store, self.record)["status"], "NOTION_PENDING")
+            self.assertEqual(
+                build_container(self.store).get(SyncAfterImport).execute(self.record)["status"],
+                "NOTION_PENDING",
+            )
             notify.assert_not_called()
         self.assertEqual(Outbox(self.store).list(), [])
 
     def test_import_cli_invokes_sync_after_local_commit(self):
-        import contextlib
-        import io
-
-        from research_os.cli import main
-
-        def check(store, record):
+        def check(record):
             self.assertTrue(
-                any(r["snapshot_hash"] == record["snapshot_hash"] for r in store.records())
+                any(r["snapshot_hash"] == record["snapshot_hash"] for r in fixture.store.records())
             )
             return {"status": "NOTION_PENDING"}
 
         # An unchanged import still provides an explicit opportunity to finish pending delivery.
-        import test_dcld_unit_comparison
-
         fixture = test_dcld_unit_comparison.DcldUnitComparisonTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         with (
-            patch("research_os.cli.after_import", side_effect=check),
+            patch.object(SyncAfterImport, "execute", side_effect=check),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             code = main(
@@ -302,8 +315,6 @@ class NotionHttpTests(unittest.TestCase):
         self.assertEqual(len(fixture.store.records()), 1)
 
     def test_token_not_exposed_on_transport_error(self):
-        from research_os.notion_http import Client
-
         with patch("urllib.request.OpenerDirector.open", side_effect=OSError("ntn_testsecret")):
             with self.assertRaises(NotionFailure) as error:
                 Client("ntn_testsecret").call("GET", "users/me")

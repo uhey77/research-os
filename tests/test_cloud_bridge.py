@@ -6,9 +6,14 @@ import unittest
 from unittest.mock import patch
 
 import test_nightly
-from research_os import cloud_bridge, task_refs, vcs
-from research_os.nightly_jobs import NightlyJobs
-from research_os.validation import ResearchError, canonical
+from ledgers import NightlyJobs
+from research_os.controllers.container import build_container
+from research_os.domain.models import task_refs
+from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.validation import canonical
+from research_os.infrastructures.cloudflare import bridge_journal, cloudflare_client
+from research_os.infrastructures.git import vcs
+from research_os.usecase.nightly import cloud_bridge, codex_runner
 
 
 def install_task(fixture):
@@ -98,13 +103,16 @@ class BridgeTests(unittest.TestCase):
         )
 
     def run_bridge(self, mode="ok"):
-        return cloud_bridge.run(
-            self.store,
-            self.job_id,
-            self.config,
-            executable=str(self.fixture.fake(mode)),
-            subscription_only_confirmed=True,
-            client=self.client,
+        return (
+            build_container(self.store)
+            .get(cloud_bridge.RunCloudJob)
+            .execute(
+                self.job_id,
+                self.config,
+                executable=str(self.fixture.fake(mode)),
+                subscription_only_confirmed=True,
+                client=self.client,
+            )
         )
 
     def test_actual_subprocess_to_daily_and_receipt_once(self):
@@ -122,43 +130,48 @@ class BridgeTests(unittest.TestCase):
     def test_publish_daily_after_receipt_and_failure_keeps_ack(self):
         calls = []
 
-        def report(store, job_id, publish=False, refresh=False):
+        def report(job_id, publish=False):
             calls.append((job_id, publish, self.client.receipt is not None))
             return {"result": {"daily": {"sync": {"status": "DONE"}}}}
 
         # 実Dailyを作成した後で、公開呼出しだけを差し替える
-        original = cloud_bridge.codex_runner.report
+        original = codex_runner.ReportNightlyJob.execute
 
-        def publish_only(store, job_id, *, publish=False, refresh=False):
+        def publish_only(usecase, job_id, *, publish=False, refresh=False):
             if publish:
-                return report(store, job_id, publish)
-            return original(store, job_id, publish=publish, refresh=refresh)
+                return report(job_id, publish)
+            return original(usecase, job_id, publish=publish, refresh=refresh)
 
-        with patch.object(cloud_bridge.codex_runner, "report", publish_only):
-            result = cloud_bridge.run(
-                self.store,
-                self.job_id,
-                self.config,
-                executable=str(self.fixture.fake("ok")),
-                subscription_only_confirmed=True,
-                publish=True,
-                client=self.client,
+        with patch.object(codex_runner.ReportNightlyJob, "execute", publish_only):
+            result = (
+                build_container(self.store)
+                .get(cloud_bridge.RunCloudJob)
+                .execute(
+                    self.job_id,
+                    self.config,
+                    executable=str(self.fixture.fake("ok")),
+                    subscription_only_confirmed=True,
+                    publish=True,
+                    client=self.client,
+                )
             )
         self.assertEqual(result["status"], "ACK")
         self.assertEqual(result["daily_sync"], {"status": "DONE"})
         self.assertEqual(calls, [(self.job_id, True, True)])
 
-        def broken(store, job_id, *, publish=False, refresh=False):
+        def broken(usecase, job_id, *, publish=False, refresh=False):
             raise ResearchError("Notion不通")
 
-        with patch.object(cloud_bridge.codex_runner, "report", broken):
-            again = cloud_bridge.publish_daily(self.store, result)
+        with patch.object(codex_runner.ReportNightlyJob, "execute", broken):
+            again = (
+                build_container(self.store).get(cloud_bridge.PublishNightlyDaily).execute(result)
+            )
         self.assertEqual(again["status"], "ACK")
         self.assertEqual(again["daily_sync"]["status"], "ERROR")
 
     def test_lost_start_is_never_restarted(self):
         self.client.drop = "start"
-        with patch.object(cloud_bridge.codex_runner, "run") as runner:
+        with patch.object(codex_runner.RunNightlyJob, "execute") as runner:
             self.assertEqual(self.run_bridge()["status"], "UNKNOWN")
             self.client.drop = None
             self.assertEqual(self.run_bridge()["status"], "UNKNOWN")
@@ -179,7 +192,7 @@ class BridgeTests(unittest.TestCase):
         assert self.client.receipt is not None
         receipt = dict(self.client.receipt)
         self.client.drop = None
-        with patch.object(cloud_bridge.codex_runner, "run") as runner:
+        with patch.object(codex_runner.RunNightlyJob, "execute") as runner:
             self.assertEqual(self.run_bridge()["status"], "ACK")
             runner.assert_not_called()
         self.assertEqual(receipt, self.client.receipt)
@@ -201,19 +214,19 @@ class BridgeTests(unittest.TestCase):
     def test_bridge_record_prevents_direct_local_execution(self):
         jobs = NightlyJobs(self.store)
         jobs.register(self.fixture.spec_file)
-        journal = cloud_bridge.Journal(self.store)
+        journal = bridge_journal.Journal(self.store)
         journal.reserve(self.job_id, "http://127.0.0.1:8787", self.fixture.spec)
         with self.assertRaises(ResearchError):
             jobs.claim(self.job_id)
-        with cloud_bridge.exclusive(self.store):
+        with bridge_journal.exclusive(self.store):
             with self.assertRaises(ResearchError):
-                with cloud_bridge.exclusive(self.store):
+                with bridge_journal.exclusive(self.store):
                     self.fail("second process acquired lock")
 
     def test_restart_at_reserved_or_running_never_executes(self):
-        journal = cloud_bridge.Journal(self.store)
+        journal = bridge_journal.Journal(self.store)
         journal.reserve(self.job_id, "http://127.0.0.1:8787", self.fixture.spec)
-        with patch.object(cloud_bridge.codex_runner, "run") as runner:
+        with patch.object(codex_runner.RunNightlyJob, "execute") as runner:
             self.assertEqual(self.run_bridge()["status"], "UNKNOWN")
             runner.assert_not_called()
         self.assertEqual(self.client.calls, [])
@@ -239,7 +252,9 @@ class BridgeTests(unittest.TestCase):
 
     def test_local_scope_and_confirmation_before_claim(self):
         with self.assertRaises(ResearchError):
-            cloud_bridge.run(self.store, self.job_id, self.config, client=self.client)
+            build_container(self.store).get(cloud_bridge.RunCloudJob).execute(
+                self.job_id, self.config, client=self.client
+            )
         self.assertEqual(self.client.calls, [])
         data = json.loads(self.config.read_text())
         data["projects"] = {"other": data["projects"]["synthetic"]}
@@ -258,26 +273,28 @@ class BridgeTests(unittest.TestCase):
             data["base_url"] = url
             self.config.write_text(canonical(data))
             with self.assertRaises(ResearchError):
-                cloud_bridge.configuration(self.config)
+                cloudflare_client.configuration(self.config)
 
     def test_manual_resolution_requires_both_ledgers_terminal(self):
         self.client.drop = "start"
         self.run_bridge()
         self.client.drop = None
         with self.assertRaises(ResearchError):
-            cloud_bridge.resolve(
-                self.store, self.job_id, self.config, "Confirmed stopped", client=self.client
+            build_container(self.store).get(cloud_bridge.ResolveCloudJob).execute(
+                self.job_id, self.config, "Confirmed stopped", client=self.client
             )
         NightlyJobs(self.store).resolve(self.job_id, "Confirmed no process started")
         with self.assertRaises(ResearchError):
-            cloud_bridge.resolve(
-                self.store, self.job_id, self.config, "Confirmed stopped", client=self.client
+            build_container(self.store).get(cloud_bridge.ResolveCloudJob).execute(
+                self.job_id, self.config, "Confirmed stopped", client=self.client
             )
         self.client.state = "FAILED"
         self.assertEqual(
-            cloud_bridge.resolve(
-                self.store, self.job_id, self.config, "Both ledgers verified", client=self.client
-            )["status"],
+            build_container(self.store)
+            .get(cloud_bridge.ResolveCloudJob)
+            .execute(self.job_id, self.config, "Both ledgers verified", client=self.client)[
+                "status"
+            ],
             "ACK",
         )
         self.assertEqual(self.run_bridge()["status"], "ACK")
@@ -303,7 +320,7 @@ class BridgeTests(unittest.TestCase):
             self.job_id,
             "a" * 64,
             self.fixture.spec,
-            cloud_bridge.configuration(self.config),
+            cloudflare_client.configuration(self.config),
         )
         monitor.beat()
         self.assertFalse(monitor.cancelled())

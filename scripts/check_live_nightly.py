@@ -6,10 +6,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from research_os import codex_runner
-from research_os.nightly_jobs import NightlyJobs
-from research_os.store import Store, atomic_write
-from research_os.validation import canonical, digest
+from research_os.controllers.container import build_container
+from research_os.domain.models.validation import canonical, digest
+from research_os.infrastructures.files import atomic_write
+from research_os.infrastructures.git import nightly_branch
+from research_os.infrastructures.sqlite.store import Store
+from research_os.usecase.nightly import codex_runner
+from research_os.usecase.nightly.register_nightly_job import RegisterNightlyJob
 
 BASE = "# Synthetic nightly check\n\nThis repository contains synthetic data only.\n"
 ADDITION = "\n## 動作確認\n\n夜間ランナーの合成TaskでREADMEを更新しました。\n"
@@ -29,7 +32,7 @@ def main():
     root.mkdir(parents=True, exist_ok=False)
     source = root / "source"
     source.mkdir()
-    git = codex_runner.git
+    git = nightly_branch.git
     git(source, "init", "-q")
     (source / "README.md").write_text(BASE)
     (source / "verify_readme.py").write_text(
@@ -81,15 +84,18 @@ def main():
         root / "source-before.json",
         canonical({"files": before, "commit": commit, "status": original_status}).encode(),
     )
-    jobs = NightlyJobs(store)
-    jobs.register(path)
+    build_container(store).get(RegisterNightlyJob).execute(path)
     print(
         canonical(
             {"check_directory": str(root), "status": "STARTING", "deadline": spec["deadline"]}
         ),
         flush=True,
     )
-    job = codex_runner.run(store, spec["job_id"], subscription_only_confirmed=True)
+    job = (
+        build_container(store)
+        .get(codex_runner.RunNightlyJob)
+        .execute(spec["job_id"], subscription_only_confirmed=True)
+    )
     atomic_write(root / "run-result.json", canonical(job).encode())
     print(
         canonical(
@@ -135,9 +141,12 @@ def main():
     check(bool(test_events), "検証コマンド成功のJSONLイベントがありません")
     for name in ("final.json", "changes.patch", "review.json", "worktree-status.txt"):
         check((directory / name).is_file(), f"成果物不足: {name}")
-    report = codex_runner.report(store, spec["job_id"])
+    report = build_container(store).get(codex_runner.ReportNightlyJob).execute(spec["job_id"])
     check(report["status"] == "COMPLETED", "Daily作成が完了していません")
-    check(codex_runner.report(store, spec["job_id"]) == report, "Dailyの再作成が冪等ではありません")
+    check(
+        build_container(store).get(codex_runner.ReportNightlyJob).execute(spec["job_id"]) == report,
+        "Dailyの再作成が冪等ではありません",
+    )
     records = store.records()
     check(
         len(records) == 1 and records[0]["record_type"] == "DAILY",

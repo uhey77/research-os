@@ -7,10 +7,11 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from research_os.backup import create_backup, restore_backup
-from research_os.cli import main
-from research_os.store import Store
-from research_os.validation import ResearchError, load_import
+from research_os.controllers.cli import main
+from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.record_import import load_import
+from research_os.infrastructures.sqlite.backup import create_backup, restore_backup
+from research_os.infrastructures.sqlite.store import Store
 
 
 class ImportTests(unittest.TestCase):

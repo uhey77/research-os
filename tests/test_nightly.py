@@ -16,16 +16,26 @@ from typing import Any
 from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
-from research_os import codex_runner, vcs
-from research_os.backup import create_backup, restore_backup
-from research_os.cli import main
-from research_os.nightly_jobs import NightlyJobs, validate
-from research_os.notion_export import export_notion
-from research_os.notion_http import report_blocks, shape
-from research_os.reports import render_report
-from research_os.runner import Coordinator
-from research_os.store import Store
-from research_os.validation import ResearchError, canonical, digest, load_import
+from ledgers import NightlyJobs
+from research_os.controllers.cli import main
+from research_os.controllers.container import build_container
+from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.nightly_job import branch as nightly_job_branch
+from research_os.domain.models.nightly_job.spec import validate
+from research_os.domain.models.record_import import load_import
+from research_os.domain.models.validation import canonical, digest
+from research_os.domain.services.reports import render_report
+from research_os.infrastructures.codex import codex_process
+from research_os.infrastructures.git import nightly_branch, vcs
+from research_os.infrastructures.git.nightly_branch import GitNightlyBranch
+from research_os.infrastructures.notion.notion_http import report_blocks, shape
+from research_os.infrastructures.sqlite.backup import create_backup, restore_backup
+from research_os.infrastructures.sqlite.store import Store
+from research_os.usecase.delivery.export_to_notion import ExportToNotion
+from research_os.usecase.delivery.sync import SyncAfterImport
+from research_os.usecase.experiments.autonomy import ExecuteExperiment
+from research_os.usecase.experiments.runner import Coordinator
+from research_os.usecase.nightly import codex_runner
 
 FAKE = r"""
 import json, os, pathlib, sys, time
@@ -143,12 +153,15 @@ class NightlyTests(unittest.TestCase):
 
     def run_job(self, mode="ok", **kwargs):
         self.jobs.register(self.spec_file)
-        return codex_runner.run(
-            self.store,
-            self.spec["job_id"],
-            executable=self.fake(mode),
-            subscription_only_confirmed=True,
-            **kwargs,
+        return (
+            build_container(self.store)
+            .get(codex_runner.RunNightlyJob)
+            .execute(
+                self.spec["job_id"],
+                executable=self.fake(mode),
+                subscription_only_confirmed=True,
+                **kwargs,
+            )
         )
 
     def test_contract_requires_timezone_and_fixed_commit(self):
@@ -213,10 +226,12 @@ class NightlyTests(unittest.TestCase):
         self.jobs.register(self.spec_file)
         self.assertEqual(self.jobs.cancel(self.spec["job_id"])["status"], "CANCELLED")
         with (
-            patch.object(codex_runner.subprocess, "Popen") as spawn,
+            patch.object(codex_process.subprocess, "Popen") as spawn,
             self.assertRaises(ResearchError),
         ):
-            codex_runner.run(self.store, self.spec["job_id"], subscription_only_confirmed=True)
+            build_container(self.store).get(codex_runner.RunNightlyJob).execute(
+                self.spec["job_id"], subscription_only_confirmed=True
+            )
         spawn.assert_not_called()
 
     def test_recovery_fences_old_owner_and_blocks_other_jobs(self):
@@ -243,11 +258,13 @@ class NightlyTests(unittest.TestCase):
     def test_credit_confirmation_required_before_claim(self):
         self.jobs.register(self.spec_file)
         with self.assertRaises(ResearchError):
-            codex_runner.run(self.store, self.spec["job_id"], executable=self.fake())
+            build_container(self.store).get(codex_runner.RunNightlyJob).execute(
+                self.spec["job_id"], executable=self.fake()
+            )
         self.assertEqual(self.jobs.get(self.spec["job_id"])["status"], "PENDING")
 
     def branch(self):
-        return codex_runner.branch_name(self.spec["job_id"])
+        return nightly_job_branch.branch_name(self.spec["job_id"])
 
     def test_dirty_tracked_work_is_held_before_codex(self):
         (self.repo / "tracked.txt").write_text("user's uncommitted work\n")
@@ -312,7 +329,7 @@ class NightlyTests(unittest.TestCase):
         self.assertNotIn("diff --git a/notes.md", patch_text)
         self.assertIn("received.json", (directory / "worktree-status.txt").read_text())
         self.assertEqual(
-            codex_runner.saved_report(directory).read_text(), "<html>夜間レポート</html>"
+            nightly_branch.saved_report(directory).read_text(), "<html>夜間レポート</html>"
         )
         self.assertFalse((self.repo / "SHOULD_NOT_EXIST").exists())
 
@@ -323,7 +340,7 @@ class NightlyTests(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD").strip(), self.commit)
 
     def test_existing_nightly_branch_is_held_before_codex(self):
-        self.git("branch", codex_runner.branch_name(self.spec["job_id"]))
+        self.git("branch", nightly_job_branch.branch_name(self.spec["job_id"]))
         result = self.run_job()
         self.assertEqual(result["status"], "HELD", result)
         self.assertNotIn("pid", result["result"])
@@ -378,8 +395,7 @@ class NightlyTests(unittest.TestCase):
         executable = self.fake("slow")
         with ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(
-                codex_runner.run,
-                self.store,
+                build_container(self.store).get(codex_runner.RunNightlyJob).execute,
                 self.spec["job_id"],
                 executable=executable,
                 subscription_only_confirmed=True,
@@ -410,23 +426,32 @@ class NightlyTests(unittest.TestCase):
 
     def test_report_local_and_idempotent(self):
         self.run_job()
-        result = codex_runner.report(self.store, self.spec["job_id"])
+        result = (
+            build_container(self.store)
+            .get(codex_runner.ReportNightlyJob)
+            .execute(self.spec["job_id"])
+        )
         self.assertEqual(result["status"], "COMPLETED")
-        self.assertEqual(codex_runner.report(self.store, self.spec["job_id"]), result)
+        self.assertEqual(
+            build_container(self.store)
+            .get(codex_runner.ReportNightlyJob)
+            .execute(self.spec["job_id"]),
+            result,
+        )
         record = self.store.records()[0]
         self.assertEqual(record["record_type"], "DAILY")
         self.assertTrue(any("夜間ジョブ" in o for o in record["summary"]["observations"]))
         self.assertEqual(len(self.store.records()), 1)
 
     def test_proposed_experiment_is_not_launched_by_default(self):
-        with patch.object(codex_runner.autonomy, "execute") as execute:
+        with patch.object(ExecuteExperiment, "execute") as execute:
             result = self.run_job("experiment")
         execute.assert_not_called()
         self.assertEqual(result["status"], "REPORT_PENDING", result)
         self.assertIn("未実行", result["result"]["brief"]["limitations"][-1])
 
     def test_experiment_links_and_controller_cancellation_callback(self):
-        def execute(store, path, **options):
+        def execute(path, **options):
             self.assertEqual(options["workspace_origin"], str(self.repo))
             self.assertFalse(options["cancelled"]())
             self.assertGreater(options["job_deadline"], time.time())
@@ -441,7 +466,7 @@ class NightlyTests(unittest.TestCase):
             self.assertEqual(in_progress["result"]["experiments"][0]["status"], "STARTING")
             return {"status": "COMPLETED", "attempt_id": "synthetic-attempt"}
 
-        with patch.object(codex_runner.autonomy, "execute", side_effect=execute):
+        with patch.object(ExecuteExperiment, "execute", side_effect=execute):
             result = self.run_job("experiment", run_experiments=True)
         self.assertEqual(result["status"], "REPORT_PENDING", result)
         self.assertEqual(result["result"]["experiments"][0]["attempt_id"], "synthetic-attempt")
@@ -449,7 +474,7 @@ class NightlyTests(unittest.TestCase):
     def test_experiment_uses_tonight_commit_and_is_written_up(self):
         seen = {}
 
-        def execute(store, path, **options):
+        def execute(path, **options):
             spec = json.loads(path.read_text())
             seen["commit"] = spec["code_commit"]
             # 実験の時点で、今夜の実装が夜間用ブランチへcommitされている。
@@ -459,7 +484,7 @@ class NightlyTests(unittest.TestCase):
             )
             return {"status": "COMPLETED", "attempt_id": "synthetic-attempt"}
 
-        with patch.object(codex_runner.autonomy, "execute", side_effect=execute):
+        with patch.object(ExecuteExperiment, "execute", side_effect=execute):
             result = self.run_job("experiment_head", run_experiments=True)
         self.assertEqual(result["status"], "REPORT_PENDING", result)
         self.assertEqual(result["result"]["head_commit"], seen["commit"])
@@ -471,7 +496,7 @@ class NightlyTests(unittest.TestCase):
         self.assertIn("文章の書き方の決まり", prompt)
         self.assertIn("文章の書き方の決まり", (directory / "prompt.txt").read_text())
         self.assertIn(str(self.store.root / "execution" / "synthetic-attempt" / "output"), prompt)
-        branch = codex_runner.branch_name(self.spec["job_id"])
+        branch = nightly_job_branch.branch_name(self.spec["job_id"])
         self.assertEqual(
             self.git("log", "--format=%s", f"{self.commit}..{branch}").splitlines(),
             [
@@ -482,7 +507,11 @@ class NightlyTests(unittest.TestCase):
         self.assertEqual(
             self.git("show", f"{branch}:experiments/logbook/writeup.md"), "合成実験のメモ\n"
         )
-        report = codex_runner.report(self.store, self.spec["job_id"])
+        report = (
+            build_container(self.store)
+            .get(codex_runner.ReportNightlyJob)
+            .execute(self.spec["job_id"])
+        )
         summary = self.store.records()[0]["summary"]
         self.assertTrue(summary["analysis_performed"])
         self.assertEqual(summary["findings"], ["実験後の考察"])
@@ -490,7 +519,7 @@ class NightlyTests(unittest.TestCase):
 
     def test_writeup_failure_keeps_experiment_results_reportable(self):
         with patch.object(
-            codex_runner.autonomy,
+            ExecuteExperiment,
             "execute",
             return_value={"status": "COMPLETED", "attempt_id": "synthetic-attempt"},
         ):
@@ -498,13 +527,13 @@ class NightlyTests(unittest.TestCase):
         self.assertEqual(result["status"], "REPORT_PENDING", result)
         self.assertNotIn("analysis", result["result"])
         self.assertIn("analysis_error", result["result"])
-        codex_runner.report(self.store, self.spec["job_id"])
+        build_container(self.store).get(codex_runner.ReportNightlyJob).execute(self.spec["job_id"])
         summary = self.store.records()[0]["summary"]
         self.assertFalse(summary["analysis_performed"])
         self.assertIn("まとめに失敗", summary["findings"][0])
 
     def test_experiment_with_unrelated_commit_is_not_launched(self):
-        with patch.object(codex_runner.autonomy, "execute") as execute:
+        with patch.object(ExecuteExperiment, "execute") as execute:
             result = self.run_job("experiment_wrongcommit", run_experiments=True)
         execute.assert_not_called()
         self.assertEqual(result["status"], "UNKNOWN")
@@ -512,21 +541,23 @@ class NightlyTests(unittest.TestCase):
 
     def test_keep_awake_is_released_after_job(self):
         awake = Mock()
-        with patch.object(codex_runner, "keep_awake", return_value=awake):
+        with patch.object(codex_process, "keep_awake", return_value=awake):
             result = self.run_job()
         self.assertEqual(result["status"], "REPORT_PENDING", result)
         awake.terminate.assert_called_once()
 
     def test_uncertain_experiment_never_completes_job(self):
         with patch.object(
-            codex_runner.autonomy,
+            ExecuteExperiment,
             "execute",
             return_value={"status": "COLLECTING", "attempt_id": "synthetic-attempt"},
         ):
             result = self.run_job("experiment", run_experiments=True)
         self.assertEqual(result["status"], "UNKNOWN")
         with self.assertRaises(ResearchError):
-            codex_runner.report(self.store, self.spec["job_id"])
+            build_container(self.store).get(codex_runner.ReportNightlyJob).execute(
+                self.spec["job_id"]
+            )
 
     def test_backup_restoration_quarantines_even_pending(self):
         self.jobs.register(self.spec_file)
@@ -550,9 +581,17 @@ class NightlyTests(unittest.TestCase):
 
     def test_saved_daily_can_be_published_without_new_revision(self):
         self.run_job()
-        local = codex_runner.report(self.store, self.spec["job_id"])
-        with patch("research_os.sync.after_import", return_value={"status": "DONE"}) as sync:
-            published = codex_runner.report(self.store, self.spec["job_id"], publish=True)
+        local = (
+            build_container(self.store)
+            .get(codex_runner.ReportNightlyJob)
+            .execute(self.spec["job_id"])
+        )
+        with patch.object(SyncAfterImport, "execute", return_value={"status": "DONE"}) as sync:
+            published = (
+                build_container(self.store)
+                .get(codex_runner.ReportNightlyJob)
+                .execute(self.spec["job_id"], publish=True)
+            )
         sync.assert_called_once()
         self.assertEqual(published["result"]["daily"]["sync"]["status"], "DONE")
         self.assertEqual(
@@ -562,9 +601,18 @@ class NightlyTests(unittest.TestCase):
 
     def test_failed_report_is_saved_and_idempotent(self):
         self.run_job("failure")
-        first = codex_runner.report(self.store, self.spec["job_id"])
+        first = (
+            build_container(self.store)
+            .get(codex_runner.ReportNightlyJob)
+            .execute(self.spec["job_id"])
+        )
         self.assertEqual(first["status"], "FAILED")
-        self.assertEqual(codex_runner.report(self.store, self.spec["job_id"]), first)
+        self.assertEqual(
+            build_container(self.store)
+            .get(codex_runner.ReportNightlyJob)
+            .execute(self.spec["job_id"]),
+            first,
+        )
 
     def test_backup_preserves_review_logs(self):
         result = self.run_job()
@@ -572,7 +620,7 @@ class NightlyTests(unittest.TestCase):
         backup = self.root / "backup"
         create_backup(self.store, backup)
         self.assertTrue((backup / relative / "events.jsonl").exists())
-        self.assertTrue((backup / relative / codex_runner.REPORT_COPY).exists())
+        self.assertTrue((backup / relative / nightly_job_branch.REPORT_COPY).exists())
         restored = self.root / "restored"
         restore_backup(backup, restored)
         job = NightlyJobs(Store(restored)).get(self.spec["job_id"])
@@ -600,18 +648,18 @@ class NightlyTests(unittest.TestCase):
         self.assertNotIn("pid", result["result"])
 
     def test_experiment_cancellation_propagates_to_job(self):
-        def execute(store, path, **options):
+        def execute(path, **options):
             self.jobs.cancel(self.spec["job_id"])
             self.assertTrue(options["cancelled"]())
             return {"status": "CANCELLED", "attempt_id": "synthetic-attempt"}
 
-        with patch.object(codex_runner.autonomy, "execute", side_effect=execute):
+        with patch.object(ExecuteExperiment, "execute", side_effect=execute):
             result = self.run_job("experiment", run_experiments=True)
         self.assertEqual(result["status"], "CANCELLED")
 
     def test_review_failure_does_not_mark_report_ready(self):
         with patch.object(
-            codex_runner, "save_review", side_effect=ResearchError("synthetic diff failure")
+            GitNightlyBranch, "save_review", side_effect=ResearchError("synthetic diff failure")
         ):
             result = self.run_job()
         self.assertEqual(result["status"], "UNKNOWN")
@@ -628,19 +676,23 @@ class NightlyTests(unittest.TestCase):
             "experiment_specs": [],
         }
         path = self.root / "final.json"
-        schema: Any = codex_runner.FINAL_SCHEMA["properties"]
+        schema: Any = codex_process.FINAL_SCHEMA["properties"]
         for field in ("findings", "next_actions", "limitations"):
             with self.subTest(field=field):
                 self.assertEqual(schema[field]["minItems"], 1)
                 path.write_text(canonical({**final, field: []}))
                 with self.assertRaises(ResearchError):
-                    codex_runner.read_final(path)
+                    codex_process.read_final(path)
         path.write_text(canonical(final))
-        self.assertEqual(codex_runner.read_final(path), final)
+        self.assertEqual(codex_process.read_final(path), final)
 
     def test_daily_shows_last_night_work_without_boilerplate(self):
         job = self.run_job()
-        report = codex_runner.report(self.store, self.spec["job_id"])
+        report = (
+            build_container(self.store)
+            .get(codex_runner.ReportNightlyJob)
+            .execute(self.spec["job_id"])
+        )
         record = self.store.records()[0]
         summary = record["summary"]
         self.assertEqual(summary["planning"]["brief"], job["result"]["brief"])
@@ -668,13 +720,16 @@ class NightlyTests(unittest.TestCase):
             summary["planning"]["brief"]["next_actions"][0],
         ):
             self.assertNotIn(removed, text)
-        exported = export_notion(
-            self.store,
-            "research-daily",
-            record["spec"]["experiment_id"],
-            "notion:test",
-            "11111111-2222-4333-8444-555555555555",
-            "66666666-2222-4333-8444-555555555555",
+        exported = (
+            build_container(self.store)
+            .get(ExportToNotion)
+            .execute(
+                "research-daily",
+                record["spec"]["experiment_id"],
+                "notion:test",
+                "11111111-2222-4333-8444-555555555555",
+                "66666666-2222-4333-8444-555555555555",
+            )
         )
         page = exported["request"]["pages"][0]
         self.assertEqual(page["properties"]["Explanation"], "実験")
@@ -686,12 +741,24 @@ class NightlyTests(unittest.TestCase):
 
     def test_refresh_preserves_old_daily_and_does_not_rerun(self):
         self.run_job()
-        first = codex_runner.report(self.store, self.spec["job_id"])
+        first = (
+            build_container(self.store)
+            .get(codex_runner.ReportNightlyJob)
+            .execute(self.spec["job_id"])
+        )
         first_path = Path(first["result"]["daily"]["report"])
         original = first_path.read_bytes()
-        with patch.object(codex_runner, "run") as execute:
-            refreshed = codex_runner.report(self.store, self.spec["job_id"], refresh=True)
-            again = codex_runner.report(self.store, self.spec["job_id"], refresh=True)
+        with patch.object(codex_runner.RunNightlyJob, "execute") as execute:
+            refreshed = (
+                build_container(self.store)
+                .get(codex_runner.ReportNightlyJob)
+                .execute(self.spec["job_id"], refresh=True)
+            )
+            again = (
+                build_container(self.store)
+                .get(codex_runner.ReportNightlyJob)
+                .execute(self.spec["job_id"], refresh=True)
+            )
         execute.assert_not_called()
         self.assertEqual(first_path.read_bytes(), original)
         self.assertEqual(refreshed["result"]["daily"]["revision"], 2)
@@ -702,7 +769,7 @@ class NightlyTests(unittest.TestCase):
 
     def test_post_results_require_matching_verified_evidence(self):
         with patch.object(
-            codex_runner.autonomy,
+            ExecuteExperiment,
             "execute",
             return_value={"status": "COMPLETED", "attempt_id": "synthetic-attempt"},
         ):
@@ -731,7 +798,11 @@ class NightlyTests(unittest.TestCase):
             }
         ]
         with patch.object(Coordinator, "list", return_value=attempts):
-            report = codex_runner.report(self.store, self.spec["job_id"])
+            report = (
+                build_container(self.store)
+                .get(codex_runner.ReportNightlyJob)
+                .execute(self.spec["job_id"])
+            )
             text = Path(report["result"]["daily"]["report"]).read_text()
             self.assertIn(f"{spec['experiment_id']}（第1版）：数値検査 適合", text)
             # 本人が読むDailyにはハッシュ値を載せない。出典は実験の記録側に残る。
@@ -741,16 +812,18 @@ class NightlyTests(unittest.TestCase):
             blob = next(iter(evidence["artifact_hashes"]))
             (Path(evidence["artifact_path"]) / blob).write_text("tampered")
             with self.assertRaises(ResearchError):
-                codex_runner.report(self.store, self.spec["job_id"], refresh=True)
+                build_container(self.store).get(codex_runner.ReportNightlyJob).execute(
+                    self.spec["job_id"], refresh=True
+                )
 
     def test_missing_experiment_evidence_is_not_reported_as_success(self):
         with patch.object(
-            codex_runner.autonomy,
+            ExecuteExperiment,
             "execute",
             return_value={"status": "COMPLETED", "attempt_id": "synthetic-attempt"},
         ):
             self.run_job("experiment", run_experiments=True)
-        codex_runner.report(self.store, self.spec["job_id"])
+        build_container(self.store).get(codex_runner.ReportNightlyJob).execute(self.spec["job_id"])
         record = self.store.records()[0]
         self.assertIn("実行記録が見つかりません", render_report(record))
         self.assertNotIn("数値検査", render_report(record))

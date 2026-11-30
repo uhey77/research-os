@@ -1,20 +1,25 @@
-"""Local Miniflare integration helper. Only a synthetic executable, never real Codex."""
+"""Local Miniflare integration helper. Only a synthetic executable, never real Codex.
+
+テスト用の部品（tests/）を使うので、PYTHONPATH=tests を付けて起動する。
+"""
 
 import contextlib
 import io
 import json
 import sys
 from datetime import datetime
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-import test_nightly  # noqa: E402
-from research_os import cloud_bridge, nightly_service, task_refs  # noqa: E402
-from research_os.cli import main  # noqa: E402
-from research_os.nightly_jobs import NightlyJobs  # noqa: E402
-from research_os.validation import canonical  # noqa: E402
-from test_cloud_bridge import install_task  # noqa: E402
-from test_nightly_service import register_in_daily  # noqa: E402
+import test_nightly
+from research_os.controllers.cli import main
+from research_os.controllers.container import build_container
+from research_os.domain.models import task_refs
+from research_os.domain.models.nightly_job.repository import (
+    INightlyJobQueryRepository,
+)
+from research_os.domain.models.validation import canonical
+from research_os.usecase.nightly import cloud_bridge, cloud_poll
+from test_cloud_bridge import install_task
+from test_nightly_service import register_in_daily
 
 fixture = test_nightly.NightlyTests()
 fixture.setUp()
@@ -74,19 +79,28 @@ try:
     if "--cancel" in sys.argv:
         assert command("cloud-cancel", spec["job_id"])["cancel_effect"] == "CANCELLED"
         assert command("cloud-cancel", spec["job_id"])["cancel_effect"] == "CANCELLED"
-        assert NightlyJobs(fixture.store).list() == []
+        assert build_container(fixture.store).get(INightlyJobQueryRepository).find_all() == []
         sys.exit(0)
     # 夜間ジョブはSlack Dailyで登録したTaskだけを実行する。
     register_in_daily(fixture.store, spec)
-    result = nightly_service.poll(
-        fixture.store,
-        config,
-        executable=str(fixture.fake()),
-        subscription_only_confirmed=True,
+    result = (
+        build_container(fixture.store)
+        .get(cloud_poll.PollCloudJobs)
+        .execute(
+            config,
+            executable=str(fixture.fake()),
+            subscription_only_confirmed=True,
+        )
     )
     assert result["status"] == "ACK", result
-    assert NightlyJobs(fixture.store).get(spec["job_id"])["status"] == "COMPLETED"
-    assert cloud_bridge.run(fixture.store, spec["job_id"], config)["status"] == "ACK"
+    jobs = build_container(fixture.store).get(INightlyJobQueryRepository)
+    assert jobs.find_by_id(spec["job_id"]).status == "COMPLETED"
+    assert (
+        build_container(fixture.store)
+        .get(cloud_bridge.RunCloudJob)
+        .execute(spec["job_id"], config)["status"]
+        == "ACK"
+    )
     assert command("cloud-cancel", spec["job_id"])["cancel_effect"] == "ALREADY_TERMINAL"
     print(canonical(result), flush=True)
 finally:

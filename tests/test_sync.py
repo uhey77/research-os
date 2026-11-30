@@ -2,9 +2,11 @@ import unittest
 from unittest.mock import patch
 
 import test_notion_export
-from research_os.outbox import Outbox
-from research_os.sync import notify, prepare
-from research_os.validation import ResearchError
+from ledgers import Outbox
+from research_os.controllers.container import build_container
+from research_os.domain.models.errors import ResearchError
+from research_os.usecase.delivery.send_to_slack import SendToSlack
+from research_os.usecase.delivery.sync import NotifySlack, PrepareSync
 
 
 class SyncTests(unittest.TestCase):
@@ -18,7 +20,11 @@ class SyncTests(unittest.TestCase):
         self.ledger = Outbox(self.store)
 
     def prepare(self):
-        return prepare(self.store, "notion:test", self.source, self.research, "slack:test")[0]
+        return (
+            build_container(self.store)
+            .get(PrepareSync)
+            .execute("notion:test", self.source, self.research, "slack:test")[0]
+        )
 
     def saved(self):
         self.prepare()
@@ -31,9 +37,11 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(self.prepare()["action"], "NOTION_DELIVERY_REQUIRED")
         self.assertEqual(len(self.ledger.list()), 1)
         slack = self.ledger.enqueue("dclg", "DCLG-2026-09-20-UNIT-COMPARISON", "slack:test")
-        with patch("research_os.sync.send_one") as send:
+        with patch.object(SendToSlack, "execute") as send:
             with self.assertRaises(ResearchError):
-                notify(self.store, slack["event_id"], "notion:test")
+                build_container(self.store).get(NotifySlack).execute(
+                    slack["event_id"], "notion:test"
+                )
             send.assert_not_called()
 
     def test_receipt_unlocks_notification_with_correct_link(self):
@@ -41,8 +49,10 @@ class SyncTests(unittest.TestCase):
         item = self.prepare()
         self.assertEqual(item["action"], "SLACK_DELIVERY_REQUIRED")
         self.assertEqual(item, self.prepare())
-        with patch("research_os.sync.send_one") as send:
-            notify(self.store, item["slack_event_id"], "notion:test")
+        with patch.object(SendToSlack, "execute") as send:
+            build_container(self.store).get(NotifySlack).execute(
+                item["slack_event_id"], "notion:test"
+            )
             self.assertEqual(send.call_args.kwargs["event_id"], item["slack_event_id"])
             self.assertEqual(
                 send.call_args.kwargs["notion_url"],
@@ -73,4 +83,6 @@ class SyncTests(unittest.TestCase):
         self.saved()
         item = self.prepare()
         with self.assertRaises(ResearchError):
-            notify(self.store, item["slack_event_id"], "notion:other")
+            build_container(self.store).get(NotifySlack).execute(
+                item["slack_event_id"], "notion:other"
+            )

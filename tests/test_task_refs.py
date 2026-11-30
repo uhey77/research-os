@@ -6,9 +6,12 @@ import json
 import unittest
 
 import test_cloud_bridge
-from research_os import cloud_bridge, task_refs
-from research_os.cli import main
-from research_os.validation import ResearchError, canonical
+from research_os.controllers.cli import main
+from research_os.domain.models import task_refs
+from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.validation import canonical
+from research_os.infrastructures.cloudflare import cloudflare_client
+from research_os.infrastructures.git import task_repository
 
 
 class TaskReferenceTests(unittest.TestCase):
@@ -17,7 +20,7 @@ class TaskReferenceTests(unittest.TestCase):
         self.base.setUp()
         self.addCleanup(self.base.doCleanups)
         self.fixture = self.base.fixture
-        self.config = cloud_bridge.configuration(self.base.config)
+        self.config = cloudflare_client.configuration(self.base.config)
         self.ref = task_refs.reference(self.fixture.spec)
         self.path = self.fixture.repo / self.ref["task_path"]
 
@@ -41,20 +44,20 @@ class TaskReferenceTests(unittest.TestCase):
             self.assertNotIn(key, self.ref)
             self.assertNotIn(self.fixture.spec[key], canonical(self.ref))
         self.assertEqual(self.ref["schema_version"], 2)
-        self.assertEqual(task_refs.materialize(self.ref, self.config), self.fixture.spec)
+        self.assertEqual(task_repository.materialize(self.ref, self.config), self.fixture.spec)
 
     def test_uncommitted_changes_do_not_change_executed_task(self):
         body = json.loads(self.path.read_text())
         body["objective"] = "Uncommitted and must not execute"
         self.path.write_text(canonical(body))
-        resolved = task_refs.materialize(self.ref, self.config)
+        resolved = task_repository.materialize(self.ref, self.config)
         self.assertEqual(resolved["objective"], self.fixture.spec["objective"])
         self.assertIn("Uncommitted", self.path.read_text())
 
     def test_unapproved_commit_is_rejected(self):
         self.ref["code_commit"] = "0" * 40
         with self.assertRaises(ResearchError):
-            task_refs.materialize(self.ref, self.config)
+            task_repository.materialize(self.ref, self.config)
 
     def test_revision_mismatch_is_rejected(self):
         body = json.loads(self.path.read_text())
@@ -62,9 +65,9 @@ class TaskReferenceTests(unittest.TestCase):
         self.path.write_text(canonical(body))
         self.commit()
         with self.assertRaises(ResearchError):
-            task_refs.materialize(self.ref, self.config)
+            task_repository.materialize(self.ref, self.config)
         self.ref["task_revision"] = 2
-        self.assertEqual(task_refs.materialize(self.ref, self.config)["task_revision"], 2)
+        self.assertEqual(task_repository.materialize(self.ref, self.config)["task_revision"], 2)
 
     def test_other_project_task_is_rejected(self):
         body = json.loads(self.path.read_text())
@@ -72,20 +75,20 @@ class TaskReferenceTests(unittest.TestCase):
         self.path.write_text(canonical(body))
         self.commit()
         with self.assertRaises(ResearchError):
-            task_refs.materialize(self.ref, self.config)
+            task_repository.materialize(self.ref, self.config)
 
     def test_symlink_task_is_rejected_without_reading_target(self):
         self.path.unlink()
         self.path.symlink_to(self.fixture.root / "outside.json")
         self.commit()
         with self.assertRaises(ResearchError):
-            task_refs.materialize(self.ref, self.config)
+            task_repository.materialize(self.ref, self.config)
 
     def test_missing_committed_task_is_rejected(self):
         self.path.unlink()
         self.commit()
         with self.assertRaises(ResearchError):
-            task_refs.materialize(self.ref, self.config)
+            task_repository.materialize(self.ref, self.config)
 
     def test_reference_rejects_traversal_and_inline_text(self):
         for change in (
@@ -100,7 +103,7 @@ class TaskReferenceTests(unittest.TestCase):
         self.path.write_text(" " * (64 * 1024 + 1))
         self.commit()
         with self.assertRaises(ResearchError):
-            task_refs.materialize(self.ref, self.config)
+            task_repository.materialize(self.ref, self.config)
 
     def test_cli_exports_reference_without_network_or_execution(self):
         output = self.fixture.root / "reference.json"

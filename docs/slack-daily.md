@@ -121,10 +121,16 @@ Research OSは利用者の`~/.codex/config.toml`を読まない（`--ignore-user
 
 | 部品 | 役割 |
 |---|---|
-| `slack_daily.py` | 受信の絞り込み、会話・Task案・登録・取消、朝の報告 |
-| `slack_daily_service.py` | 常駐処理。Socket Modeで受信し、別スレッドで順に処理。launchd設定の生成 |
-| `slack_api.py` | Slack Web API（Bot・Appトークン）。トークン保存 |
-| `websocket.py` | Socket Mode用の最小WebSocketクライアント（標準ライブラリのみ） |
+| `usecase/daily/slack_daily.py` | 受信の絞り込み、会話・Task案・登録・取消、朝の報告の流れ（研究ごとの `Daily` は `DailyFactory.create` で作る） |
+| `usecase/daily/daily_chat.py` | 壁打ちでCodexに渡す指示文、途中経過の表示、応答の検査 |
+| `usecase/daily/morning_report.py` | 朝の報告の本文 |
+| `domain/models/daily/` | 「登録」「取消」「マージ」の語句、台帳のリポジトリの抽象 |
+| `infrastructures/sqlite/daily_repository.py` | 受信箱・会話履歴・Task案・朝の報告・PRの台帳 |
+| `infrastructures/git/research_repo.py` | 研究リポジトリへのTaskのpush、PRの作成・マージ、手元mainの早送り |
+| `controllers/services/slack_daily_service.py` | 常駐処理。Socket Modeで受信し、別スレッドで順に処理 |
+| `infrastructures/launchd/daily_launchd.py` | launchd設定の生成 |
+| `infrastructures/slack/slack_api.py` | Slack Web API（Bot・Appトークン）。トークン保存 |
+| `infrastructures/slack/websocket.py` | Socket Mode用の最小WebSocketクライアント（標準ライブラリのみ） |
 
 - Socket ModeはMacから外向きに接続するので、公開URL・Cloudflare側の変更は不要。Macが止まっている間の投稿は、接続後にSlackが再送しない場合がある。
 - 受信した投稿はSQLite（`slack_inbox`）に保存してから処理する。再起動しても未処理分は残る。
@@ -167,7 +173,7 @@ Research OSは利用者の`~/.codex/config.toml`を読まない（`--ignore-user
 - `channel_id`・`project_id`は研究ごとに別の値にする。`project_id`は受付APIの`ALLOWED_PROJECTS`・接続設定（`bridge.json`）の`projects`にも加える。
 - 研究を足したら、Botをそのチャンネルに招待する（`/invite @Research Agent`）。
 - 夜間実行は1件ずつ順に動く。研究の夜間枠（`night_start`〜`night_deadline`）が重なると、後の研究は前の研究が終わるまで始まらないため、枠をずらすとよい。
-- Dailyの壁打ちでCodexに示す資料は、研究ごとの定義（`studies/<研究>/`の`daily_references`）で変えられる。定義がない研究は`AGENTS.md`・`README.md`・`research/tasks/`を示す。
+- Dailyの壁打ちでCodexに示す資料は、研究ごとの定義（`research/<研究>/`の`daily_references`）で変えられる。定義がない研究は`AGENTS.md`・`README.md`・`research/tasks/`を示す。
 - 直下に`channel_id`・`project_id`等を書く旧形式（1研究）もそのまま読める。
 - 1研究だった頃の状態DBは自動で移行する。移行前の受信・朝の報告の記録は、`studies`の先頭の研究のものとして引き継ぐため、既存のチャンネルを先頭に置く。
 

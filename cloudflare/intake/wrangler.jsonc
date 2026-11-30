@@ -1,5 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
+  // 最上位はローカル開発（wrangler dev・テスト）向けの未設定状態。本番は env.production。
   "name": "research-os-intake",
   "main": "src/worker.js",
   "compatibility_date": "2026-09-22",
@@ -14,5 +15,25 @@
       "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
-  ]
+  ],
+  "env": {
+    // 本番：wrangler deploy --env production。vars と d1_databases は最上位から引き継がれない。
+    "production": {
+      // 書かないと research-os-intake-production という別の Worker になり、Secret も引き継がれない
+      "name": "research-os-intake",
+      "workers_dev": true,
+      "vars": {
+        "ALLOWED_PROJECTS": "[\"synthetic\", \"multilingual-embedding-geometry\"]",
+        "MAC_ID": "local-mac"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "research-os-jobs",
+          "database_id": "04ea6709-cc3a-41b3-8deb-e435e20f8dff",
+          "migrations_dir": "migrations"
+        }
+      ]
+    }
+  }
 }

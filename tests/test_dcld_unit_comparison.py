@@ -9,10 +9,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from research_os.backup import create_backup, restore_backup
-from research_os.reports import render_context
-from research_os.store import Store
-from research_os.studies.multilingual_embedding_geometry.dcld_unit_comparison import (
+from research_os.domain.models.errors import ResearchError
+from research_os.domain.models.validation import digest
+from research_os.domain.services.reports import render_context
+from research_os.infrastructures.git.vcs import GitReader
+from research_os.infrastructures.sqlite.backup import create_backup, restore_backup
+from research_os.infrastructures.sqlite.store import Store
+from research_os.research.multilingual_embedding_geometry.dcld_unit_comparison import (
     ASSETS,
     CONDITIONS,
     DATASET,
@@ -20,7 +23,6 @@ from research_os.studies.multilingual_embedding_geometry.dcld_unit_comparison im
     LOGBOOK,
     load_dcld_unit_comparison,
 )
-from research_os.validation import ResearchError, digest
 
 
 class DcldUnitComparisonTests(unittest.TestCase):
@@ -221,7 +223,9 @@ class DcldUnitComparisonTests(unittest.TestCase):
             self.write_json(f"{ASSETS}/audit.json", self.audit)
 
     def test_import_has_four_conditions_no_global_mean_and_survives_restore(self):
-        record, created = self.store.save_import(*load_dcld_unit_comparison(self.repo))
+        record, created = self.store.save_import(
+            *load_dcld_unit_comparison(self.repo, git=GitReader())
+        )
         self.assertTrue(created)
         self.assertIsNone(record["approval_reference"])
         self.assertIsNone(record["spec"]["code_commit"])
@@ -231,7 +235,9 @@ class DcldUnitComparisonTests(unittest.TestCase):
             [c["metrics"]["pair_rho_mean"] for c in record["summary"]["conditions"]],
             [-0.1, -0.2, -0.3, -0.4],
         )
-        self.assertFalse(self.store.save_import(*load_dcld_unit_comparison(self.repo))[1])
+        self.assertFalse(
+            self.store.save_import(*load_dcld_unit_comparison(self.repo, git=GitReader()))[1]
+        )
         self.store.verify(record)
         report = (Path(record["artifact_path"]) / "report.md").read_text()
         self.assertIn("BY", report)
@@ -246,7 +252,7 @@ class DcldUnitComparisonTests(unittest.TestCase):
         relative = next(iter(self.hashes))
         (self.repo / relative).write_bytes(b"changed")
         with self.assertRaisesRegex(ResearchError, "ハッシュ不一致"):
-            self.store.save_import(*load_dcld_unit_comparison(self.repo))
+            self.store.save_import(*load_dcld_unit_comparison(self.repo, git=GitReader()))
         self.assertFalse(self.store.root.exists())
 
     def test_wrong_comparison_and_nan_rejected(self):
@@ -256,19 +262,19 @@ class DcldUnitComparisonTests(unittest.TestCase):
                 lambda rows, value=value: rows[0].update(pair_rho_mean=value),
             )
             with self.assertRaises(ResearchError):
-                load_dcld_unit_comparison(self.repo)
+                load_dcld_unit_comparison(self.repo, git=GitReader())
 
     def test_duplicate_condition_rejected(self):
         self.mutate_csv(f"{ASSETS}/comparison.csv", lambda rows: rows.__setitem__(1, dict(rows[0])))
         with self.assertRaisesRegex(ResearchError, "4条件"):
-            load_dcld_unit_comparison(self.repo)
+            load_dcld_unit_comparison(self.repo, git=GitReader())
 
     def test_wrong_public_detail_rejected(self):
         self.mutate_csv(
             f"{ASSETS}/held_out_locale_results.csv", lambda rows: rows[0].update(spearman_r="0.7")
         )
         with self.assertRaises(ResearchError):
-            load_dcld_unit_comparison(self.repo)
+            load_dcld_unit_comparison(self.repo, git=GitReader())
 
     def test_duplicate_pair_even_with_updated_audit_rejected(self):
         relative = next(name for name in self.hashes if name.endswith("pair_specific_summary.csv"))
@@ -276,7 +282,7 @@ class DcldUnitComparisonTests(unittest.TestCase):
             relative, lambda rows: rows.__setitem__(1, dict(rows[0])), update_audit=True
         )
         with self.assertRaisesRegex(ResearchError, "ペアの欠測・重複"):
-            load_dcld_unit_comparison(self.repo)
+            load_dcld_unit_comparison(self.repo, git=GitReader())
 
     def test_metadata_mix_even_with_updated_audit_rejected(self):
         relative = next(
@@ -286,7 +292,7 @@ class DcldUnitComparisonTests(unittest.TestCase):
             relative, lambda rows: rows[0].update(candidate_scope="same-domain"), update_audit=True
         )
         with self.assertRaisesRegex(ResearchError, "評価条件が混在"):
-            load_dcld_unit_comparison(self.repo)
+            load_dcld_unit_comparison(self.repo, git=GitReader())
 
     def test_nonfinite_detail_even_with_updated_audit_rejected(self):
         relative = next(
@@ -298,21 +304,18 @@ class DcldUnitComparisonTests(unittest.TestCase):
             update_audit=True,
         )
         with self.assertRaisesRegex(ResearchError, "範囲外"):
-            load_dcld_unit_comparison(self.repo)
+            load_dcld_unit_comparison(self.repo, git=GitReader())
 
     def test_recorded_code_restored_from_git_without_executing_it(self):
         self.write("src/dclg/dcld_external_validation.py", b"changed current code")
-        with patch(
-            "research_os.studies.multilingual_embedding_geometry.dcld_unit_comparison.git"
-        ) as run:
-            run.return_value = self.code
-            _, summary, blobs, _ = load_dcld_unit_comparison(self.repo)
+        with patch.object(GitReader, "show", return_value=self.code) as run:
+            _, summary, blobs, _ = load_dcld_unit_comparison(self.repo, git=GitReader())
             self.assertEqual(
                 summary["recorded_code"]["src/dclg/dcld_external_validation.py"]["matched_at"],
                 "git-object:156c0b4",
             )
             self.assertIn(self.code, blobs.values())
-            self.assertEqual(run.call_args.args[1], "show")
+            self.assertEqual(run.call_args.args[1], "156c0b4:src/dclg/dcld_external_validation.py")
 
     def test_source_path_escape_rejected(self):
         outside = self.root / "private"
@@ -320,4 +323,4 @@ class DcldUnitComparisonTests(unittest.TestCase):
         self.hashes["../private"] = digest(b"private")
         self.write_json(f"{ASSETS}/audit.json", self.audit)
         with self.assertRaisesRegex(ResearchError, "リポジトリ外"):
-            load_dcld_unit_comparison(self.repo)
+            load_dcld_unit_comparison(self.repo, git=GitReader())

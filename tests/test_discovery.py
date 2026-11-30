@@ -3,8 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from research_os.studies.multilingual_embedding_geometry.discovery import discover
-from research_os.validation import ResearchError
+from research_os.domain.models.errors import ResearchError
+from research_os.research.multilingual_embedding_geometry.discovery import discover
 
 
 class DiscoveryTests(unittest.TestCase):

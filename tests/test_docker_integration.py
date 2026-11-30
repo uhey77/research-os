@@ -6,7 +6,7 @@ import time
 import unittest
 from pathlib import Path
 
-from research_os.docker_runner import DockerAdapter, docker
+from research_os.infrastructures.docker.docker_runner import DockerAdapter, docker
 
 
 @unittest.skipUnless(os.environ.get("RESEARCH_OS_TEST_IMAGE"), "real Docker test is opt-in")
