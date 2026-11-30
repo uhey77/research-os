@@ -1,9 +1,3 @@
-"""Slack Web API（Bot・Appトークン）の最小クライアント。
-
-Incoming Webhook（slack.py）は送信専用で、返信を受け取れない。Slack上のDailyでは
-Socket Modeで本人の返信を受け、Bot名義でスレッドに投稿する。
-"""
-
 import getpass
 import http.client
 import json
@@ -42,6 +36,12 @@ def read_token(store, kind):
 
 
 class Client:
+    """Slack Web API（Bot・Appトークン）の最小クライアント。
+
+    Incoming Webhook（slack.py）は送信専用で、返信を受け取れない。Slack上のDailyでは
+    Socket Modeで本人の返信を受け、Bot名義でスレッドに投稿する。
+    """
+
     def __init__(self, token, *, opener=None):
         if not any(re.fullmatch(p, token or "") for p in TOKEN_PATTERNS.values()):
             raise ResearchError("Slackトークンの形式が不正です")

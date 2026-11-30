@@ -1,5 +1,3 @@
-"""実行仕様を候補として登録する。同じ実験ID・revisionの仕様は差し替えられない。"""
-
 from pathlib import Path
 
 from injector import inject
@@ -13,6 +11,8 @@ from research_os.domain.services.experiment_sources import IExperimentSources
 
 
 class RegisterProposal:
+    """実行仕様を候補として登録する。同じ実験ID・revisionの仕様は差し替えられない。"""
+
     @inject
     def __init__(self, uow: IUnitOfWorkFactory, sources: IExperimentSources):
         self.sources = sources

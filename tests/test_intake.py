@@ -1,5 +1,3 @@
-"""Intake CLI validation, response loss and cancellation semantics."""
-
 import contextlib
 import email.message
 import io

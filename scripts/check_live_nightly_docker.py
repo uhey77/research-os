@@ -1,4 +1,4 @@
-"""Opt-in real Codex -> Docker -> collection -> local Daily, using synthetic data."""
+"""実際のCodex→Docker→収集→手元のDailyを合成データで通す任意の動作確認。"""
 
 import argparse
 import json

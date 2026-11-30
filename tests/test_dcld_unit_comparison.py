@@ -1,5 +1,3 @@
-"""DCLD尺度比較の取り込みを合成データで検査する。研究リポジトリ・モデルは不要。"""
-
 import csv
 import io
 import itertools

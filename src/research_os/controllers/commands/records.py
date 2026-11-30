@@ -1,5 +1,3 @@
-"""記録の取り込み・検査・バックアップ・研究相談用の文脈。"""
-
 from pathlib import Path
 
 from research_os import research

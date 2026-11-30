@@ -1,8 +1,3 @@
-"""配送の集約。1件の送信待ちと、その送信試行の履歴。
-
-期限切れの送信試行は再送の許可にならない。旧送信処理を止め、送信先と照合してから閉じる。
-"""
-
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
@@ -45,6 +40,11 @@ class DeliveryAttempt(BaseModel):
 
 
 class Delivery(BaseModel):
+    """配送の集約。1件の送信待ちと、その送信試行の履歴。
+
+    期限切れの送信試行は再送の許可にならない。旧送信処理を止め、送信先と照合してから閉じる。
+    """
+
     model_config = ConfigDict(validate_assignment=True, extra="forbid")
 
     event_id: str

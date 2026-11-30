@@ -1,5 +1,3 @@
-"""配送（送信待ち）の状態。"""
-
 from enum import StrEnum
 
 

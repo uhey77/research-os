@@ -1,5 +1,3 @@
-"""Local lifecycle and actual subprocess tests using a synthetic Codex executable."""
-
 import contextlib
 import io
 import json
@@ -666,8 +664,8 @@ class NightlyTests(unittest.TestCase):
         self.assertTrue((Path(result["result"]["directory"]) / "review-error.txt").exists())
 
     def test_output_contract_requires_nonempty_daily_sections(self):
-        # Regression: real Codex returned empty next_actions and limitations when the
-        # generation schema allowed them, but the local Daily validator rejected them.
+        # 回帰テスト：出力の型が空を許していたとき、実際のCodexが next_actions と limitations を
+        # 空で返し、手元のDailyの検査が拒否した。
         final = {
             "findings": ["合成Task完了"],
             "next_actions": ["追加作業なし"],

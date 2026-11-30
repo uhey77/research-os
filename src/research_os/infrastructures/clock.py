@@ -1,5 +1,3 @@
-"""時刻の実装。"""
-
 from datetime import UTC, datetime
 
 from research_os.domain.models.clock import IClock

@@ -1,5 +1,3 @@
-"""SQLiteの全テーブル定義。Store.connection が接続のたびに適用する。"""
-
 # 取り込み・自動実験・Dailyの記録（store）
 HISTORICAL_IMPORTS = """
 CREATE TABLE IF NOT EXISTS historical_imports (
@@ -150,7 +148,7 @@ ALL = (
 
 
 def apply(db):
-    """全テーブルを作成し、既存の状態DBを現在の定義へ移行する。"""
+    """全テーブルを作成し、既存の状態DBを現在の定義へ移行する。Store.connection が接続のたびに呼ぶ。"""
     db.executescript("".join(ALL))
     _migrate(db)
 

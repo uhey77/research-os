@@ -1,5 +1,3 @@
-"""状態ディレクトリ（台帳・取り込み済みの記録・成果物）の抽象。実装は infrastructures にある。"""
-
 from abc import ABC, abstractmethod
 from pathlib import Path
 

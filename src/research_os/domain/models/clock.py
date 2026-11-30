@@ -1,9 +1,8 @@
-"""時刻の共通定義。研究運用の日付（夜間枠・Daily・予算）はJSTで数える。"""
-
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
+# 研究運用の日付（夜間枠・Daily・予算）はJSTで数える。
 JST = ZoneInfo("Asia/Tokyo")
 
 

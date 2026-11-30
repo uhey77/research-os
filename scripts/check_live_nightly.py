@@ -1,4 +1,4 @@
-"""Opt-in, one-shot real Codex smoke test; no experiments or external publishing."""
+"""実際のCodexを1回だけ使う任意の動作確認。実験と外部への公開はしない。"""
 
 import argparse
 import json
@@ -53,7 +53,7 @@ def main():
         "Synthetic nightly fixture",
     )
     commit = git(source, "rev-parse", "HEAD").decode().strip()
-    # Deliberately dirty original files: the private clone must leave these untouched.
+    # 元のファイルをわざと変更しておく。作業用のcloneはこれに触れてはいけない。
     (source / "README.md").write_text(BASE + "\nUncommitted user work: preserve this.\n")
     (source / "user-notes.txt").write_text("Untracked synthetic user notes: preserve this.\n")
     before = {p.name: digest(p.read_bytes()) for p in source.iterdir() if p.is_file()}

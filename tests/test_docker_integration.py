@@ -1,5 +1,3 @@
-"""Opt-in real Docker tests: RESEARCH_OS_TEST_IMAGE must be an immutable local ID."""
-
 import os
 import tempfile
 import time
@@ -11,6 +9,8 @@ from research_os.infrastructures.docker.docker_runner import DockerAdapter, dock
 
 @unittest.skipUnless(os.environ.get("RESEARCH_OS_TEST_IMAGE"), "real Docker test is opt-in")
 class DockerIntegrationTests(unittest.TestCase):
+    """実際のDockerを使う任意のテスト。RESEARCH_OS_TEST_IMAGE には手元の固定のイメージIDを指定する。"""
+
     def test_timeout_stops_descendants(self):
         with tempfile.TemporaryDirectory() as folder:
             workspace = Path(folder).resolve()

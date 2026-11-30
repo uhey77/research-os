@@ -1,5 +1,3 @@
-"""夜間ジョブを登録する。同じ夜間枠に同じ仕様があれば、何もしない。"""
-
 from pathlib import Path
 
 from injector import inject
@@ -13,6 +11,8 @@ from research_os.domain.models.validation import parse_json
 
 
 class RegisterNightlyJob:
+    """夜間ジョブを登録する。同じ夜間枠に同じ仕様があれば、何もしない。"""
+
     @inject
     def __init__(self, uow: IUnitOfWorkFactory, queries: INightlyJobQueryRepository):
         self.uow = uow

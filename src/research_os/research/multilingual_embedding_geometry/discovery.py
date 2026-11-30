@@ -1,5 +1,3 @@
-"""研究リポジトリ内の実験メモとmanifestを探す。研究コードはimport・実行しない。"""
-
 import csv
 import io
 from pathlib import Path
@@ -9,6 +7,7 @@ from research_os.domain.models.validation import digest, parse_json
 
 
 def discover(repository):
+    """研究リポジトリ内の実験メモとmanifestを探す。研究コードはimport・実行しない。"""
     root = Path(repository).expanduser().resolve(strict=True)
     # src/dclg は研究コードのPythonパッケージ名。
     if not (root / "src/dclg").is_dir():
@@ -25,7 +24,7 @@ def discover(repository):
         )
         logs.append({"path": str(path.relative_to(root)), "title": title})
     candidates = []
-    # Narrow discovery to scientific manifests, excluding slides, caches and model weights.
+    # 探すのは研究のmanifestだけ。スライド・キャッシュ・モデルの重みは除く。
     for path in sorted((root / "artifacts").glob("massive_*/**/*manifest.json")):
         if not path.resolve().is_relative_to(root):
             continue
@@ -44,7 +43,7 @@ def discover(repository):
                 "centroid_normalization",
             )
             item["conditions"] = {key: manifest[key] for key in fields if key in manifest}
-            # An absent old normalization field is unknown here, not silently inferred.
+            # 古い形式で正規化の項目がなければ不明として扱い、推測で補わない。
             item["conditions"].setdefault("centroid_normalization", None)
             outputs = manifest.get("outputs", {})
             counts = manifest.get("row_counts", {})

@@ -1,5 +1,3 @@
-"""認証情報ファイル（トークン・Webhook URL）の読み込みを一箇所に集約する。"""
-
 import errno
 import os
 import stat

@@ -1,5 +1,3 @@
-"""Bounded Notion REST delivery; replace the auto report, preserve personal notes."""
-
 import getpass
 import http.client
 import json
@@ -130,7 +128,7 @@ def configure(store, data_source_id, token=None):
     ).strip()
     if not re.fullmatch(r"(?:ntn_|secret_)[A-Za-z0-9_\-]+", token):
         raise ResearchError("Notionトークンの形式が不正です")
-    # The known data source is the access boundary; cannot be read across workspaces.
+    # 設定済みのdata sourceだけを扱い、ほかのワークスペースは読めない。
     data = Client(token).call("GET", f"data_sources/{source}")
     if str(UUID(data["id"])) != source:
         raise ResearchError("Notionの保存先が一致しません")
@@ -241,7 +239,7 @@ def report_blocks(record, attachment=None):
         rows.append(block("paragraph", "元データのハッシュ：" + record["snapshot_hash"]))
     if len(rows) > 100:
         raise ResearchError("Notionレポートが100ブロックを超えました")
-    # A single append operation avoids partial batches and never touches user blocks.
+    # 1回の追加で書き、途中までの書き込みを残さない。本人のブロックには触れない。
     return rows
 
 

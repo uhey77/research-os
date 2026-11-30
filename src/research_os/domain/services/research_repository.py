@@ -1,5 +1,3 @@
-"""研究リポジトリへの本人名義の操作（Port）。実装は infrastructures にある。"""
-
 from abc import ABC, abstractmethod
 
 

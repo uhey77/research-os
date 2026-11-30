@@ -1,5 +1,3 @@
-"""試行トークンを持つランナーが、夜間ジョブの状態を進める。"""
-
 from injector import inject
 
 from research_os.domain.models.clock import IClock
@@ -8,6 +6,8 @@ from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 
 
 class AdvanceNightlyJob:
+    """試行トークンを持つランナーだけが、夜間ジョブの状態を進められる。"""
+
     @inject
     def __init__(self, uow: IUnitOfWorkFactory, queries: INightlyJobQueryRepository, clock: IClock):
         self.uow = uow

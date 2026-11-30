@@ -1,5 +1,3 @@
-"""Cloudflare受付APIへの接続（Port）。実装は infrastructures にある。"""
-
 from abc import ABC, abstractmethod
 
 from research_os.domain.models.settings import BridgeConfig

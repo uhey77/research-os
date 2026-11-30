@@ -1,5 +1,3 @@
-"""JSONの正規化・ハッシュ・入力値の検査。"""
-
 import hashlib
 import json
 import re

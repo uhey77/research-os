@@ -1,5 +1,3 @@
-"""夜間ジョブの取得可否。ジョブ自身の状態に加え、接続台帳とほかのジョブを見て決める。"""
-
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.nightly_job.status import ACTIVE
 

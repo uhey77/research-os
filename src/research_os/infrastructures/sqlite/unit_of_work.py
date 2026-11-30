@@ -1,5 +1,3 @@
-"""SQLite の Unit of Work。BEGIN IMMEDIATE で書き込みロックを取ってから読む。"""
-
 from research_os.domain.models.unit_of_work import IUnitOfWork, IUnitOfWorkFactory
 from research_os.infrastructures.sqlite.cloud_bridge_repository import SqliteCloudBridgeRepository
 from research_os.infrastructures.sqlite.daily_repository import SqliteDailyRepository
@@ -20,6 +18,8 @@ from research_os.infrastructures.sqlite.nightly_job_repository import SqliteNigh
 
 
 class SqliteUnitOfWork(IUnitOfWork):
+    """BEGIN IMMEDIATE で書き込みロックを取ってから読む。"""
+
     def __init__(self, store):
         self.store = store
 

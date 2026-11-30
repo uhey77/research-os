@@ -1,5 +1,3 @@
-"""自動実験の時間予約（autonomy_reservations）。失敗しても上限分を使ったものとして数える。"""
-
 from pydantic import BaseModel, ConfigDict
 
 from research_os.domain.models.errors import ResearchError
@@ -8,6 +6,8 @@ RESERVED = "RESERVED"
 
 
 class Reservation(BaseModel):
+    """自動実験の時間予約。失敗しても上限分を使ったものとして数える。"""
+
     model_config = ConfigDict(validate_assignment=True, extra="forbid")
 
     spec_hash: str

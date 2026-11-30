@@ -1,5 +1,3 @@
-"""実験仕様が指すコード・入力の照合と、作業領域の用意（Port）。実装は infrastructures にある。"""
-
 from abc import ABC, abstractmethod
 from pathlib import Path
 

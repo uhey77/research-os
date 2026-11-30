@@ -1,5 +1,3 @@
-"""研究固有の定義の登録（project ID・記録種別の重複、Dailyで読む資料）。"""
-
 import unittest
 
 from research_os import research

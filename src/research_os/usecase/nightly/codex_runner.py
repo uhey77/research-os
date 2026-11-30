@@ -1,5 +1,3 @@
-"""One bounded Codex subprocess per job, on a nightly branch of the research repository, with durable evidence."""
-
 import subprocess
 import time
 from pathlib import Path
@@ -39,7 +37,7 @@ def classify(directory, exit_code, events="events.jsonl"):
             kind = event.get("type")
             if kind in {"error", "turn.failed"}:
                 failed = True
-                # Only error events, never arbitrary research text or tool output.
+                # 見るのはエラーのイベントだけ。研究の文章やツールの出力は見ない。
                 message = canonical(event).lower()
                 held |= any(
                     word in message
@@ -309,7 +307,7 @@ class RunNightlyJob:
             execution_spec = resolve_experiment(workspace, relative, spec, result["head_commit"])
             spec_path = resolved_dir / f"{index:02d}-{Path(relative).name}"
             self.files.write(spec_path, canonical(execution_spec).encode())
-            # The fixed spec links the job even if the process dies before execute returns.
+            # execute が戻る前にプロセスが落ちても、固定した仕様からジョブをたどれるようにする。
             link = {
                 "spec_hash": digest(canonical(execution_spec).encode()),
                 "status": "STARTING",
@@ -452,11 +450,11 @@ class RunNightlyJob:
                 )
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
-            # Details may contain provider data; retain logs locally, return durable state.
+            # 詳細には接続先のデータが含まれうる。ログは手元に残し、台帳の状態を返す。
             return load_job(job_id)
 
         finally:
-            # Cancellation and malformed events must leave partial code review evidence too.
+            # 取消や不正なイベントで止まった場合も、途中までの差分を残す。
             if workspace is not None and not review_saved:
                 try:
                     self.branch.save_review(workspace, directory, spec["code_commit"], before)

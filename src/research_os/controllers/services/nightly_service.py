@@ -1,5 +1,3 @@
-"""夜間の定期取得の常駐処理（launchd から起動する）。"""
-
 import argparse
 import signal
 from pathlib import Path
@@ -44,7 +42,7 @@ def main(argv=None):
                 client=client,
             )
         )
-        # Idle polling does not grow logs; persist only the latest non-secret status.
+        # 待機中の取得ではログを増やさない。秘密を含まない最新の状態だけを保存する。
         result["observed_at"] = now()
         atomic_write(args.state_dir / "service-status.json", canonical(result).encode())
         return (
@@ -58,7 +56,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         return 130
     except Exception:
-        # Avoid logging authentication, local paths or untrusted provider diagnostics repeatedly.
+        # 認証・手元のパス・信頼できない接続先の診断を繰り返しログに出さない。
         atomic_write(
             args.state_dir / "service-status.json",
             canonical(

@@ -1,5 +1,3 @@
-"""Explicit, one-shot Slack Incoming Webhook transport. Never retries a POST."""
-
 import getpass
 import http.client
 import re
@@ -54,7 +52,10 @@ def configure(store, destination, team_id, channel_id, url=None):
 
 
 def post(url, body):
-    """Return sanitized outcome; neither response bodies nor exceptions reach logs."""
+    """Incoming Webhookへ1回だけ投稿し、無害化した結果を返す。POSTは繰り返さない。
+
+    応答本文も例外の詳細もログに出さない。
+    """
     request = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
     try:
         with net.opener().open(request, timeout=30) as response:
@@ -77,7 +78,7 @@ def post(url, body):
 
 def message(event):
     p = event["payload"]
-    # Explicit whitelist: no source paths, raw files, free-form research text, or code.
+    # 送る項目を明示する。ソースのパス・生のファイル・研究の自由記述・コードは送らない。
     kind = p.get("record_type")
     description = (
         "Dailyを更新しました。考察・次の作業はNotionを確認してください。"

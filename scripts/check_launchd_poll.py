@@ -1,4 +1,4 @@
-"""Temporary real macOS LaunchAgent against an empty loopback intake; no Codex."""
+"""一時的な実際のLaunchAgentで、空の手元の受付APIを定期取得する。Codexは起動しない。"""
 
 import json
 import os
@@ -81,7 +81,7 @@ def main():
             )
             plist = plistlib.loads(output.read_bytes())
             plist["Label"] = label
-            plist["StartInterval"] = 2  # Shortened for test only; production generator stays 60.
+            plist["StartInterval"] = 2  # 確認用に短くしている。本番の生成は60のまま。
             output.write_bytes(plistlib.dumps(plist))
             subprocess.run(["plutil", "-lint", str(output)], check=True, capture_output=True)
             subprocess.run(
@@ -98,7 +98,7 @@ def main():
                             break
                     time.sleep(0.2)
                 else:
-                    # Local test data only. No actual account credentials in these logs.
+                    # 手元のテスト用データだけ。このログに実際のアカウントの認証情報は含まない。
                     logs = store.root / "service-logs" / "launchd.err.log"
                     raise RuntimeError(
                         "LaunchAgent did not poll twice: "

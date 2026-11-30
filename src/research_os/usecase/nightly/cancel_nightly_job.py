@@ -1,5 +1,3 @@
-"""夜間ジョブの取消を要求する。"""
-
 from injector import inject
 
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository

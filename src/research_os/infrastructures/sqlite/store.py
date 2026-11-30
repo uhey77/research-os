@@ -1,5 +1,3 @@
-"""SQLite catalog and immutable historical evidence bundles."""
-
 import html
 import json
 import os
@@ -104,8 +102,8 @@ class Store(IStateStore):
                 for name, data in blobs.items():
                     atomic_write(staging / name, data)
                 atomic_write(staging / "record.json", (canonical(record) + "\n").encode())
-                # A previous process may have saved the bundle before committing SQLite.
-                # Reconcile that exact bundle; never silently replace uncertain evidence.
+                # 前のプロセスが、SQLiteのcommit前に成果物を保存していた可能性がある。
+                # その成果物そのものと照合し、確かでない証拠を黙って置き換えない。
                 if destination.exists():
                     saved = json.loads((destination / "record.json").read_text())
                     if (

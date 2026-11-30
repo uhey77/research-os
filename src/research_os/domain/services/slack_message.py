@@ -1,6 +1,3 @@
-"""Slackへ投稿する本文の組み立て。"""
-
-
 def markdown_blocks(text, mention=None):
     """標準のMarkdown（`- `の箇条書き・`**太字**`・見出し）をSlackで描画するブロック。
 

@@ -1,5 +1,3 @@
-"""隔離実行の試行（execution_attempts）の集約。1つの固定仕様を1回だけ実行する。"""
-
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr
@@ -34,6 +32,8 @@ RESTORED_DETAIL = "バックアップから復元。元プロセスの停止・�
 
 
 class ExecutionAttempt(BaseModel):
+    """隔離実行の試行の集約。1つの固定仕様を1回だけ実行する。"""
+
     model_config = ConfigDict(validate_assignment=True, extra="forbid")
 
     attempt_id: str

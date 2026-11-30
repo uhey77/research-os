@@ -1,5 +1,3 @@
-"""Deterministic reports: facts, provenance and explicit gaps."""
-
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.kinds import DailyKind, ResultKind, line
 from research_os.research import KINDS as STUDY_KINDS

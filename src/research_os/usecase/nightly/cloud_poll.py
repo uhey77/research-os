@@ -1,5 +1,3 @@
-"""受付APIを定期取得し、今夜の夜間ジョブを1件実行する。"""
-
 from datetime import datetime
 from urllib.parse import urlencode
 
@@ -58,7 +56,7 @@ class PollCloudJobs:
         if not subscription_only_confirmed:
             raise ResearchError("--subscription-only-confirmedが必要です")
         journal = self.journal
-        # Probe ownership before deciding an interrupted worker needs reconciliation.
+        # 中断した実行に照合が必要か決める前に、所有権を確かめる。
         with self.journal.exclusive():
             pending = journal.unsettled()
             known = journal.job_ids()
@@ -72,7 +70,7 @@ class PollCloudJobs:
                         "detail": "ローカルの実行中・未照合ジョブがあります",
                     }
         if pending:
-            # run holds the same exclusive lock again; a concurrently active worker is not quarantined.
+            # run は同じ排他ロックを取り直す。同時に動いている実行は要確認にしない。
             return self.run_cloud.execute(
                 job_id,
                 config_path,
@@ -137,7 +135,7 @@ class PollCloudJobs:
             != datetime.fromtimestamp(handoff_time, JST).date().isoformat()
         ):
             return {"status": "IDLE", "detail": "一覧取得中にJST予定日を過ぎました"}
-        # run rereads the Task and checks its revision and deadline before acquiring ownership.
+        # run は所有権を取る前にTaskを読み直し、revisionと期限を確かめる。
         return self.run_cloud.execute(
             selected["job_id"],
             config_path,

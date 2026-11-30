@@ -1,5 +1,3 @@
-"""受付APIとの接続台帳のリポジトリの抽象。"""
-
 from abc import ABC, abstractmethod
 
 from research_os.domain.models.cloud_bridge.entry import BridgeEntry

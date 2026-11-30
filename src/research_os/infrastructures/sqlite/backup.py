@@ -1,5 +1,3 @@
-"""Consistent SQLite backups with the corresponding immutable import evidence."""
-
 import json
 import os
 import shutil
@@ -28,12 +26,13 @@ def _new_destination(path):
 
 
 def create_backup(store, destination):
+    """SQLiteの一貫したバックアップを、取り込み済みの記録の証拠ファイルと一緒に作る。"""
     destination = _new_destination(destination)
     if destination.is_relative_to(store.root):
         raise ResearchError("バックアップ先は状態ディレクトリの外に指定してください")
     staging = Path(tempfile.mkdtemp(prefix=".research-backup-", dir=destination.parent))
     try:
-        # SQLite's backup API includes committed WAL data in a consistent snapshot.
+        # SQLiteのbackup APIは、commit済みのWALの内容も一貫したスナップショットに含める。
         with store.connection() as source:
             target = sqlite3.connect(staging / "state.sqlite3")
             try:
@@ -62,7 +61,7 @@ def create_backup(store, destination):
                 target_path = relative / name
                 atomic_write(staging / target_path, data)
                 checksums[str(target_path)] = digest(data)
-        # Preserve controller-owned night logs/reviews; private working clones are not backups.
+        # ランナーが残した夜間のログ・差分は保存する。作業用のcloneはバックアップに含めない。
         nightly_size = 0
         for job_id, token in nightly_rows:
             folders = [store.root / "nightly" / job_id]
@@ -144,7 +143,7 @@ def restore_backup(source, destination):
                 old_record = json.loads((staging / relative / "record.json").read_text())
                 if old_record != record:
                     raise ResearchError("バックアップの台帳と成果物が一致しません")
-                # Verify the copied evidence before rebasing references to the final location.
+                # 参照を最終的な場所へ付け替える前に、コピーした証拠を検査する。
                 for name, expected in record["artifact_hashes"].items():
                     evidence = (staging / relative / name).resolve()
                     if (

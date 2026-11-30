@@ -1,5 +1,3 @@
-"""Slack Dailyの壁打ち：Codexへの指示文、途中経過の表示、応答の検査。"""
-
 import json
 import re
 from pathlib import Path

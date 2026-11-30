@@ -1,5 +1,3 @@
-"""Offline Docker worker. The host retains all delivery credentials."""
-
 import json
 import os
 import re
@@ -48,13 +46,13 @@ class Container:
         if state["Status"] not in {"exited", "dead"}:
             raise ResearchError("コンテナの終了を確認できません")
         if not self.finished:
-            # Docker's bounded log driver limits retained output.
+            # 残す出力の量は、上限つきのDockerのログドライバで抑える。
             atomic_write(self.log_path, docker("logs", self.name).encode())
             self.finished = True
         return state["ExitCode"]
 
     def stop(self):
-        docker("kill", self.name)  # Stop the complete container, including descendants.
+        docker("kill", self.name)  # 子孫のプロセスも含め、コンテナ全体を止める。
 
 
 class DockerAdapter:
@@ -139,7 +137,7 @@ class DockerAdapter:
                 "--mount",
                 f"type=bind,src={source},dst={target}" + (",readonly" if readonly else ""),
             ]
-        # timeout remains active inside the container even if the host controller exits.
+        # ホスト側の制御が終了しても、コンテナ内の timeout は効き続ける。
         args += [
             "--entrypoint",
             "/usr/bin/timeout",
@@ -150,7 +148,7 @@ class DockerAdapter:
             str(remaining),
             *spec["entrypoint"]["argv"],
         ]
-        # Persist the name before create/start; an uncertain launch is never retried.
+        # create・startの前に名前を記録する。起動したか分からない場合も再試行しない。
         atomic_write(
             workspace / (run["key"] + ".container.json"), canonical({"name": name}).encode()
         )
@@ -161,6 +159,8 @@ class DockerAdapter:
 
 class DockerRuntime(IContainerRuntime):
     # テストが docker_runner.docker・image_id を差し替えるため、モジュールの関数を呼ぶ
+    """実験をネットワークなしのDockerで動かす。配送の認証情報はホストだけが持つ。"""
+
     def image_id(self, image):
         return image_id(image)
 

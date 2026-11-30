@@ -1,11 +1,3 @@
-"""Slack Daily の常駐処理（launchd の KeepAlive で起動する）。
-
-Socket Mode で本人の投稿を受け取り、別スレッドで壁打ち・登録・朝の報告を順番に処理する。
-研究ごとにチャンネルを分け、投稿はチャンネルで研究（`Daily`）へ振り分ける。
-Slackには受信直後に応答（ack）し、処理の完了を待たない。受信した投稿はSQLiteに保存
-してから処理するため、再起動しても未処理の投稿は失われない。
-"""
-
 import argparse
 import json
 import signal
@@ -29,6 +21,14 @@ from research_os.usecase.daily.slack_daily import AdoptLegacyDaily, DailyFactory
 
 
 class Service:
+    """Slack Daily の常駐処理（launchd の KeepAlive で起動する）。
+
+    Socket Mode で本人の投稿を受け取り、別スレッドで壁打ち・登録・朝の報告を順番に処理する。
+    研究ごとにチャンネルを分け、投稿はチャンネルで研究（`Daily`）へ振り分ける。
+    Slackには受信直後に応答（ack）し、処理の完了を待たない。受信した投稿はSQLiteに保存
+    してから処理するため、再起動しても未処理の投稿は失われない。
+    """
+
     def __init__(self, store, dailies, app_client, *, status_path):
         self.store = store
         self.dailies = {daily.config.channel_id: daily for daily in dailies}

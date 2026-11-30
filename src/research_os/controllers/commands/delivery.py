@@ -1,5 +1,3 @@
-"""配送：outbox・Notion・Slack・同期。"""
-
 from pathlib import Path
 
 from research_os.controllers.commands.common import disable, use

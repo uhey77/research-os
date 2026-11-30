@@ -1,5 +1,3 @@
-"""Cloudflare受付APIのHTTPクライアントと接続設定。"""
-
 import json
 import os
 import urllib.error
@@ -30,7 +28,7 @@ class Client(IIntakeClient):
             raise ResearchError(f"{token_name}に32文字以上の秘密値を設定してください")
         self.base_url = base_url
         self.token = token
-        # No redirects or environment proxy: do not forward authentication elsewhere.
+        # リダイレクトにも環境変数のproxyにも従わず、認証情報を別の宛先へ転送しない。
         self.opener = net.opener(ignore_proxy_environment=True)
 
     def request(self, path, payload=None):
@@ -56,13 +54,13 @@ class Client(IIntakeClient):
             exc.close()
             raise HTTPStatusError(exc.code) from None
         except (OSError, ValueError, urllib.error.URLError) as exc:
-            # Never echo URLs, bearer tokens, remote bodies or exception details.
+            # URL・bearerトークン・応答本文・例外の詳細は表示しない。
             raise ResearchError("受付APIの通信・認証・状態確認に失敗しました") from exc
 
 
 def token_file(path):
     token = credentials.read_secret(path, label="tokenファイル", limit=512)
-    # Validate using the same rules as HTTP authentication, without making a request.
+    # HTTPの認証と同じ決まりで、リクエストを送らずに検査する。
     Client("http://127.0.0.1", token)
     return token
 

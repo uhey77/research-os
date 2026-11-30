@@ -293,7 +293,7 @@ class NotionHttpTests(unittest.TestCase):
             )
             return {"status": "NOTION_PENDING"}
 
-        # An unchanged import still provides an explicit opportunity to finish pending delivery.
+        # 変化のない取り込みでも、未完了の配送を終える機会として扱う。
         fixture = test_dcld_unit_comparison.DcldUnitComparisonTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)

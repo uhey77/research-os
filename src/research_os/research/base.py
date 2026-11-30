@@ -1,5 +1,3 @@
-"""研究固有の定義（記録種別・CLIコマンド・Dailyで読む資料）の型。"""
-
 import argparse
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field

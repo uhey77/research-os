@@ -1,4 +1,4 @@
-"""Explicit real-Docker smoke test. Synthetic data only; isolated state, no delivery."""
+"""実際のDockerでの動作確認。合成データだけを使い、隔離した状態ディレクトリで動かし、配送はしない。"""
 
 import argparse
 import json

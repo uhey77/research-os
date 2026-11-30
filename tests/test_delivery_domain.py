@@ -1,5 +1,3 @@
-"""配送のドメインのルール。DB・外部サービスを使わない。"""
-
 import json
 import unittest
 

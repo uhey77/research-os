@@ -1,5 +1,3 @@
-"""2026-09-20のDCLD尺度比較（4条件）の保存済み結果を、評価コードを実行せずに取り込む。"""
-
 import csv
 import io
 import itertools
@@ -61,6 +59,7 @@ def csv_rows(data):
 
 
 def load_dcld_unit_comparison(repository, revision=1, *, git: IGitReader):
+    """2026-09-20のDCLD尺度比較（4条件）の保存済み結果を、評価コードを実行せずに取り込む。"""
     require(type(revision) is int and revision > 0, "revisionは正の整数にしてください")
     root = Path(repository).expanduser().resolve(strict=True)
     blobs = {}
@@ -101,7 +100,7 @@ def load_dcld_unit_comparison(repository, revision=1, *, git: IGitReader):
     )
     for relative, expected in artifact_hashes.items():
         require(digest(read(relative)) == expected, f"出典ハッシュ不一致: {relative}")
-    # Preserve matching historical source bytes, never claim the current HEAD ran the experiment.
+    # 当時のソースのバイト列を残す。現在のHEADで実験したとは扱わない。
     code_provenance = {}
     for relative, expected in code_hashes.items():
         require(
@@ -115,7 +114,7 @@ def load_dcld_unit_comparison(repository, revision=1, *, git: IGitReader):
         data = path.read_bytes()
         matched_at = "current-file"
         if digest(data) != expected:
-            # This commit was identified during read-only discovery of this specific experiment.
+            # このcommitは、この実験を読み取り専用で調べたときに特定したもの。
             data = git.show(
                 root,
                 f"156c0b4:{relative}",
@@ -163,7 +162,7 @@ def load_dcld_unit_comparison(repository, revision=1, *, git: IGitReader):
                 manifest.get("model_key" if key == "model" else key) == value,
                 f"{model}/{mode}: {key}不一致",
             )
-        # The legacy none manifest omits the field; its exact bytes are verified against audit.
+        # 旧形式の none のmanifestにはこの項目がない。バイト列そのものを監査記録と照合する。
         require(manifest.get("centroid_normalization", "none") == mode, "正規化条件が一致しません")
         locales, domains = manifest["locales"], manifest["domains"]
         require(
@@ -255,7 +254,7 @@ def load_dcld_unit_comparison(repository, revision=1, *, git: IGitReader):
             number(row["domain_label_permutation_by_q_value"], "BY q", 0, 1)
             close(row["n_predictor_locales"], 11, "n_predictor_locales")
             close(row["directed_pairs_per_domain"], 22, "directed_pairs_per_domain")
-        # Compare the public tables to saved source rows by their scientific identities.
+        # 公開用の表を、保存済みの元の行と研究上の識別子で突き合わせる。
         for exported, original, identity in (
             (public_held, held, ("held_out_locale",)),
             (public_pairs, pairs, ("locale_a", "locale_b")),

@@ -1,5 +1,3 @@
-"""Slack Dailyの常駐処理を起動するLaunchAgentのplistを生成する。インストールはしない。"""
-
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.cloudflare.cloudflare_client import token_file
 from research_os.infrastructures.config.config_files import load_slack_daily_config

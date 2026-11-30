@@ -1,5 +1,3 @@
-"""Explicit intake operations; only immutable Git references leave the Mac."""
-
 import json
 from pathlib import Path
 
@@ -41,7 +39,7 @@ def checked_job(response, config: BridgeConfig, job_id):
         or type(job.get("cancel_requested")) is not bool
     ):
         raise ResearchError("受付APIの状態が不正です")
-    # Do not echo arbitrary remote fields, notes or credentials.
+    # 受付APIから届いた任意の項目・メモ・認証情報は表示しない。
     return {
         "spec": ref,
         "remote_status": job["status"],
@@ -50,7 +48,10 @@ def checked_job(response, config: BridgeConfig, job_id):
 
 
 class ManageCloudJob:
-    """受付APIのTaskを登録・訂正・取消・照会する。Gitの固定commitのTaskと照合してから送る。"""
+    """受付APIのTaskを登録・訂正・取消・照会する。Gitの固定commitのTaskと照合してから送る。
+
+    Macの外へ出すのは、Gitの固定commitを指す参照だけ。
+    """
 
     @inject
     def __init__(self, intake: IIntakeApi, tasks: ITaskRepository):
@@ -80,7 +81,7 @@ class ManageCloudJob:
             observed = checked_job(client.request(path), config, job_id)
             if action == "show":
                 return {"status": "OBSERVED", **observed}
-            # Old commits need not remain locally approved just to cancel a job.
+            # 取消のためだけに、古いcommitが手元で承認済みのままである必要はない。
             ref = observed["spec"]
         try:
             response = client.request(

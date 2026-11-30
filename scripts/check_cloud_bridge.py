@@ -1,4 +1,4 @@
-"""Local Miniflare integration helper. Only a synthetic executable, never real Codex.
+"""手元のMiniflareとの結合確認の補助。合成の実行ファイルだけを使い、実際のCodexは起動しない。
 
 テスト用の部品（tests/）を使うので、PYTHONPATH=tests を付けて起動する。
 """

@@ -1,5 +1,3 @@
-"""実験仕様が指すcommit・入力ファイルを、Gitとハッシュで照合する。"""
-
 from pathlib import Path
 
 from research_os.domain.models.errors import ResearchError

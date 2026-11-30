@@ -1,5 +1,3 @@
-"""Prepare connected Notion delivery and gate Slack on its matching receipt."""
-
 import json
 from uuid import UUID
 
@@ -32,7 +30,7 @@ def immediate_config(store):
 
 
 class PrepareSync:
-    """Idempotent local preparation; Notion writes are performed by the connector."""
+    """手元の準備だけを行い、何度呼んでも結果は同じ。Notionへの書き込みは接続側が行う。"""
 
     @inject
     def __init__(
@@ -95,7 +93,7 @@ class PrepareSync:
 
 
 class NotifySlack:
-    """Send exactly the requested event only after the same snapshot reached Notion."""
+    """同じスナップショットがNotionに届いたことを確かめてから、指定したイベントだけをSlackへ送る。"""
 
     @inject
     def __init__(self, deliveries: IDeliveryQueryService, send: SendToSlack):

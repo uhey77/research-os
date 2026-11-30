@@ -1,5 +1,3 @@
-"""最新の取り込み記録をNotion向けの送信待ちに登録し、送る内容を作る。送信はしない。"""
-
 import re
 from uuid import UUID
 
@@ -15,6 +13,8 @@ from research_os.usecase.delivery.enqueue_delivery import EnqueueDelivery
 
 
 class ExportToNotion:
+    """最新の取り込み記録をNotion向けの送信待ちに登録し、送る内容を作る。送信はしない。"""
+
     @inject
     def __init__(self, store: IStateStore, uow: IUnitOfWorkFactory, enqueue: EnqueueDelivery):
         self.store = store

@@ -1,9 +1,3 @@
-"""記録種別ごとの違い（レポート本文・文脈・Notion項目・同期対象）をまとめる。
-
-共通処理は `reports.kind_for(record)` で種別を選び、ここで定義した
-メソッドだけを呼ぶ。研究固有の種別は `studies/` 配下に置く。
-"""
-
 import re
 from datetime import datetime
 from typing import TypedDict
@@ -45,7 +39,11 @@ class NotionFields(TypedDict):
 
 
 class RecordKind:
-    """記録種別の基底クラス。既定値は数値1つを条件別に検査した結果を想定する。"""
+    """記録種別の基底クラス。既定値は数値1つを条件別に検査した結果を想定する。
+
+    共通処理は `reports.kind_for(record)` で種別を選び、ここで定義したメソッドだけを呼ぶ。
+    研究固有の種別は `research/<研究>/` に置く。
+    """
 
     # Notionの自動レポート末尾に元データのハッシュを書くか（実験結果の出典照合用）。
     notion_provenance = True

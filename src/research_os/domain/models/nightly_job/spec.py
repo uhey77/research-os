@@ -1,5 +1,3 @@
-"""夜間ジョブの仕様（spec）の検査と、開始・期限の日時の扱い。"""
-
 import re
 import time
 from datetime import date, datetime, timedelta

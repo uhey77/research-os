@@ -1,13 +1,9 @@
-"""研究固有の記録種別・CLIコマンド・Dailyで読む資料。
-
-研究はproject ID（Cloudflareの受付API・Macの接続設定・Taskと共通）で識別する。
-新しい研究を追加するときは `studies/<研究>/` に `STUDY = base.Study(...)` を定義し、
-下の `_STUDIES` に加える。共通モジュールは研究名で分岐せず、ここの関数だけを使う。
-"""
-
 from research_os.research import multilingual_embedding_geometry
 from research_os.research.base import DEFAULT_DAILY_REFERENCES, Study
 
+# 研究はproject ID（受付API・Macの接続設定・Taskと共通）で識別する。
+# 新しい研究は `research/<研究>/` に `STUDY = base.Study(...)` を定義してここに加える。
+# 共通モジュールは研究名で分岐せず、このモジュールの関数だけを使う。
 _STUDIES: tuple[Study, ...] = (multilingual_embedding_geometry.STUDY,)
 
 

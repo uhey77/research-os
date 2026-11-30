@@ -1,5 +1,3 @@
-"""研究リポジトリの夜間用ブランチの操作（Port）。実装は infrastructures にある。"""
-
 from abc import ABC, abstractmethod
 from pathlib import Path
 

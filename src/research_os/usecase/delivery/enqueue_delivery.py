@@ -1,5 +1,3 @@
-"""検証済みの最新の取り込み記録を、送信先ごとの送信待ちに登録する。同じ版は二重に登録しない。"""
-
 from injector import inject
 
 from research_os.domain.models.clock import now
@@ -12,6 +10,8 @@ from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 
 
 class EnqueueDelivery:
+    """検証済みの最新の取り込み記録を、送信先ごとの送信待ちに登録する。同じ版は二重に登録しない。"""
+
     @inject
     def __init__(self, uow: IUnitOfWorkFactory, queries: IDeliveryQueryService):
         self.uow = uow

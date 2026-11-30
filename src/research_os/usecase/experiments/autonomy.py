@@ -1,5 +1,3 @@
-"""Budgeted experiment execution, automatic collection and synchronization."""
-
 import re
 import time
 from datetime import datetime
@@ -161,7 +159,7 @@ class CollectExperiment:
             "started_at": attempt["started_at"],
             "exit_code": 0,
         }
-        # Include fixed specification and a receipt in immutable, backed-up evidence.
+        # 固定した仕様と受領記録を、変更されずバックアップされる証拠に含める。
         blobs["execution.json"] = canonical(receipt).encode()
         blobs["execution-spec.json"] = canonical(spec).encode()
         blobs["runtime-policy.json"] = (workspace / "runtime-policy.json").read_bytes()
@@ -290,7 +288,7 @@ class ExecuteExperiment:
         self.reserve.execute(
             spec_hash=fingerprint, day=day, seconds=allowance, daily_seconds=policy["daily_seconds"]
         )
-        # Reservations are charged at the full cap, even on failure; crashes never refund budget.
+        # 予約は失敗しても上限分を使ったものとして数える。異常終了しても予算は戻さない。
         try:
             result = self.coordinator.with_adapter(adapter).execute(
                 spec,
@@ -304,14 +302,14 @@ class ExecuteExperiment:
             if result["status"] == "COLLECTING":
                 result = self.collect.execute(result["attempt_id"])
         except BaseException:
-            # Surface failures through the same durable Daily/outbox path; never retry execution.
+            # 失敗も同じDaily・outboxの経路で知らせる。実行は再試行しない。
             try:
                 attempts = [r for r in self.coordinator.list() if r["spec_hash"] == fingerprint]
                 if not attempts or all(r["status"] == "FAILED" for r in attempts):
                     self.settle.execute(fingerprint, "FAILED")
                 self.build_daily.execute(publish=True)
             except Exception:
-                pass  # Preserve the original execution error and durable UNKNOWN state.
+                pass  # 元の実行エラーと、台帳のUNKNOWNの状態を残す。
             raise
         if result["status"] not in {"UNKNOWN", "COLLECTING", "RUNNING", "STARTING"}:
             self.settle.execute(fingerprint, result["status"])

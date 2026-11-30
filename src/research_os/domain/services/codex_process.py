@@ -1,5 +1,3 @@
-"""夜間のCodexの起動と監視（Port）。実装は infrastructures にある。"""
-
 from abc import ABC, abstractmethod
 
 

@@ -1,9 +1,9 @@
-"""外部HTTP通信の共通設定。認証情報を別の宛先へ転送しない。"""
-
 import urllib.request
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """リダイレクトに従わない。認証情報を別の宛先へ転送しないため。"""
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 

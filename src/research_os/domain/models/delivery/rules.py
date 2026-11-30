@@ -1,5 +1,3 @@
-"""配送のルールのうち、集約の外で使う検査と送信内容の組み立て。"""
-
 import json
 import re
 from datetime import UTC, datetime, timedelta

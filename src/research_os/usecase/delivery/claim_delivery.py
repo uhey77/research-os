@@ -1,8 +1,3 @@
-"""送信先の配送を1件取得し、送信試行を始める。送信処理だけが使う。
-
-期限切れのleaseでは再送しない。旧送信処理を止め、送信先と照合してからUNKNOWNを閉じる。
-"""
-
 from uuid import uuid4
 
 from injector import inject
@@ -17,6 +12,11 @@ from research_os.usecase.delivery.recover_deliveries import expire_deliveries
 
 
 class ClaimDelivery:
+    """送信先の配送を1件取得し、送信試行を始める。送信処理だけが使う。
+
+    期限切れのleaseでは再送しない。旧送信処理を止め、送信先と照合してからUNKNOWNを閉じる。
+    """
+
     @inject
     def __init__(self, uow: IUnitOfWorkFactory, queries: IDeliveryQueryService):
         self.uow = uow

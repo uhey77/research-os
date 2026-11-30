@@ -1,5 +1,3 @@
-"""研究リポジトリのGitからTask本文を読み、受付用の参照を組み立てる。"""
-
 import os
 import re
 import subprocess
@@ -51,7 +49,7 @@ def read_body(repository, commit, task_id, project_id):
     if git(repository, "cat-file", "-t", commit).strip() != b"commit":
         raise ResearchError("Task参照にはcommitオブジェクトを指定してください")
     path = task_path(task_id)
-    # ls-tree verifies the committed file itself is regular, not a symlink/submodule.
+    # commitされたファイル自体が通常のファイル（symlink・submoduleでない）ことを ls-tree で確かめる。
     entry = git(repository, "ls-tree", "-z", commit, "--", path)
     if not entry.startswith((b"100644 blob ", b"100755 blob ")) or entry.count(b"\0") != 1:
         raise ResearchError("指定commitに通常ファイルのTaskがありません")
