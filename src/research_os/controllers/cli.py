@@ -1,9 +1,3 @@
-"""researchctl の入口。サブコマンドは controllers/commands/ に機能ごとに置く。
-
-各サブコマンドは `handler(store, args) -> result` を parser に登録し、
-必要なら `exit_code(result) -> int` で終了コードの判定を差し替える。
-"""
-
 import argparse
 import json
 import os
@@ -29,6 +23,11 @@ def main(argv=None):
 
 
 def build_parser():
+    """サブコマンドは controllers/commands/ に機能ごとに置く。
+
+    各サブコマンドは `handler(store, args) -> result` を parser に登録し、
+    必要なら `exit_code(result) -> int` で終了コードの判定を差し替える。
+    """
     parser = argparse.ArgumentParser(prog="researchctl", description="Research OS：既存結果の記録")
     parser.add_argument(
         "--state-dir",

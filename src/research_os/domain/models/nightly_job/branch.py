@@ -1,5 +1,3 @@
-"""夜間ジョブが研究リポジトリに作るブランチ・レポート・commitの決まり。"""
-
 # 夜間Codexが実験仕様のcode_commitに書く目印。実装をcommitした後、ランナーが実際のcommitへ置き換える。
 NIGHTLY_HEAD = "NIGHTLY_HEAD"
 

@@ -1,5 +1,3 @@
-"""Daily snapshots with optional, explicitly attributed agent analysis."""
-
 from datetime import datetime
 from pathlib import Path
 
@@ -144,7 +142,7 @@ class BuildDaily:
 
 
 def nightly_sections(store, job, records, attempts):
-    """Keep pre-execution model text separate from verified, post-execution facts."""
+    """実行前のモデルの文章と、実行後に確かめた事実を分けて載せる。"""
     planning = job["result"].get("brief")
     facts = []
     for link in job["result"].get("experiments", []):

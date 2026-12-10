@@ -1,5 +1,3 @@
-"""実行仕様の候補（experiment_proposals）。登録した仕様は変えない。"""
-
 from pydantic import BaseModel, ConfigDict
 
 from research_os.domain.models.errors import ResearchError
@@ -14,6 +12,8 @@ BLOCKERS = (
 
 
 class ExperimentProposal(BaseModel):
+    """実行仕様の候補。登録した仕様は変えない。"""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     project_id: str

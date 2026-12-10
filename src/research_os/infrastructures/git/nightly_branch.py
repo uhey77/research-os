@@ -1,5 +1,3 @@
-"""研究リポジトリの夜間用ブランチの準備・commit・後始末と、夜間レポートの置き場所。"""
-
 import os
 from pathlib import Path
 

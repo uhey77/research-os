@@ -1,5 +1,3 @@
-"""配送の SQLite リポジトリ（outbox・delivery_attempts・external_objects）。"""
-
 import json
 from uuid import uuid4
 
@@ -17,7 +15,7 @@ from research_os.domain.models.validation import canonical
 
 
 def quarantine_restored_deliveries(db):
-    """A backup cannot establish what was delivered after it was captured."""
+    """バックアップからは、取得後に何を配送したかが分からないため、要確認にする。"""
     timestamp = now()
     for (event_id,) in db.execute(
         "SELECT event_id FROM outbox WHERE status IN ('PENDING','FAILED','IN_FLIGHT')"

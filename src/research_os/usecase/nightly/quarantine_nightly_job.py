@@ -1,11 +1,11 @@
-"""クラウド接続が途中で切れたジョブを要確認にする。プロセスは再起動しない。"""
-
 from injector import inject
 
 from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 
 
 class QuarantineNightlyJob:
+    """クラウド接続が途中で切れたジョブを要確認にする。プロセスは再起動しない。"""
+
     @inject
     def __init__(self, uow: IUnitOfWorkFactory):
         self.uow = uow

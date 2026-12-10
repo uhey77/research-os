@@ -1,5 +1,3 @@
-"""実行中の試行のleaseを延ばす。所有権を失っていれば止める。"""
-
 from injector import inject
 
 from research_os.domain.models.clock import IClock
@@ -8,6 +6,8 @@ from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 
 
 class HeartbeatNightlyJob:
+    """実行中の試行のleaseを延ばす。所有権を失っていれば止める。"""
+
     @inject
     def __init__(self, uow: IUnitOfWorkFactory, clock: IClock):
         self.uow = uow

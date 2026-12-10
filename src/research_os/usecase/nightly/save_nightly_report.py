@@ -1,5 +1,3 @@
-"""終わった夜間ジョブに、作成したDailyの結果を記録する。"""
-
 from injector import inject
 
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository

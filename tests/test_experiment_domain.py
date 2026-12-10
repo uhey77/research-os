@@ -1,5 +1,3 @@
-"""実験（実行の試行・実行仕様・時間予約）のドメインのルール。DB・外部プロセスを使わない。"""
-
 import unittest
 
 from research_os.domain.models.errors import ResearchError

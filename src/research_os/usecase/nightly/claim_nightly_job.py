@@ -1,5 +1,3 @@
-"""待機中の夜間ジョブを取得し、試行トークンとleaseを発行する。"""
-
 from uuid import uuid4
 
 from injector import inject

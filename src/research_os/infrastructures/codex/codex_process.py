@@ -1,5 +1,3 @@
-"""Codex CLIの起動・停止と最終出力の読み取り。"""
-
 import os
 import signal
 import subprocess
@@ -95,7 +93,7 @@ def command(executable, workspace, directory, model=None, final="final.json"):
 
 
 def preflight(executable, directory, deadline):
-    # Status is never persisted: some versions include account metadata.
+    # 版によってはアカウント情報を含むため、状態は保存しない。
     result = subprocess.run(
         [str(executable), "-c", 'forced_login_method="chatgpt"', "login", "status"],
         env=vcs.environment(),
@@ -121,7 +119,7 @@ def preflight(executable, directory, deadline):
 
 
 def stop_group(process):
-    # Also stop ordinary children left after the leader exited; never use a recovered PID.
+    # 親が終了した後に残った子プロセスも止める。記録から復元したPIDは使わない。
     try:
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
@@ -252,7 +250,10 @@ class CodexProcess(ICodexProcess):
         )
 
     def stop(self, process):
-        stop_group(process)
+        try:
+            stop_group(process)
+        except subprocess.TimeoutExpired as exc:
+            raise ResearchError("Codexのプロセスが止まりません") from exc
 
     def log_limit_exceeded(self, logs):
         return log_limit_exceeded(logs)

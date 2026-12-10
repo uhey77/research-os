@@ -1,5 +1,3 @@
-"""夜間ジョブのリポジトリの抽象。実装は infrastructures にある。"""
-
 from abc import ABC, abstractmethod
 
 from research_os.domain.models.nightly_job.job import NightlyJob

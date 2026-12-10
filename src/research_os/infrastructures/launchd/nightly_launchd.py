@@ -1,5 +1,3 @@
-"""夜間の定期取得を起動するLaunchAgentのplistを生成する。インストールはしない。"""
-
 from research_os.domain.models.errors import ResearchError
 from research_os.infrastructures.cloudflare import cloudflare_client
 from research_os.infrastructures.cloudflare.cloudflare_client import token_file

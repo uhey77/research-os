@@ -1,5 +1,3 @@
-"""Validate a normalized historical import without inventing missing evidence."""
-
 import math
 import statistics
 from pathlib import Path
@@ -27,6 +25,7 @@ class RunResult(TypedDict):
 
 
 def load_import(path):
+    """正規化済みの取り込み記録を検査する。欠けている根拠を推測で補わない。"""
     path = Path(path).resolve(strict=True)
     raw = path.read_bytes()
     spec = parse_json(raw)
@@ -131,6 +130,6 @@ def load_import(path):
         "evaluation": evaluation,
         "runs": results,
     }
-    # Include every original byte sequence, including the manifest and invalid files.
+    # manifestや不正なファイルも含め、元のバイト列をすべて含める。
     snapshot = digest(canonical({name: digest(data) for name, data in blobs.items()}).encode())
     return spec, summary, blobs, snapshot

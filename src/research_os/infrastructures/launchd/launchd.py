@@ -1,5 +1,3 @@
-"""常駐処理（夜間実行・Slack Daily）のLaunchAgent plistを生成する。インストールはしない。"""
-
 import os
 import plistlib
 import shutil
@@ -29,6 +27,7 @@ def write_plist(store, output, *, label, module, arguments, codex, log_name, sch
     """`python -m <module> --state-dir <store> <arguments>` を起動するplistを書く。
 
     `schedule` は起動条件（StartInterval、KeepAlive等）。既存のplistは上書きしない。
+    plistを書くだけで、インストールはしない。
     """
     if output.exists():
         raise ResearchError("既存plistは上書きしません。別の出力先を指定してください")

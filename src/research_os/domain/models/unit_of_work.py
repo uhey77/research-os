@@ -1,5 +1,3 @@
-"""書き込みのトランザクション境界（Unit of Work）の抽象。"""
-
 from abc import ABC, abstractmethod
 
 from research_os.domain.models.cloud_bridge.repository import ICloudBridgeRepository

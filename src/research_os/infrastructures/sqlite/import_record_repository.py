@@ -1,5 +1,3 @@
-"""取り込み済みの記録（historical_imports）の SQLite リポジトリ。"""
-
 import json
 
 from research_os.domain.models.errors import ResearchError

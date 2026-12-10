@@ -1,5 +1,3 @@
-"""Slack Dailyで本人が返信する決まった語句。登録・取消・マージの判断はCodexに任せない。"""
-
 import re
 
 REGISTER = re.compile(r"(登録|登録して|登録する|これで登録|登録お願いします)(ください)?[。!！]?")
@@ -12,4 +10,5 @@ MERGE = re.compile(r"(PRを)?(マージ|マージして|マージする)(くだ�
 
 
 def is_command(pattern, text):
+    """登録・取消・マージの判断はCodexに任せず、本人の決まった語句でのみ行う。"""
     return pattern.fullmatch(re.sub(r"\s+", "", text)) is not None

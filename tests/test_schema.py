@@ -1,5 +1,3 @@
-"""状態DBの移行（Slack Dailyを1研究から複数研究へ）。"""
-
 import sqlite3
 import tempfile
 import unittest

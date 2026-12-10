@@ -1,5 +1,3 @@
-"""Slack Dailyの台帳（slack_inbox・slack_messages・slack_proposals・slack_morning_reports・slack_pull_requests）。"""
-
 from research_os.domain.models.clock import now
 from research_os.domain.models.daily.repository import IDailyQueryRepository, IDailyRepository
 

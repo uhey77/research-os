@@ -1,5 +1,3 @@
-"""Task bodies are resolved from an approved immutable research repository commit."""
-
 import contextlib
 import io
 import json

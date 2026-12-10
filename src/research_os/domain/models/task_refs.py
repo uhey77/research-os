@@ -1,5 +1,3 @@
-"""Task bodies live in research repositories; the queue receives references only."""
-
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.nightly_job.spec import validate
 from research_os.domain.models.validation import identifier
@@ -41,7 +39,10 @@ def task_path(task_id):
 
 
 def reference(local_spec):
-    """Explicit allowlist prevents local text, paths, and evidence leaking to the API."""
+    """受付APIへ送るTaskの参照。Task本文は研究リポジトリに置き、受付には参照だけを送る。
+
+    送る項目を明示して、手元の文章・パス・証拠がAPIへ漏れないようにする。
+    """
     validate(local_spec)
     return {
         **{key: local_spec[key] for key in REF_FIELDS - {"schema_version", "task_path"}},
@@ -60,7 +61,7 @@ def validate_reference(value):
         raise ResearchError("クラウド依頼は本文を含まないschema_version 2のTask参照が必要です")
     if value["task_path"] != task_path(value["task_id"]):
         raise ResearchError("Taskはresearch/tasks/Task-ID.jsonに置いてください")
-    # Reuse the local contract's identity, revision, date, deadline and SHA validation.
+    # ID・revision・日付・期限・SHAの検査は、手元の夜間ジョブの検査をそのまま使う。
     validate(
         {
             **{k: v for k, v in value.items() if k not in {"schema_version", "task_path"}},

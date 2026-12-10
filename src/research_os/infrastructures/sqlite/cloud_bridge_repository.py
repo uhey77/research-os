@@ -1,5 +1,3 @@
-"""受付APIとの接続台帳（cloud_bridge）の SQLite リポジトリ。夜間ジョブの取得判定に使う部分。"""
-
 from research_os.domain.models.cloud_bridge.entry import BridgeEntry
 from research_os.domain.models.cloud_bridge.repository import ICloudBridgeRepository
 

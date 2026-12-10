@@ -1,5 +1,3 @@
-"""SQLite の Unit of Work：commit した変更だけが残る。"""
-
 import tempfile
 import unittest
 from pathlib import Path

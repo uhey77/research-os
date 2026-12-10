@@ -1,5 +1,3 @@
-"""研究固有の処理：Domain-Conditioned Language Geometry in Frozen Multilingual LLM Embeddings。"""
-
 from pathlib import Path
 
 from research_os.research.base import Study, StudyCommand

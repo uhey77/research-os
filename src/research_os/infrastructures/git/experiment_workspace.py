@@ -1,5 +1,3 @@
-"""実験の作業領域を、固定commitのGitのファイルと照合済みの入力から用意する。"""
-
 import shutil
 from pathlib import Path
 
@@ -12,7 +10,7 @@ from research_os.infrastructures.git.experiment_sources import git, verify_sourc
 
 
 def stage(spec, destination, files: IFileWriter):
-    """Copy fixed Git files and verified inputs without following archive links."""
+    """固定commitのGitのファイルと照合済みの入力を、アーカイブ内のリンクをたどらずにコピーする。"""
     validate(spec)
     verify_sources(spec)
     destination = Path(destination)

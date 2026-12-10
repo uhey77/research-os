@@ -1,5 +1,3 @@
-"""実験仕様（spec）の検査。"""
-
 import re
 from pathlib import Path
 
@@ -128,5 +126,5 @@ def validate(spec):
         raise ResearchError("初版のAI解析は無効にしてください")
     if type(spec["experiment_retries"]) is not int or spec["experiment_retries"] != 0:
         raise ResearchError("実験の自動再試行には対応しません")
-    canonical(spec)  # Reject NaN/Infinity, including nested parameters.
+    canonical(spec)  # 入れ子のパラメータも含め、NaN・Infinityを拒否する。
     return spec

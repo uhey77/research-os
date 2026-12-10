@@ -1,5 +1,3 @@
-"""待機中の夜間ジョブの仕様を、Taskのrevisionを上げて訂正する。"""
-
 from pathlib import Path
 
 from injector import inject
@@ -11,6 +9,8 @@ from research_os.domain.models.validation import parse_json
 
 
 class ReviseNightlyJob:
+    """待機中の夜間ジョブの仕様を、Taskのrevisionを上げて訂正する。"""
+
     @inject
     def __init__(self, uow: IUnitOfWorkFactory, queries: INightlyJobQueryRepository):
         self.uow = uow

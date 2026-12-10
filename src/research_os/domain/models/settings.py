@@ -1,9 +1,3 @@
-"""設定ファイル（接続設定・Slack Daily設定）の型と検査。ファイルの読み込みは infrastructures にある。
-
-JSONはまず `validation.parse_json`（重複キーの拒否など）で読み、Pydanticのstrict modeで
-型へ変換する。変換後の値は検証済みとして扱い、使う側で再検証しない。
-"""
-
 import re
 import urllib.parse
 from datetime import time
@@ -30,7 +24,10 @@ class Settings(BaseModel):
 
 
 def parse[T: Settings](model: type[T], value, label) -> T:
-    """dictを設定の型へ変換する。失敗は項目の位置だけを示すResearchErrorにする。"""
+    """dictを設定の型へ変換する。失敗は項目の位置だけを示すResearchErrorにする。
+
+    変換後の値は検証済みとして扱い、使う側で再検証しない。
+    """
     try:
         return model.model_validate(value)
     except ValidationError as exc:

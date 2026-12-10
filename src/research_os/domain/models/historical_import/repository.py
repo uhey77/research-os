@@ -1,5 +1,3 @@
-"""取り込み済みの記録（historical_imports）を読むリポジトリの抽象。"""
-
 from abc import ABC, abstractmethod
 
 

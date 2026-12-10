@@ -1,5 +1,3 @@
-"""Durable bridge failure tests; actual synthetic Codex subprocess, no model calls."""
-
 import json
 import time
 import unittest

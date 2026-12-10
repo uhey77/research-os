@@ -1,5 +1,3 @@
-"""実験の SQLite リポジトリ（execution_attempts・execution_events・experiment_proposals・autonomy_reservations）。"""
-
 from research_os.domain.models.clock import now
 from research_os.domain.models.errors import ResearchError
 from research_os.domain.models.experiment.execution import RESTORED_DETAIL, ExecutionAttempt

@@ -1,5 +1,3 @@
-"""受付APIとの接続台帳と、接続処理の排他ロック（Port）。実装は infrastructures にある。"""
-
 from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager
 

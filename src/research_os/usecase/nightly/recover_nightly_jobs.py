@@ -1,5 +1,3 @@
-"""leaseが切れた試行を要確認（UNKNOWN）にする。自動では再実行しない。"""
-
 from injector import inject
 
 from research_os.domain.models.clock import IClock
@@ -9,6 +7,8 @@ from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 
 
 class RecoverNightlyJobs:
+    """leaseが切れた試行を要確認（UNKNOWN）にする。自動では再実行しない。"""
+
     @inject
     def __init__(self, uow: IUnitOfWorkFactory, queries: INightlyJobQueryRepository, clock: IClock):
         self.uow = uow

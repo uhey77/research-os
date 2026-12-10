@@ -1,5 +1,3 @@
-"""自動実験の時間を、その日の上限の範囲で予約する。同じ仕様は二度予約しない。"""
-
 from injector import inject
 
 from research_os.domain.models.clock import now
@@ -8,6 +6,8 @@ from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 
 
 class ReserveExperimentTime:
+    """自動実験の時間を、その日の上限の範囲で予約する。同じ仕様は二度予約しない。"""
+
     @inject
     def __init__(self, uow: IUnitOfWorkFactory):
         self.uow = uow

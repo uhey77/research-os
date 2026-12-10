@@ -1,5 +1,3 @@
-"""サブコマンドに共通の部品：ユースケースの取り出し・終了コードの判定。"""
-
 from research_os.controllers.container import build_container
 
 # 長時間の処理（自動実験・Daily・夜間ジョブ）で「完了していない」とみなす状態。

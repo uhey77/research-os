@@ -1,5 +1,3 @@
-"""組み立ての場所（controllers/container.py）から、全ユースケースを取り出せる。"""
-
 import tempfile
 import unittest
 from pathlib import Path

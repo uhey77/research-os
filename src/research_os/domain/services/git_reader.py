@@ -1,5 +1,3 @@
-"""研究リポジトリのGitオブジェクトの読み出し（Port）。実装は infrastructures にある。"""
-
 from abc import ABC, abstractmethod
 
 

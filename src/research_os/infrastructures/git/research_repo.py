@@ -1,9 +1,3 @@
-"""研究リポジトリへの本人名義の操作：手元mainの早送り、Taskのpush、夜間用ブランチのPR。
-
-push・PR作成は本人の環境（SSH鍵・署名設定・ghの認証）で行うため `vcs.user_git` を使う。
-Codexが編集した作業領域の検査には、利用者設定を読まない `vcs.git` を使う。
-"""
-
 import json
 import os
 import re

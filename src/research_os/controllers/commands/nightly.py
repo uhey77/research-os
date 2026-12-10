@@ -1,5 +1,3 @@
-"""夜間ジョブの登録・実行・報告と受付APIの操作。"""
-
 import json
 from pathlib import Path
 

@@ -1,5 +1,3 @@
-"""次に送る配送を1件選ぶ。同じ送信先・実験で送信中・結果不明のものがあれば、その実験は送らない。"""
-
 from research_os.domain.models.delivery.status import BLOCKING
 
 

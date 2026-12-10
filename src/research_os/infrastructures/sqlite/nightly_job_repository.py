@@ -1,5 +1,3 @@
-"""夜間ジョブの SQLite リポジトリ（nightly_jobs・nightly_events）。"""
-
 import json
 
 from research_os.domain.models.clock import now

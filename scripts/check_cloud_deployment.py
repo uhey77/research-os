@@ -1,4 +1,4 @@
-"""Explicit remote smoke check using a temporary repository and fake Codex only.
+"""本番の受付APIでの動作確認。一時リポジトリと偽のCodexだけを使う。
 
 テスト用の部品（tests/）を使うので、PYTHONPATH=tests を付けて起動する。
 """

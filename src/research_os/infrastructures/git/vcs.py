@@ -1,5 +1,3 @@
-"""研究リポジトリへのGit操作を一箇所に集約する。"""
-
 import os
 import subprocess
 
@@ -8,7 +6,7 @@ from research_os.domain.services.git_reader import IGitReader
 
 
 def environment():
-    # Do not inherit API credentials, provider URLs, shell startup hooks or Git overrides.
+    # APIの認証情報・接続先のURL・シェルの起動処理・Gitの上書き設定は引き継がない。
     env = {
         key: os.environ[key]
         for key in ("PATH", "HOME", "CODEX_HOME", "TMPDIR", "LANG")

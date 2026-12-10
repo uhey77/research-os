@@ -1,5 +1,3 @@
-"""認証情報ファイルの読み込み（権限・symlink・大きさ・未設定）。"""
-
 import tempfile
 import unittest
 from pathlib import Path

@@ -1,5 +1,3 @@
-"""夜間ジョブの集約。期限切れの所有権では、別の実行を許可しない。"""
-
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr
@@ -21,6 +19,8 @@ def require_resolution_note(note):
 
 
 class NightlyJob(BaseModel):
+    """夜間ジョブの集約。期限切れの所有権（lease）では、別の実行を許可しない。"""
+
     model_config = ConfigDict(validate_assignment=True, extra="forbid")
 
     job_id: str

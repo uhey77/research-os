@@ -1,5 +1,3 @@
-"""ファイルの原子的な書き込み。"""
-
 import os
 import tempfile
 from pathlib import Path

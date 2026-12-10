@@ -1,5 +1,3 @@
-"""Slack Dailyの朝の報告の本文。"""
-
 import re
 from datetime import datetime
 from datetime import time as clock_time

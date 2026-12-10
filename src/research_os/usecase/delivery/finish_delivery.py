@@ -1,5 +1,3 @@
-"""送信処理が、送信試行の結果を記録する。FAILED は未配送が確認できたときだけ使う。"""
-
 from injector import inject
 
 from research_os.domain.models.clock import now
@@ -10,6 +8,8 @@ from research_os.domain.models.unit_of_work import IUnitOfWorkFactory
 
 
 class FinishDelivery:
+    """送信試行の結果を記録する。FAILED は未配送が確認できたときだけ使う。"""
+
     @inject
     def __init__(self, uow: IUnitOfWorkFactory, queries: IDeliveryQueryService):
         self.uow = uow

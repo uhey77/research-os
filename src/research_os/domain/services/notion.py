@@ -1,5 +1,3 @@
-"""Notionへの保存（Port）。実装は infrastructures にある。"""
-
 from abc import ABC, abstractmethod
 
 

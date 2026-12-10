@@ -1,5 +1,3 @@
-"""Notionのページに載せる自動レポート本文の整形。ローカルの証拠ファイルは載せない。"""
-
 import re
 from uuid import UUID
 
@@ -14,12 +12,12 @@ def notion_report_text(record):
     report = render_report(record).split("## 本人の考察・判断", 1)[0]
     if report.startswith("# "):
         report = report.split("\n", 1)[1] if "\n" in report else ""
-    # Local relative links would be broken on Notion; retain their labels only.
+    # 手元の相対リンクはNotionでは切れるため、表示名だけを残す。
     return re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1（出典はローカル保存）", report)
 
 
 def notion_report_body(record):
-    """Convert our deterministic report tables; never attach local evidence files."""
+    """決まった形のレポートの表をNotionのブロックに変換する。ローカルの証拠ファイルは添付しない。"""
     lines = notion_report_text(record).splitlines()
     output = []
     in_table = False

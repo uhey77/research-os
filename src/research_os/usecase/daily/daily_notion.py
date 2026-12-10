@@ -1,5 +1,3 @@
-"""DailyをNotionへ保存する。"""
-
 from uuid import UUID
 
 from injector import inject

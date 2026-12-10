@@ -1,5 +1,3 @@
-"""受付APIとの接続の永続記録と排他ロック。"""
-
 import fcntl
 import json
 from contextlib import contextmanager

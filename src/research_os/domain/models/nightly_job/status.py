@@ -1,5 +1,3 @@
-"""夜間ジョブの状態と、許される状態遷移。"""
-
 from enum import StrEnum
 
 

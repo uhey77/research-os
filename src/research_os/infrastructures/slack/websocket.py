@@ -1,9 +1,3 @@
-"""Slack Socket Mode用の最小限のWebSocketクライアント（RFC 6455、標準ライブラリのみ）。
-
-テキストフレームの送受信・ping/pong・closeだけに対応する。拡張（圧縮）やサブプロトコルは
-要求しないため、サーバーから届くフレームも非圧縮である前提で扱う。
-"""
-
 import base64
 import hashlib
 import os
@@ -23,6 +17,12 @@ class Closed(Exception):
 
 
 class WebSocket:
+    """Slack Socket Mode用の最小限のWebSocketクライアント（RFC 6455、標準ライブラリのみ）。
+
+    テキストフレームの送受信・ping/pong・closeだけに対応する。拡張（圧縮）やサブプロトコルは
+    要求しないため、サーバーから届くフレームも非圧縮である前提で扱う。
+    """
+
     def __init__(self, url, *, timeout=30, connect=None):
         parts = urlsplit(url)
         if parts.scheme != "wss" or not parts.hostname:

@@ -1,5 +1,3 @@
-"""設定ファイルを読み、domain の設定の型に変換する。"""
-
 from pathlib import Path
 
 from research_os.domain.models.settings import Settings, SlackDailyConfig, parse

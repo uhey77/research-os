@@ -1,5 +1,3 @@
-"""Slack Daily：受信の絞り込み、壁打ち、Task登録、朝の報告、Socket Mode通信。"""
-
 import base64
 import hashlib
 import json

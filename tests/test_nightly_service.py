@@ -1,5 +1,3 @@
-"""Polling selection, launchd configuration, and credential handling."""
-
 import json
 import os
 import plistlib

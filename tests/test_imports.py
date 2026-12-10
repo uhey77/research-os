@@ -29,7 +29,7 @@ class ImportTests(unittest.TestCase):
             "comparison_group": "same-input-cpu",
             "aggregation": "mean",
         }
-        # Invalid values are deliberately injected by the rejection tests below.
+        # 不正な値は、下の拒否のテストで意図的に入れる。
         self.spec: dict[str, Any] = {
             "schema_version": 1,
             "project_id": "test",

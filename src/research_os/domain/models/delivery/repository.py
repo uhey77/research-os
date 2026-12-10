@@ -1,5 +1,3 @@
-"""配送のリポジトリと読み取り用サービスの抽象。実装は infrastructures にある。"""
-
 from abc import ABC, abstractmethod
 
 from research_os.domain.models.delivery.delivery import Delivery

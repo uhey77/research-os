@@ -1,8 +1,3 @@
-"""取り込み記録をNotionのページへ保存し、保存内容を読み戻して照合する。
-
-途中で止まった配送は自動で繰り返さない。送信先と照合が必要な UNKNOWN にする。
-"""
-
 from uuid import UUID
 
 from injector import inject
@@ -16,6 +11,11 @@ from research_os.usecase.delivery.finish_delivery import FinishDelivery
 
 
 class DeliverToNotion:
+    """取り込み記録をNotionのページへ保存し、保存内容を読み戻して照合する。
+
+    途中で止まった配送は自動で繰り返さない。送信先と照合が必要な UNKNOWN にする。
+    """
+
     @inject
     def __init__(
         self,

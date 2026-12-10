@@ -1,5 +1,3 @@
-"""実験を隔離して動かすコンテナ（Port）。実装は infrastructures にある。"""
-
 from abc import ABC, abstractmethod
 
 

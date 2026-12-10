@@ -1,5 +1,3 @@
-"""実験の実行候補・自動実験・Daily。"""
-
 from pathlib import Path
 
 from research_os.controllers.commands.common import disable, operation_exit_code, use

@@ -1,5 +1,3 @@
-"""Single-job intake adapter. Durable start intent is never replayed as execution."""
-
 import json
 import threading
 import time
@@ -50,7 +48,7 @@ def check_remote(
 
 
 class Monitor:
-    """Keep the cloud lease while clone/preflight/report block the main thread."""
+    """clone・preflight・報告でメインスレッドが止まっている間も、クラウドのleaseを保つ。"""
 
     def __init__(self, client, job_id, token, spec, config: settings.BridgeConfig):
         self.client, self.job_id, self.token = client, job_id, token

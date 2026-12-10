@@ -1,5 +1,3 @@
-"""依存の組み立て（Composition Root）。インターフェースに実装を結び付けるのはここだけ。"""
-
 from injector import Binder, CallableProvider, Injector, Module
 
 from research_os.domain.models.clock import IClock

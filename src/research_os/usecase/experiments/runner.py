@@ -1,5 +1,3 @@
-"""Run lifecycle for an isolated execution adapter; no production adapter enabled."""
-
 import copy
 import time
 from uuid import uuid4
@@ -26,10 +24,9 @@ class UnconfiguredAdapter:
 
 
 class Coordinator:
-    """The adapter must enforce authorization, environment, network and process isolation.
+    """隔離実行の試行の進行だけを管理する。認可・環境・ネットワーク・プロセスの隔離はアダプタが守る。
 
-    This module is a lifecycle engine, not an authorization boundary. The default
-    adapter rejects everything; only synthetic tests inject an implementation.
+    ここは認可の境界ではない。既定のアダプタはすべて拒否し、実装を差し込むのは合成データのテストだけ。
     """
 
     @inject
@@ -70,7 +67,7 @@ class Coordinator:
         self.sources.verify(spec)
         fingerprint = digest(canonical(spec).encode())
         self.adapter.authorize(fingerprint, spec)
-        # A single whole-spec attempt; per-run outcomes are retained in its event stream.
+        # 仕様全体で1回の試行にする。実行ごとの結果はイベントの記録に残す。
         attempt = str(uuid4())
         with self.uow() as uow:
             uow.executions.create(
@@ -94,7 +91,7 @@ class Coordinator:
                 if cancelled() or self.clock() >= deadline:
                     self.event(attempt, "CANCELLED", "起動前に停止要求または期限超過")
                     return next(row for row in self.list() if row["attempt_id"] == attempt)
-                # Revalidate authorization/expiry/revocation immediately before every spawn.
+                # 起動のたびに直前で、承認・期限・取り消しを確かめ直す。
                 self.adapter.authorize(fingerprint, spec)
                 spawn_attempted = True
                 process = self.adapter.spawn(spec, run, workspace)

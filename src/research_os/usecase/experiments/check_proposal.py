@@ -1,5 +1,3 @@
-"""登録済みの実行仕様を読み直して照合する。本人承認とOS隔離が揃うまで実行できない。"""
-
 from injector import inject
 
 from research_os.domain.models.errors import ResearchError
@@ -9,6 +7,8 @@ from research_os.domain.services.experiment_sources import IExperimentSources
 
 
 class CheckProposal:
+    """登録済みの実行仕様を読み直して照合する。本人承認とOS隔離が揃うまで実行できない。"""
+
     @inject
     def __init__(self, queries: IProposalQueryRepository, sources: IExperimentSources):
         self.sources = sources

@@ -1,7 +1,6 @@
-"""本人に見せる業務上のエラー。"""
-
-
 class ResearchError(ValueError):
+    """本人に見せる業務上のエラー。"""
+
     pass
 
 

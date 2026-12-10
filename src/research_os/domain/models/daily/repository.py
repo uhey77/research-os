@@ -1,5 +1,3 @@
-"""Slack Dailyの台帳（受信箱・会話履歴・Task案・朝の報告・PR）のリポジトリの抽象。"""
-
 from abc import ABC, abstractmethod
 
 

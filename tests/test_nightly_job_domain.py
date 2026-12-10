@@ -1,5 +1,3 @@
-"""夜間ジョブのドメインのルール。DB・外部プロセスを使わない。"""
-
 import unittest
 from datetime import UTC, datetime, timedelta
 

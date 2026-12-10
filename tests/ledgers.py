@@ -1,8 +1,3 @@
-"""テスト用の台帳の操作。組み立ての場所からユースケースを取り出し、従来の辞書の形で返す。
-
-本番のコードはユースケースを直接受け取る。テストで準備・確認を短く書くためだけに使う。
-"""
-
 from research_os.controllers.container import build_container
 from research_os.domain.models.delivery.repository import IDeliveryQueryService
 from research_os.domain.models.nightly_job.repository import INightlyJobQueryRepository
@@ -27,6 +22,8 @@ from research_os.usecase.nightly.save_nightly_report import SaveNightlyReport
 
 
 class NightlyJobs:
+    """テストの準備・確認用。組み立ての場所のユースケースを呼び、従来の辞書の形で返す。"""
+
     def __init__(self, store, *, clock=None):
         self.container = build_container(store, clock=CallableClock(clock) if clock else None)
         self.queries = self.container.get(INightlyJobQueryRepository)
@@ -81,6 +78,8 @@ class NightlyJobs:
 
 
 class Outbox:
+    """テストの準備・確認用。組み立ての場所のユースケースを呼び、従来の辞書の形で返す。"""
+
     def __init__(self, store):
         self.container = build_container(store)
 

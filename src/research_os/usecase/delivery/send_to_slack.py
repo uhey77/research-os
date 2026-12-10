@@ -1,5 +1,3 @@
-"""SlackのIncoming Webhookへ、送信待ちを1件だけ投稿する。POSTは自動で繰り返さない。"""
-
 import json
 
 from injector import inject
@@ -14,6 +12,8 @@ from research_os.usecase.delivery.finish_delivery import FinishDelivery
 
 
 class SendToSlack:
+    """送信待ちを1件だけ投稿する。POSTは自動で繰り返さない。"""
+
     @inject
     def __init__(
         self,

@@ -1,5 +1,3 @@
-"""SlackのIncoming Webhookへの投稿（Port）。実装は infrastructures にある。"""
-
 from abc import ABC, abstractmethod
 
 

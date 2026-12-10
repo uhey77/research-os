@@ -1,5 +1,3 @@
-"""設定ファイルのparse（strict・不変・未知項目の拒否・エラーに入力値を出さない）。"""
-
 import json
 import tempfile
 import unittest
